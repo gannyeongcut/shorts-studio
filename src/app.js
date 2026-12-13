@@ -2243,8 +2243,16 @@ function projectPane() {
         <b>F</b><span>화면 꽉 채우기</span>
         <b>← →</b><span>한 프레임 (Shift: 1초) — 클립을 안 골랐을 때</span>
         <b>Ctrl+Z / Y</b><span>되돌리기 / 다시 하기</span>
-        <b>Ctrl+C / V</b><span>복사 / 붙여넣기</span>
-        <b>Ctrl+휠</b><span>타임라인 확대</span>
+        <b>Ctrl+C / X / V</b><span>복사 / 잘라내기 / 붙여넣기</span>
+        <b>Ctrl+A</b><span>클립 전부 고르기</span>
+        <b>Ctrl+S</b><span>바로 저장 (평소엔 자동) · Ctrl+Shift+S 사본 저장</span>
+        <b>Home / End</b><span>처음 / 끝으로</span>
+        <b>Alt+G</b><span>복합 클립 만들기 (Alt+Shift+G 풀기)</span>
+        <b>Esc</b><span>복합 클립에서 나오기</span>
+        <b>Ctrl+휠</b><span>타임라인 확대·축소 (마우스 자리 기준)</span>
+        <b>Ctrl+PrtSc</b><span>화면을 PNG로 바탕화면에</span>
+        <b>Alt+끌기</b><span>미리보기에서 위치 키프레임 함께 옮기기</span>
+        <b>더블클릭</b><span>자막 → 글자 고치기 · 복합 클립 → 안으로</span>
       </div>
       <p class="mini" style="margin-top:14px">미리보기에서 끌면 위치, 모서리 손잡이는 크기, 아래 동그라미는 회전이에요. 휠은 크기, Shift+휠은 회전.</p>
     </div></div>`;
@@ -3810,6 +3818,7 @@ function showSettings() {
   m.addEventListener('mousedown', (e) => { if (e.target === m) m.remove(); });
 }
 $('#btnSettings').onclick = showSettings;
+$('#btnManual').onclick = () => { const f = path.join(__dirname, '..', '설명서.md'); if (fs.existsSync(f)) ipcRenderer.send('open-path', f); else toast('설명서 파일을 못 찾았어요: ' + f); };
 // 파일을 창에 끌어다 놓기
 document.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });
 document.addEventListener('drop', (e) => {

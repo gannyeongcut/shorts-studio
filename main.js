@@ -112,6 +112,7 @@ ipcMain.handle('mem', () => Math.round(app.getAppMetrics().reduce((a, p) => a + 
 ipcMain.on('export-done', (_e, code) => { win.__allowClose = true; try { fs.rmSync(app.getPath('userData'), { recursive: true, force: true }); } catch { } app.exit(code || 0); });
 ipcMain.on('really-close', () => { win.__allowClose = true; win.close(); });
 ipcMain.on('show-item', (_e, p) => shell.showItemInFolder(p));
+ipcMain.on('open-path', (_e, p) => { shell.openPath(p); });
 ipcMain.handle('free-space', (_e, p) => { try { const s = fs.statfsSync(p); return s.bavail * s.bsize; } catch { return -1; } });
 ipcMain.handle('trash', async (_e, p) => { try { await shell.trashItem(p); return true; } catch { return false; } });
 ipcMain.on('toggle-devtools', () => win.webContents.toggleDevTools());

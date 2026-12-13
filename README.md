@@ -10,7 +10,7 @@ npm start
 ```
 
 - `vendor/ffmpeg.exe`가 필요합니다(용량 때문에 저장소에는 없음). ffmpeg Windows 빌드(gpl, 64비트)의 `ffmpeg.exe`를 `vendor/`에 넣으세요.
-- 문서: `HANDOFF.md`(전체 구조), `SSP_FORMAT.md`(프로젝트 파일 형식).
+- 문서: **`설명서.md`(사용법 — CapCut과 다른 점)**, `HANDOFF.md`(전체 구조), `SSP_FORMAT.md`(프로젝트 파일 형식).
 
 ## 함께 작업하는 법
 

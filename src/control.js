@@ -128,7 +128,7 @@ function waitFramesReady(ms) {
     const t0 = performance.now();
     const tick = () => {
       const busy = [...player.els.entries()].some(([id, e]) => { const c = project.clips.find(x => x.id === id); return c && R.isActive(c, time) && (e.el.seeking || e.el.readyState < 2); });
-      if (!busy || performance.now() - t0 > ms) { requestAnimationFrame(() => requestAnimationFrame(resolve)); return; }
+      if (!busy || performance.now() - t0 > ms) { setTimeout(resolve, 50); return; }   // 화면 다시 그리기(requestAnimationFrame)를 기다리면 창을 최소화했을 때 영원히 안 옴
       setTimeout(tick, 40);
     };
     setTimeout(tick, 60);
@@ -341,29 +341,31 @@ async function runChecks() {
   for (const c of mains) { if (c.start - cur > F * 0.6) add(cur, 'gap', `메인 영상 빈틈 ${((c.start - cur) / F).toFixed(0)}프레임 (${(c.start - cur).toFixed(2)}초) — 검은 화면`, null); cur = Math.max(cur, c.start + c.dur); }
   // 말 도중 끊긴 컷 — 쇼츠 도구 tlvoice.edge_voiced 와 같은 기준(2026-12-14 천강 세션 보고: 배경 소음을 말로 봄):
   //   가운데 채널(FC, 대사 채널) dB, 문턱 = max(55, 배경 15퍼센타일 + 15), 경계 앞뒤 0.04초에 모두 목소리면 끊김
-  const vidMedia = new Set((P.media || []).filter(m => m.type === 'video' && m.hasAudio).map(m => m.id));
-  const srcs = [
-    ...mains.filter(c => c.type === 'video' && vidMedia.has(c.mediaId) && !c.noAudio && !c.muted && (c.volume == null || c.volume > 0.05)),
-    ...P.clips.filter(c => c.type === 'audio' && vidMedia.has(c.mediaId) && !c.muted && (c.volume == null || c.volume > 0.05))
-  ].map(c => ({ c, s0: c.in || 0, s1: (c.in || 0) + c.dur * (c.speed || 1), t0: c.start, t1: c.start + c.dur })).sort((a, b) => a.t0 - b.t0);
-  // 배경 = 쓴 구간 가운데 채널 dB(0 넘는 칸)의 15퍼센타일, 문턱 = max(55, 배경 + 15)  (tlvoice.voice_mask · join_thr)
-  const fileOf = (id) => { const m = (P.media || []).find(q => q.id === id); return m ? resolveMediaPath(m) : null; };
-  const thrOf = new Map();
-  for (const id of new Set(srcs.map(x => x.c.mediaId))) {
-    const f = fileOf(id); if (!f || !fs.existsSync(f)) continue;
-    const parts = await pool(srcs.filter(x => x.c.mediaId === id), 6, (x) => pcmDb(f, x.s0, x.s1 - x.s0));
-    const vals = []; for (const p of parts) for (const v of p) if (v > 0) vals.push(v);
-    thrOf.set(id, Math.max(55, pctl(vals, 0.15) + 15));
-  }
+  // 쇼츠 도구 watch_check 와 같은 규칙(2026-12-14 천강 세션 대조):
+  //   · 메인 영상 컷끼리의 경계만 (앞 컷 끝 / 뒤 컷 시작) · 원본이 끊김 없이 이어지면 건너뜀
+  //   · 그쪽 소리가 100% 미만이면(나레이션 밑으로 줄인 컷) 끊겨도 안 들리니 건너뜀
+  //   · 배경 = 메인 영상 컷 전부의 가운데 채널 dB 15퍼센타일, 문턱 = max(55, 배경 + 15)
+  //   · 소리를 떼어 낸 컷은 그 자리의 떼어 낸 오디오 클립(같은 원본)을 소리로 봄
+  const vmain = mains.filter(c => c.type === 'video');
+  const mediaPath = (id) => { const m = (P.media || []).find(q => q.id === id); return m && m.hasAudio ? resolveMediaPath(m) : null; };
+  const soundOf = (c) => {
+    if (!c.noAudio) return { c, f: mediaPath(c.mediaId), s0: c.in || 0, s1: (c.in || 0) + c.dur * (c.speed || 1), vol: c.muted ? 0 : (c.volume == null ? 1 : c.volume) };
+    const a = P.clips.find(x => x.type === 'audio' && x.mediaId === c.mediaId && Math.abs(x.start - c.start) < F * 1.5);
+    return a ? { c: a, f: mediaPath(a.mediaId), s0: a.in || 0, s1: (a.in || 0) + a.dur * (a.speed || 1), vol: a.muted ? 0 : (a.volume == null ? 1 : a.volume) } : null;
+  };
   const fmtSrc = (t) => { const mm = Math.floor(t / 60), ss = (t - mm * 60).toFixed(2); return `${mm}:${ss.padStart(5, '0')}`; };
+  const thrOf = new Map();
+  for (const f of new Set(vmain.map(c => mediaPath(c.mediaId)).filter(f => f && fs.existsSync(f)))) {
+    const parts = await pool(vmain.filter(c => mediaPath(c.mediaId) === f), 6, (c) => pcmDb(f, c.in || 0, c.dur));
+    const vals = []; for (const p of parts) for (const v of p) if (v > 0) vals.push(v);
+    thrOf.set(f, Math.max(55, pctl(vals, 0.15) + 15));
+  }
   const jobs = [];
-  for (const x of srcs) {
-    const f = fileOf(x.c.mediaId), thr = thrOf.get(x.c.mediaId); if (!f || thr == null) continue;
-    const contNext = srcs.some(y => y !== x && y.c.mediaId === x.c.mediaId && Math.abs(y.s0 - x.s1) < 0.05 && Math.abs(y.t0 - x.t1) < F * 1.5);
-    const contPrev = srcs.some(y => y !== x && y.c.mediaId === x.c.mediaId && Math.abs(y.s1 - x.s0) < 0.05 && Math.abs(y.t1 - x.t0) < F * 1.5);
-    const kindName = x.c.type === 'audio' ? '떼어 낸 소리' : '컷';
-    if (!contNext) jobs.push({ f, t: x.s1, thr, then: () => add(x.t1, 'cutEnd', `말 도중에 끊김 — ${kindName} 끝에서 목소리(가운데 채널)가 이어져요 · 원본 ${fmtSrc(x.s1)}`, x.c) });
-    if (!contPrev && x.t0 > F) jobs.push({ f, t: x.s0, thr, then: () => add(x.t0, 'cutStart', `말 중간에서 시작 — ${kindName} 시작 앞에서 목소리(가운데 채널)가 이어져 와요 · 원본 ${fmtSrc(x.s0)}`, x.c) });
+  for (let i = 0; i < vmain.length - 1; i++) {
+    const g = soundOf(vmain[i]), h = soundOf(vmain[i + 1]), t = vmain[i + 1].start;
+    if (g && h && g.f === h.f && Math.abs(h.s0 - g.s1) < 0.02) continue;          // 원본이 이어짐 = 컷 아님
+    if (g && g.f && thrOf.has(g.f) && g.vol >= 1) jobs.push({ f: g.f, t: g.s1, thr: thrOf.get(g.f), then: () => add(t, 'cutEnd', `말 도중에 끊김 — 앞 컷 끝에서 목소리(가운데 채널)가 이어져요 · 원본 ${fmtSrc(g.s1)}`, vmain[i]) });
+    if (h && h.f && thrOf.has(h.f) && h.vol >= 1) jobs.push({ f: h.f, t: h.s0, thr: thrOf.get(h.f), then: () => add(t, 'cutStart', `말 중간에서 시작 — 컷 시작 앞에서 목소리(가운데 채널)가 이어져 와요 · 원본 ${fmtSrc(h.s0)}`, vmain[i + 1]) });
   }
   const hits = await pool(jobs, 8, (j) => edgeVoiced(j.f, j.t, j.thr));
   jobs.forEach((j, i) => { if (hits[i]) j.then(); });

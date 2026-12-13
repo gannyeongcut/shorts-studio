@@ -4,6 +4,10 @@ const path = require('path');
 const fs = require('fs');
 
 app.setName('ShortsStudio');
+// 다른 창에 완전히 가려지면 Windows가 화면 그리기를 멈춰 재생 시간·화면 캡처가 멈춤 — 가려져도 계속 그리게 (2026-12-14)
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
 // ── 명령줄 ──
 //   ShortsStudio.exe "x.ssp"                 = 그 프로젝트 열기 (켜져 있으면 켜진 창에서)
 //   ShortsStudio.exe --open "x.ssp"          = 같음. 같은 .ssp 를 다시 넘기면 그 프로젝트를 새 내용으로 바꿔서 엶

@@ -3362,10 +3362,12 @@ function renderHome() {
   renderHomeSide(all, map);
   const fname = homeFolder ? fd.folders.find(f => f.id === homeFolder).name : '';
   $('#homeTitle').textContent = homeFolder ? fname : '프로젝트';
-  const list = all.filter(p => (!homeFolder || map[p.id] === homeFolder) && (!q || p.name.toLowerCase().includes(q)));
+  const inFolder = (p) => map[p.id] && fd.folders.some(f => f.id === map[p.id]);
+  // 홈 = 폴더에 안 넣은 프로젝트만 (2026-12-14 사용자) · 단, 검색할 때는 폴더 안 것까지 찾아 줌(폴더 이름 붙여서)
+  const list = all.filter(p => (homeFolder ? map[p.id] === homeFolder : (q || !inFolder(p))) && (!q || p.name.toLowerCase().includes(q)));
   const box = $('#projGrid'); box.innerHTML = '';
   $('#projEmpty').classList.toggle('hidden', list.length > 0 || !!q);
-  $('#projEmpty').textContent = homeFolder ? '이 폴더는 비어 있어요. 홈에서 프로젝트를 끌어다 왼쪽 폴더에 놓으면 들어와요.' : '아직 프로젝트가 없어요. 위의 「프로젝트 만들기」를 눌러 시작하세요.';
+  $('#projEmpty').textContent = homeFolder ? '이 폴더는 비어 있어요. 홈에서 프로젝트를 끌어다 왼쪽 폴더에 놓으면 들어와요.' : all.length ? '모든 프로젝트가 폴더에 들어 있어요. 왼쪽 폴더를 눌러 보세요.' : '아직 프로젝트가 없어요. 위의 「프로젝트 만들기」를 눌러 시작하세요.';
   $('#projCount').textContent = list.length ? `${list.length}개` : '';
   for (const p of list) {
     const d = new Date(p.modified);

@@ -159,6 +159,7 @@ function applyOp(op, out) {
       if (op.track != null) { const t = findTrack(op.track); if (!t) throw new Error('없는 트랙: ' + op.track); c.track = t.id; }
       if (op.text != null) c.text = String(op.text);
       for (const f of ['color', 'size', 'font', 'opacity', 'rot']) if (op[f] != null) c[f] = op[f];
+      for (const f of ['muted', 'noAudio']) if (op[f] != null) c[f] = !!op[f];
       if (op.in != null) c.in = Math.max(0, +op.in);
       if (op.start != null) c.start = Math.max(0, +op.start);
       if (op.speed != null) changeLenWithRipple(c, () => setSpeed(c, clamp(+op.speed, 0.1, 10)));

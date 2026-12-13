@@ -2541,6 +2541,8 @@ async function convertCapcut(folder, onStep) {
           const mt = media.get(path.normalize(p)).type;
           Object.assign(c, { type: k === 'audios' ? 'audio' : mt, in: (st.start || 0) / US, speed: s.speed || 1, volume: s.volume == null ? 1 : s.volume });
           if (s.volume === 0) c.muted = true;
+          // CapCut에서 「오디오 분리」한 영상: 소리는 따로 떼어 낸 오디오 클립에만 있음 → 영상 쪽은 소리 없음 (안 읽으면 두 번 겹쳐 남)
+          if (k === 'videos' && x.has_sound_separated) { c.noAudio = true; c.muted = false; }
           for (const [rk, rx] of refs) if (rk === 'audio_fades') { c.fadeIn = (rx.fade_in_duration || 0) / US; c.fadeOut = (rx.fade_out_duration || 0) / US; }
         } else if (k === 'texts') {
           const cj = JSON.parse(x.content), sts = cj.styles || [], s0 = sts[0] || {};
@@ -2771,7 +2773,7 @@ function buildCapcutDraft(proj, base) {
         if (!m || !fs.existsSync(resolveMediaPath(m))) warn.add('원본 파일 없음: ' + (m ? m.name : '?'));
         if (c.type === 'audio') Object.assign(mat, { path: p, name: m ? m.name : '', duration: usOf(m ? m.duration : c.dur), wave_points: [], video_id: '' });
         else Object.assign(mat, { path: p, media_path: '', material_name: m ? m.name : '', width: m ? m.w : W, height: m ? m.h : H, type: c.type === 'image' ? 'photo' : 'video',
-          duration: c.type === 'image' ? 10800000000 : usOf(m ? m.duration : c.dur), has_audio: c.type === 'video' ? !!(m && m.hasAudio) : false });
+          duration: c.type === 'image' ? 10800000000 : usOf(m ? m.duration : c.dur), has_audio: c.type === 'video' ? !!(m && m.hasAudio) : false, has_sound_separated: c.type === 'video' && !!c.noAudio });
         const sp = c.speed || 1;
         s.source_timerange = { start: usOf(c.in || 0), duration: usOf(c.dur * sp) };
         s.speed = sp;

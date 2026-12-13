@@ -66,12 +66,7 @@ renderRuler = function (dur) {
     tlRuler.appendChild(d);
   }
 };
-window.addEventListener('keydown', (e) => {
-  const tag = (e.target.tagName || '').toLowerCase();
-  if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
-  if (document.querySelector('.modal:not(.hidden)')) return;
-  if ((e.key === 'm' || e.key === 'M' || e.key === 'ㅡ') && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); addNoteHere(); }
-});
+// M 키는 keys.js 단축키 표에서 처리
 
 // ───────────────────────── 2) 손봄 기록 ─────────────────────────
 // 되돌리기 한 단계 = 한 줄. source: 'user'(사용자가 직접) | 'claude'(조작 통로로)
@@ -423,3 +418,38 @@ async function showChecks() {
   }
 }
 document.querySelector('#tCheck').onclick = showChecks;
+
+// ───────────────────────── 5) G = 오른쪽 요소들을 재생 위치(흰 막대)로 당기기 ─────────────────────────
+// 흰 막대 오른쪽에서 시작하는 모든 클립(자막·소리·영상)을, 가장 가까운 것과 막대 사이 거리만큼 왼쪽으로 함께 옮김 → 가장 가까운 것이 막대에 딱 붙음
+// 막대를 가로지르는 클립이 있는 트랙은 그 클립 끝과 겹치지 않는 만큼만 (모두 같은 만큼 움직여 서로 맞춰 둔 싱크는 그대로)
+// 사전 설정(템플릿)은 예외 — 움직이지도, 막지도 않음 (2026-12-14 사용자)
+function pullToPlayhead() {
+  if (homeOpen || !project) return;
+  const F = 1 / fps(), t = time, total = R.projectDuration(project);
+  const tplClip = (c) => isTemplateClip(c, total) || (trackById(c.track) || {}).name === '템플릿';
+  const right = project.clips.filter(c => c.start >= t - 1e-4 && !tplClip(c));
+  if (!right.length) { toast('흰 막대 오른쪽에 요소가 없어요'); return; }
+  let d = Math.min(...right.map(c => c.start)) - t;
+  if (d < 1e-4) { toast('가장 가까운 요소가 이미 흰 막대에 붙어 있어요'); return; }
+  // 막대를 가로지르는 클립과 겹치지 않게
+  let limit = Infinity, blocker = null, blockClip = null;
+  for (const tr of project.tracks) {
+    const across = project.clips.filter(c => c.track === tr.id && !tplClip(c) && c.start < t - 1e-4 && c.start + c.dur > t + 1e-4);
+    const after = right.filter(c => c.track === tr.id);
+    if (!across.length || !after.length) continue;
+    const room = Math.min(...after.map(c => c.start)) - Math.max(...across.map(c => c.start + c.dur));
+    if (room < limit) { limit = room; blocker = tr; blockClip = across.reduce((a, b) => (a.start + a.dur > b.start + b.dur ? a : b)); }
+  }
+  if (limit < d - 1e-4) {
+    const where = `흰 막대가 「${blocker.name}」 클립(${fmtTC(blockClip.start)}~${fmtTC(blockClip.start + blockClip.dur)}) 한가운데에 있어요`;
+    if (limit < 1e-4) { toast(`${where} — 당기면 겹쳐서 못 당겨요. 모든 트랙이 끊긴 빈자리에 흰 막대를 두고 G를 누르세요.`, 6000); return; }
+    toast(`${where} — 겹치지 않게 ${limit.toFixed(2)}초만 당겼어요. 끝까지 붙이려면 모든 트랙이 끊긴 빈자리에서 누르세요.`, 6000);
+    d = limit;
+  }                                          // 칸으로 반올림하지 않음 — 가장 가까운 것이 막대에 「딱」 붙어야 함
+  const before = snapshot();
+  for (const c of right) c.start = Math.max(0, +(c.start - d).toFixed(6));
+  ctlSource = null; commit(before);
+  renderTimeline(); renderInspector(); requestDraw();
+  if (limit >= d) toast(`오른쪽 요소 ${right.length}개를 ${d.toFixed(2)}초 당겼어요`, 2500);
+}
+// G 키는 keys.js 단축키 표에서 처리

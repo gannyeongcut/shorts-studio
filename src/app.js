@@ -1459,6 +1459,12 @@ function clipEl(c) {
     if (e.button !== 0) return;
     e.stopPropagation();
     const mode = e.target.classList.contains('l') ? 'l' : e.target.classList.contains('r') ? 'r' : 'move';
+    // Ctrl+끌기는 클립 위에서 시작해도 사각형으로 (더하기/빼기는 상자 안을 보고) — 안 움직이고 떼면 그 클립만 넣고 빼기
+    if (e.ctrlKey && !e.shiftKey && mode === 'move') {
+      e.preventDefault();
+      startMarquee(e, () => { selection = selection.includes(c.id) ? selection.filter(i => i !== c.id) : [...selection, c.id]; renderTimeline(); renderInspector(); requestDraw(); });
+      return;
+    }
     // 더블클릭은 직접 셈 — 첫 클릭에서 타임라인을 다시 그려 클립 칸이 새로 바뀌므로 브라우저 dblclick이 안 옴
     const now = performance.now();
     if (mode === 'move' && clipDbl.id === c.id && now - clipDbl.t < 450 && Math.abs(e.clientX - clipDbl.x) < 6 && Math.abs(e.clientY - clipDbl.y) < 6) {
@@ -1647,10 +1653,13 @@ function rulerScrub(e) {
 tlRuler.addEventListener('mousedown', rulerScrub);
 $('#tlPlayhead .knob').addEventListener('mousedown', (e) => { e.stopPropagation(); rulerScrub(e); });
 $('#tlPlayhead .grab').addEventListener('mousedown', (e) => { e.stopPropagation(); rulerScrub(e); });
-// 빈 곳: 클릭 = 선택 해제 + 재생 위치 이동 / 끌기 = 사각형 안 클립 고르기 (Shift = 더하기)
-tlRows.addEventListener('mousedown', (e) => {
-  if (e.target.closest('.clip') || e.button !== 0) return;
-  const x0 = e.clientX, y0 = e.clientY, base = e.shiftKey || e.ctrlKey ? [...selection] : [];
+// 사각형으로 고르기 — 그냥 끌기 = 새로 고르기 · Shift+끌기 = 더하기
+// Ctrl+끌기 = 상자 안을 보고 알아서: 안 골라진 게 하나라도 있으면 더하기, 전부 골라진 것이면 빼기 (끄는 동안 계속 다시 판단)
+// onClick: 움직이지 않고 뗐을 때 할 일 (없으면 빈 곳 클릭 동작)
+function startMarquee(e, onClick) {
+  const x0 = e.clientX, y0 = e.clientY;
+  const mode = e.ctrlKey && !e.shiftKey ? 'auto' : e.shiftKey ? 'add' : 'set';
+  const base = mode === 'set' ? [] : [...selection];
   let box = null;
   const mm = (ev) => {
     if (!box && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
@@ -1660,17 +1669,25 @@ tlRows.addEventListener('mousedown', (e) => {
     Object.assign(box.style, { left: (L - ir.left) + 'px', top: (T - ir.top) + 'px', width: (R2 - L) + 'px', height: (B - T) + 'px' });
     const hit = [];
     tlRows.querySelectorAll('.clip').forEach(el => { const r = el.getBoundingClientRect(); if (r.right > L && r.left < R2 && r.bottom > T && r.top < B) hit.push(el.dataset.id); });
-    selection = [...new Set([...base, ...hit])];
+    const sub = mode === 'auto' && hit.length > 0 && hit.every(id => base.includes(id));   // 상자 안이 전부 이미 골라진 것 → 빼기
+    box.classList.toggle('sub', sub);
+    selection = sub ? base.filter(id => !hit.includes(id)) : [...new Set([...base, ...hit])];
     tlRows.querySelectorAll('.clip').forEach(el => el.classList.toggle('sel', selection.includes(el.dataset.id)));
   };
-  const mu = (ev) => {
+  const mu = () => {
     window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
     if (box) { box.remove(); renderTimeline(); renderInspector(); requestDraw(); return; }
-    if (!e.shiftKey) { selection = []; renderTimeline(); renderInspector(); requestDraw(); }
+    if (onClick) { onClick(); return; }
+    if (!e.shiftKey && !e.ctrlKey) { selection = []; renderTimeline(); renderInspector(); requestDraw(); }
     if (player.playing) player.pause();
     seek((x0 - tlRows.getBoundingClientRect().left) / pps);
   };
   window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
+}
+// 빈 곳: 클릭 = 선택 해제 + 재생 위치 이동 / 끌기 = 사각형 안 클립 고르기
+tlRows.addEventListener('mousedown', (e) => {
+  if (e.target.closest('.clip') || e.button !== 0) return;
+  startMarquee(e);
 });
 tlScroll.addEventListener('scroll', () => {
   tlHeads.scrollTop = tlScroll.scrollTop;
@@ -1936,7 +1953,23 @@ function pasteClips() {
 
 // ───────────────────────── 복합 클립 ─────────────────────────
 // root = 저장되는 전체 프로젝트, project = 지금 편집 중인 범위(맨 바깥 또는 복합 클립 안)
-function setRoot(p) { root = p; scopePath = []; project = root; updateScopeBar(); }
+// 규칙(2026-12-14 사용자): 사전 설정(템플릿) 트랙은 언제나 맨 위 — 자막 트랙들보다 위. 열기·새로 만들기·가져오기·명령줄 내보내기 모두.
+// 템플릿 = tpl 표시가 있거나, 이름이 「사전 설정·템플릿」이거나, 영상 처음부터 거의 끝까지 덮는 복합 클립
+function isTemplateClip(c, total) {
+  if (c.type !== 'compound') return false;
+  if (c.tpl || /사전 설정|템플릿|preset/i.test(c.name || '')) return true;
+  return total > 0 && c.start < 0.5 && c.start + c.dur >= total * 0.9;
+}
+function templatesOnTop(p) {
+  if (!p || !Array.isArray(p.tracks) || !Array.isArray(p.clips)) return false;
+  const total = R.projectDuration(p);
+  const tplIds = new Set(p.tracks.filter(t => { const cs = p.clips.filter(c => c.track === t.id); return cs.length && cs.every(c => isTemplateClip(c, total)) || t.name === '템플릿' && cs.length; }).map(t => t.id));
+  if (!tplIds.size) return false;
+  const order = [...p.tracks.filter(t => tplIds.has(t.id)), ...p.tracks.filter(t => !tplIds.has(t.id))];
+  if (order.every((t, i) => t === p.tracks[i])) return false;
+  p.tracks = order; return true;
+}
+function setRoot(p) { try { templatesOnTop(p); } catch (e) { console.warn(e); } root = p; scopePath = []; project = root; updateScopeBar(); }
 function scopeChain() {
   const chain = []; let obj = root;
   for (const id of scopePath) {
@@ -2145,6 +2178,7 @@ function openClipMenu(x, y) {
     ['키프레임 넣기/빼기', 'K', !!(one && one.type !== 'audio' && R.isActive(one, time)) || !!(one && one.type === 'audio'), () => toggleKeyframe(one)],
     ['영상 속도를 나레이션 길이에 맞추기', '', has('video') && (has('audio') || has('text')) && cs.length >= 2, matchLength]
   ];
+  for (const it of items) { const mk = menuKey(it[0]); if (mk !== null) it[1] = mk; }   // 지금 단축키로 표시
   const menu = $('#clipMenu');
   menu.innerHTML = items.map((it, i) => it === '-' ? '<hr>' : `<button data-i="${i}" ${it[2] ? '' : 'disabled'}>${it[0]}${it[1] ? `<kbd>${it[1]}</kbd>` : ''}</button>`).join('');
   menu.classList.remove('hidden');
@@ -2233,26 +2267,7 @@ function projectPane() {
       <div class="row-btns" style="margin-bottom:16px"><button id="pFxAll">모든 자막에 등장 효과·「!」 떨림</button><button id="pSfxAll">효과음 음량 맞추기</button><button id="pPrune">빈 트랙 정리</button></div>
       <h3>단축키</h3>
       <div class="keys">
-        <b>Space</b><span>재생 / 정지</span>
-        <b>M</b><span>재생 위치에 메모 남기기 (눈금 줄의 노란 핀 — 클릭하면 열기·완료·지우기)</span>
-        <b>방향키</b><span>고른 영상·자막 이동 (기본 1px · Ctrl 5px · Shift 10px, 메뉴 > 설정에서 바꿈) — 아무것도 안 고르면 프레임 이동</span>
-        <b>Space + 끌기</b><span>타임라인 좌우 이동 (민감도: 메뉴 > 설정)</span>
-        <b>S · Ctrl+B</b><span>분할</span>
-        <b>Delete</b><span>삭제</span>
-        <b>K</b><span>키프레임</span>
-        <b>F</b><span>화면 꽉 채우기</span>
-        <b>← →</b><span>한 프레임 (Shift: 1초) — 클립을 안 골랐을 때</span>
-        <b>Ctrl+Z / Y</b><span>되돌리기 / 다시 하기</span>
-        <b>Ctrl+C / X / V</b><span>복사 / 잘라내기 / 붙여넣기</span>
-        <b>Ctrl+A</b><span>클립 전부 고르기</span>
-        <b>Ctrl+S</b><span>바로 저장 (평소엔 자동) · Ctrl+Shift+S 사본 저장</span>
-        <b>Home / End</b><span>처음 / 끝으로</span>
-        <b>Alt+G</b><span>복합 클립 만들기 (Alt+Shift+G 풀기)</span>
-        <b>Esc</b><span>복합 클립에서 나오기</span>
-        <b>Ctrl+휠</b><span>타임라인 확대·축소 (마우스 자리 기준)</span>
-        <b>Ctrl+PrtSc</b><span>화면을 PNG로 바탕화면에</span>
-        <b>Alt+끌기</b><span>미리보기에서 위치 키프레임 함께 옮기기</span>
-        <b>더블클릭</b><span>자막 → 글자 고치기 · 복합 클립 → 안으로</span>
+        ${typeof keysHelpHtml === "function" ? keysHelpHtml() : ""}
       </div>
       <p class="mini" style="margin-top:14px">미리보기에서 끌면 위치, 모서리 손잡이는 크기, 아래 동그라미는 회전이에요. 휠은 크기, Shift+휠은 회전.</p>
     </div></div>`;
@@ -3746,27 +3761,13 @@ window.addEventListener('keydown', (e) => {
   if (homeOpen) { if (e.key === 'F12') ipcRenderer.send('toggle-devtools'); return; }
   const tag = (e.target.tagName || '').toLowerCase();
   if ((tag === 'input' && e.target.type !== 'range' && e.target.type !== 'checkbox') || tag === 'textarea' || tag === 'select') return;
+  if (document.querySelector('.modal:not(.hidden):not(.check-modal)')) return;   // 창(설정·내보내기 등)이 떠 있으면 편집 단축키는 안 받음
+  if (runShortcut(e)) return;                       // 바꿀 수 있는 단축키 (keys.js — 자판 위치로 판단)
   const k = e.key.toLowerCase();
-  if (e.ctrlKey && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
-  else if (e.ctrlKey && k === 'y') { e.preventDefault(); redo(); }
-  else if (e.ctrlKey && k === 's') { e.preventDefault(); saveProject(e.shiftKey); }
-  else if (e.ctrlKey && k === 'o') { e.preventDefault(); openProject(); }
-  else if (e.ctrlKey && k === 'c') copySel();
-  else if (e.ctrlKey && k === 'v') pasteClips();
-  else if (e.ctrlKey && k === 'x') { copySel(); deleteSel(); }
-  else if (e.ctrlKey && k === 'b') { e.preventDefault(); splitAt(); }
-  else if (e.altKey && k === 'g') { e.preventDefault(); e.shiftKey ? unwrapCompound() : makeCompound(); }
-  else if (e.ctrlKey && k === 'a') { e.preventDefault(); selection = project.clips.map(c => c.id); renderTimeline(); renderInspector(); }
-  else if (k === ' ') { e.preventDefault(); if (!e.repeat && !spaceDown) { spaceDown = true; spaceDragged = false; document.body.classList.add('space-pan'); } }
-  else if (k === 's' && !e.ctrlKey) splitAt();
-  else if (k === 'delete' || k === 'backspace') deleteSel();
+  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat && !spaceDown) { spaceDown = true; spaceDragged = false; document.body.classList.add('space-pan'); } }
   else if (k.startsWith('arrow') && nudgeTargets().length) { e.preventDefault(); nudgeSel(k, setting(e.shiftKey ? 'nudge10' : e.ctrlKey ? 'nudge5' : 'nudge1')); }
   else if (k === 'arrowleft') { e.preventDefault(); seek(time - (e.shiftKey ? 1 : frame())); }
   else if (k === 'arrowright') { e.preventDefault(); seek(time + (e.shiftKey ? 1 : frame())); }
-  else if (k === 'home') seek(0);
-  else if (k === 'end') seek(R.projectDuration(project));
-  else if (k === 'k') toggleKeyframe();
-  else if (k === 'f') fitSel('cover');
   else if (k === 'escape' && scopePath.length) exitCompound();   // 복합 클립 안이면 Esc 한 번에 바깥으로
   else if (k === 'escape') { selection = []; renderTimeline(); renderInspector(); requestDraw(); }
   else if (k === 'f12') ipcRenderer.send('toggle-devtools');
@@ -3774,11 +3775,11 @@ window.addEventListener('keydown', (e) => {
 // ── 스페이스를 누른 채 타임라인을 끌면 아래 스크롤바가 마우스 방향대로 움직임 ──
 let spaceDown = false, spaceDragged = false;
 window.addEventListener('keyup', (e) => {
-  if (e.key !== ' ' || !spaceDown) return;
+  if (e.code !== 'Space' || !spaceDown) return;
   spaceDown = false; document.body.classList.remove('space-pan');
   const tag = (e.target.tagName || '').toLowerCase();
   if (tag === 'textarea' || (tag === 'input' && e.target.type !== 'range' && e.target.type !== 'checkbox')) return;
-  if (!spaceDragged && !homeOpen) player.toggle();     // 끌지 않았으면 원래대로 재생/정지
+  if (!spaceDragged && !homeOpen && spaceIsPlay()) player.toggle();     // 끌지 않았으면 재생/정지 (Space 가 재생 키일 때)
 });
 window.addEventListener('blur', () => { spaceDown = false; document.body.classList.remove('space-pan'); });
 document.querySelector('#timeline').addEventListener('mousedown', (e) => {
@@ -3809,8 +3810,10 @@ function showSettings() {
       <div class="mini">${d.help}</div></div>`).join('')}
     <h3 style="margin:18px 0 8px;font-size:13px">켜고 끄기</h3>
     ${toggles.map(([k, l, d]) => `<label class="chkrow"><input type="checkbox" data-tog="${k}" ${on(k, d) ? 'checked' : ''}> ${l}</label>`).join('')}
+    <div class="km-wrap">${keymapSectionHtml()}</div>
     <div class="btns"><button class="c accent">닫기</button></div></div>`;
   document.body.appendChild(m);
+  wireKeymapSection(m);
   m.querySelectorAll('[data-set]').forEach(r => { paintRange(r); r.oninput = () => { localStorage.setItem('set.' + r.dataset.set, r.value); m.querySelector(`[data-v="${r.dataset.set}"]`).textContent = r.value + SETTINGS_DEF[r.dataset.set].unit; paintRange(r); }; });
   m.querySelectorAll('[data-def]').forEach(b => b.onclick = () => { const k = b.dataset.def, r = m.querySelector(`[data-set="${k}"]`); r.value = SETTINGS_DEF[k].def; r.oninput(); });
   m.querySelectorAll('[data-tog]').forEach(cb => cb.onchange = () => { localStorage.setItem(cb.dataset.tog, cb.checked ? '1' : '0'); if (cb.dataset.tog === 'linkage') updateLinkBtn(); if (!homeOpen) renderInspector(); });
@@ -3832,7 +3835,9 @@ document.addEventListener('drop', (e) => {
 });
 
 // ───────────────────────── 시작 ─────────────────────────
-(async function boot() {
+// 시작은 모든 스크립트(control.js·keys.js)를 다 읽은 뒤에 — 먼저 시작하면 keys.js 함수가 없어 켜다 멈춤(2026-12-14 재생 안 됨 사고)
+const bootWhenReady = (fn) => (document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', fn, { once: true }) : setTimeout(fn, 0));
+bootWhenReady(async function boot() {
   PATHS = await ipcRenderer.invoke('paths');
   const bundled = path.join(PATHS.resources, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
   FFMPEG = fs.existsSync(bundled) ? bundled : 'ffmpeg';
@@ -3849,4 +3854,4 @@ document.addEventListener('drop', (e) => {
   showHome();
   if (PATHS.cli && (PATHS.cli.open || PATHS.cli.new)) setTimeout(() => handleCli(PATHS.cli), 300);
   window.__shorts = { player, hitTest, insideBox, clipBox, stagePoint, opaqueAt, renderTimeline, applyTextFx, normalizeSfx, fitTextWidth, pruneEmptyTracks, openProject, handleCli, isSfxClip, normalizeClips, saveSnapshot, get pps() { return pps; }, exportToCapcut, buildCapcutDraft, pickCapcutBase, capcutRunning, mergeClips, convertCapcut, listCapcutDrafts, showCapcutPicker, goHome, newProjectFromHome, openProjectFolder, listProjects, renderHome, get homeOpen() { return homeOpen; }, get project() { return project; }, set project(p) { setRoot(p); afterLoad(); }, get root() { return root; }, makeCompound, unwrapCompound, enterCompound, exitCompound, exportVideo, importFiles, applyTemplate, TEMPLATES: () => TEMPLATES, seek, addTextClip, TEXT_PRESETS, splitAt, setSel: (s) => { selection = s; renderTimeline(); renderInspector(); }, detachAudio, setSpeed };
-})();
+});

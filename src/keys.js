@@ -1,0 +1,145 @@
+'use strict';
+/* 강냉컷 — 단축키 한 곳 (app.js · control.js 다음에 불러옴)
+   · 키는 「자판 위치」(e.code)로 판단 → 한글 입력 상태에서도 똑같이 동작
+   · 메뉴 > 설정 > 단축키에서 바꿀 수 있음 (localStorage 'keymap') */
+
+// 키 이름: e.code → 보기 좋은 이름
+function codeName(code) {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit\d$/.test(code)) return code.slice(5);
+  if (/^Numpad\d$/.test(code)) return 'Num' + code.slice(6);
+  if (/^F\d{1,2}$/.test(code)) return code;
+  return ({ Space: 'Space', Delete: 'Delete', Backspace: 'Backspace', Home: 'Home', End: 'End', Escape: 'Esc', Enter: 'Enter', Tab: 'Tab', Insert: 'Insert', PageUp: 'PageUp', PageDown: 'PageDown',
+    BracketLeft: '[', BracketRight: ']', Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Semicolon: ';', Quote: "'", Minus: '-', Equal: '=', Backquote: '`',
+    NumpadAdd: 'Num+', NumpadSubtract: 'Num-', NumpadMultiply: 'Num*', NumpadDivide: 'Num/', NumpadEnter: 'NumEnter', NumpadDecimal: 'Num.' })[code] || code;
+}
+const MOD_CODES = /^(Control|Shift|Alt|Meta)(Left|Right)$/;
+function comboOf(e) {
+  if (MOD_CODES.test(e.code) || !e.code) return null;
+  return (e.ctrlKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + codeName(e.code);
+}
+
+// 바꿀 수 있는 동작들 (keys = 기본값)
+const KEY_ACTIONS = [
+  { id: 'play', label: '재생 / 정지', keys: ['Space'] },
+  { id: 'split', label: '분할 (재생 위치에서 자르기)', keys: ['S', 'Ctrl+B'], run: () => splitAt() },
+  { id: 'delete', label: '삭제', keys: ['Delete', 'Backspace'], run: () => deleteSel() },
+  { id: 'undo', label: '되돌리기', keys: ['Ctrl+Z'], run: () => undo() },
+  { id: 'redo', label: '다시 하기', keys: ['Ctrl+Y', 'Ctrl+Shift+Z'], run: () => redo() },
+  { id: 'copy', label: '복사', keys: ['Ctrl+C'], run: () => copySel() },
+  { id: 'cut', label: '잘라내기', keys: ['Ctrl+X'], run: () => { copySel(); deleteSel(); } },
+  { id: 'paste', label: '붙여넣기', keys: ['Ctrl+V'], run: () => pasteClips() },
+  { id: 'selectAll', label: '클립 전부 고르기', keys: ['Ctrl+A'], run: () => { selection = project.clips.map(c => c.id); renderTimeline(); renderInspector(); toast(`클립 ${selection.length}개를 골랐어요`, 1500); } },
+  { id: 'keyframe', label: '키프레임 넣기·빼기', keys: ['K'], run: () => toggleKeyframe() },
+  { id: 'fit', label: '화면 꽉 채우기', keys: ['F'], run: () => fitSel('cover') },
+  { id: 'note', label: '메모 남기기', keys: ['M'], run: () => addNoteHere() },
+  { id: 'pull', label: '빈자리 당기기 (오른쪽 요소를 흰 막대로)', keys: ['G'], run: () => { if (player.playing) player.pause(); pullToPlayhead(); } },
+  { id: 'check', label: '검사', keys: [], run: () => showChecks() },
+  { id: 'compound', label: '복합 클립 만들기', keys: ['Alt+G'], run: () => makeCompound() },
+  { id: 'uncompound', label: '복합 클립 풀기', keys: ['Alt+Shift+G'], run: () => unwrapCompound() },
+  { id: 'home', label: '처음으로', keys: ['Home'], run: () => seek(0) },
+  { id: 'end', label: '끝으로', keys: ['End'], run: () => seek(R.projectDuration(project)) },
+  { id: 'save', label: '바로 저장', keys: ['Ctrl+S'], run: () => saveProject(false) },
+  { id: 'saveAs', label: '사본을 다른 곳에 저장', keys: ['Ctrl+Shift+S'], run: () => saveProject(true) },
+  { id: 'open', label: '.ssp 파일 열기', keys: ['Ctrl+O'], run: () => openProject() },
+  { id: 'detach', label: '오디오 분리', keys: [], run: () => detachAudio(false) },
+  { id: 'merge', label: '합치기', keys: [], run: () => mergeClips() },
+  { id: 'scene', label: '장면 분할', keys: [], run: () => sceneSplit() },
+  { id: 'settings', label: '설정 창 열기', keys: [], run: () => showSettings() },
+];
+// 바꿀 수 없는 키 (안내에만 보임)
+const FIXED_KEYS = [
+  ['← →', '한 프레임 (Shift: 1초) — 클립을 안 골랐을 때'],
+  ['방향키', '고른 영상·자막 이동 (기본 1px · Ctrl 5px · Shift 10px — 거리는 설정에서)'],
+  ['Space + 끌기', '타임라인 좌우 이동'],
+  ['Esc', '복합 클립에서 나오기 · 고르기 풀기'],
+  ['끌기 / Shift / Ctrl', '사각형으로 고르기 / 더하기 / Ctrl은 알아서(안 골라진 게 있으면 더하기, 전부 골라진 것이면 빼기)'],
+  ['Ctrl+휠', '타임라인 확대·축소 (마우스 자리 기준)'],
+  ['Ctrl+PrtSc', '화면을 PNG로 바탕화면에'],
+  ['Alt+끌기', '미리보기에서 위치 키프레임 함께 옮기기'],
+  ['더블클릭', '자막 → 글자 고치기 · 복합 클립 → 안으로'],
+  ['F12', '개발자 도구'],
+];
+const RESERVED = new Set(['Esc', 'F12', 'Ctrl+Shift+I', 'Ctrl+R', 'Ctrl+Shift+R', ...['Left', 'Right', 'Up', 'Down'].flatMap(d => ['', 'Ctrl+', 'Shift+', 'Ctrl+Shift+', 'Alt+'].map(m => m + 'Arrow' + d))]);
+
+function loadKeymap() {
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem('keymap') || '{}'); } catch { }
+  const map = {}; for (const a of KEY_ACTIONS) map[a.id] = Array.isArray(saved[a.id]) ? saved[a.id] : a.keys.slice();
+  return map;
+}
+let keymap = loadKeymap();
+const saveKeymap = () => { const diff = {}; for (const a of KEY_ACTIONS) if (JSON.stringify(keymap[a.id]) !== JSON.stringify(a.keys)) diff[a.id] = keymap[a.id]; localStorage.setItem('keymap', JSON.stringify(diff)); refreshKeyHints(); };
+const keysFor = (id) => keymap[id] || [];
+const keyLabel = (id) => keysFor(id).join(' · ');
+function actionFor(combo) { for (const a of KEY_ACTIONS) if (keysFor(a.id).includes(combo)) return a; return null; }
+
+// app.js 의 keydown 이 먼저 이걸 부름 — 처리했으면 true
+let playKeyDown = false;
+function runShortcut(e) {
+  const combo = comboOf(e); if (!combo) return false;
+  const a = actionFor(combo); if (!a) return false;
+  e.preventDefault();
+  if (a.id === 'play') {
+    if (combo === 'Space') return false;              // Space 는 app.js 가 「누르고 끌기 = 이동, 톡 = 재생」으로 처리
+    if (!e.repeat) player.toggle(); return true;
+  }
+  if (e.repeat && !['undo', 'redo', 'delete'].includes(a.id)) return true;
+  try { a.run(); } catch (err) { console.warn('단축키', a.id, err); }
+  return true;
+}
+// Space 를 재생에서 뺐으면 Space 톡은 재생하지 않음 (끌어서 이동은 그대로)
+const spaceIsPlay = () => keysFor('play').includes('Space');
+
+// 버튼 풍선 도움말·우클릭 메뉴의 키 표시를 지금 키로
+const TITLE_ACT = { tSplit: 'split', tDelete: 'delete', tKey: 'keyframe', tFit: 'fit', btnUndo: 'undo', btnRedo: 'redo', tCompound: 'compound', tCheck: 'check', tMerge: 'merge', tScene: 'scene', tDetach: 'detach' };
+function refreshKeyHints() {
+  for (const [id, act] of Object.entries(TITLE_ACT)) {
+    const el = document.getElementById(id); if (!el) continue;
+    if (!el.dataset.baseTitle) el.dataset.baseTitle = el.title.replace(/\s*\((?:[A-Za-z0-9+, ]|Ctrl|Alt|Shift|Delete)+\)\s*$/, '').trim();
+    const k = keyLabel(act); el.title = el.dataset.baseTitle + (k ? ` (${k})` : '');
+  }
+}
+const MENU_ACT = { '복사': 'copy', '잘라내기': 'cut', '붙여넣기': 'paste', '삭제': 'delete', '분할': 'split', '합치기': 'merge', '장면 분할': 'scene', '오디오 분리': 'detach', '복합 클립 만들기': 'compound', '복합 클립 풀기': 'uncompound', '화면 꽉 채우기': 'fit', '키프레임 넣기/빼기': 'keyframe' };
+const menuKey = (label) => MENU_ACT[label] ? (keysFor(MENU_ACT[label])[0] || '') : null;
+
+// 오른쪽 「단축키」 안내 목록 (아무것도 안 골랐을 때)
+function keysHelpHtml() {
+  const rows = KEY_ACTIONS.filter(a => keysFor(a.id).length).map(a => `<b>${escapeHtml(keyLabel(a.id))}</b><span>${escapeHtml(a.label)}</span>`);
+  const fixed = FIXED_KEYS.map(([k, l]) => `<b>${escapeHtml(k)}</b><span>${escapeHtml(l)}</span>`);
+  return rows.concat(fixed).join('\n') + `<span></span><span class="mini">바꾸기: 메뉴 → 설정 → 단축키</span>`;
+}
+
+// ── 설정 창의 단축키 칸 ──
+function keymapSectionHtml() {
+  return `<h3 style="margin:18px 0 8px;font-size:13px">단축키 <button class="kf-btn km-reset-all" style="float:right">전부 기본값</button></h3>
+    <div class="mini" style="margin-bottom:6px">「바꾸기」를 누르고 새 키를 누르세요. 한글 입력 상태여도 같은 자리 키로 동작해요. Esc = 취소 · Backspace = 비우기(그 동작은 키 없음)</div>
+    <div class="km-list">${KEY_ACTIONS.map(a => `<div class="km-row" data-act="${a.id}"><span class="km-l">${escapeHtml(a.label)}</span><span class="km-k">${keysFor(a.id).map(k => `<kbd>${escapeHtml(k)}</kbd>`).join(' ') || '<span class="mini">없음</span>'}</span><button class="kf-btn km-set">바꾸기</button><button class="kf-btn km-def" ${JSON.stringify(keysFor(a.id)) === JSON.stringify(a.keys) ? 'disabled' : ''}>기본값</button></div>`).join('')}</div>`;
+}
+function wireKeymapSection(box) {
+  const redraw = () => { const sec = box.querySelector('.km-wrap'); sec.innerHTML = keymapSectionHtml(); wire(); };
+  const wire = () => {
+    box.querySelector('.km-reset-all').onclick = () => { keymap = {}; for (const a of KEY_ACTIONS) keymap[a.id] = a.keys.slice(); saveKeymap(); redraw(); toast('단축키를 전부 기본값으로 돌렸어요'); };
+    box.querySelectorAll('.km-row').forEach(row => {
+      const id = row.dataset.act, act = KEY_ACTIONS.find(a => a.id === id);
+      row.querySelector('.km-def').onclick = () => { keymap[id] = act.keys.slice(); for (const o of KEY_ACTIONS) if (o.id !== id) keymap[o.id] = keysFor(o.id).filter(k => !act.keys.includes(k)); saveKeymap(); redraw(); };
+      row.querySelector('.km-set').onclick = () => {
+        const kEl = row.querySelector('.km-k'); kEl.innerHTML = '<span class="km-wait">새 키를 누르세요…</span>';
+        const onKey = (e) => {
+          e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+          if (MOD_CODES.test(e.code)) return;                         // Ctrl·Shift·Alt 만 누른 건 기다림
+          window.removeEventListener('keydown', onKey, true);
+          if (e.code === 'Escape') { redraw(); return; }
+          if (e.code === 'Backspace' && !e.ctrlKey && !e.altKey && !e.shiftKey) { keymap[id] = []; saveKeymap(); redraw(); return; }
+          const combo = comboOf(e);
+          if (RESERVED.has(combo)) { toast(`「${combo}」는 바꿀 수 없는 키예요`, 3000); redraw(); return; }
+          const other = KEY_ACTIONS.find(o => o.id !== id && keysFor(o.id).includes(combo));
+          if (other) { keymap[other.id] = keysFor(other.id).filter(k => k !== combo); toast(`「${combo}」는 「${other.label}」에서 빼고 「${act.label}」에 붙였어요`, 4000); }
+          keymap[id] = [combo]; saveKeymap(); redraw();
+        };
+        window.addEventListener('keydown', onKey, true);
+      };
+    });
+  };
+  wire();
+}
+refreshKeyHints();

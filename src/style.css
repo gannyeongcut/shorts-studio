@@ -441,3 +441,14 @@ body.ph-drag, body.ph-drag * { cursor: ew-resize !important; user-select: none; 
 .check-row .ck { flex: none; padding: 1px 6px; border-radius: 4px; background: #444; font-size: 11px; }
 .ck-cutEnd, .ck-cutStart { background: #7a3b2e !important; } .ck-tiny, .ck-gap { background: #6b5a1e !important; } .ck-loud { background: #7a2e4e !important; }
 .check-row .cm { flex: 1; }
+
+/* Ctrl+끌기 = 선택 빼기 */
+.marquee.sub { border-color: #ff6b6b !important; background: rgba(255,107,107,.12) !important; }
+
+/* 설정 — 단축키 */
+.km-list { border: 1px solid #333; border-radius: 6px; max-height: 300px; overflow-y: auto; }
+.km-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-bottom: 1px solid #2a2a2a; font-size: 12px; }
+.km-row .km-l { flex: 1; } .km-row .km-k { min-width: 120px; text-align: right; }
+.km-row kbd { background: #333; border: 1px solid #555; border-radius: 4px; padding: 1px 6px; font-family: inherit; font-size: 11px; }
+.km-wait { color: #ffcf33; }
+.set-box { width: 560px; }

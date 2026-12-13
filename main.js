@@ -1,0 +1,120 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+app.setName('ShortsStudio');
+// ── 명령줄 ──
+//   ShortsStudio.exe "x.ssp"                 = 그 프로젝트 열기 (켜져 있으면 켜진 창에서)
+//   ShortsStudio.exe --open "x.ssp"          = 같음. 같은 .ssp 를 다시 넘기면 그 프로젝트를 새 내용으로 바꿔서 엶
+//   ShortsStudio.exe --new ["이름"]          = 새 프로젝트
+//   ShortsStudio.exe --export "x.ssp" "y.mp4" [--encoder auto|cpu] [--no-loudnorm] [--fps 30] [--res 1|0.6667] [--crf 18]
+//                                            = 창 없이 내보내기만 하고 끝 (결과: y.mp4.result.json, 끝 코드 0/1)
+function parseCli(argv) {
+  const a = {}, rest = [];
+  for (let i = 0; i < argv.length; i++) {
+    const s = argv[i];
+    // 켜진 앱에 넘어온 명령줄은 Chromium 이 순서를 바꿀 수 있어 「--open 바로 뒤」를 믿지 않고 .ssp 파일을 찾음
+    if (s === '--open') { if (argv[i + 1] && /\.ssp$/i.test(argv[i + 1])) a.open = argv[++i]; }
+    else if (s.startsWith('--open=')) a.open = s.slice(7);
+    else if (s === '--new') { a.new = true; if (argv[i + 1] && !argv[i + 1].startsWith('-') && !/\.ssp$/i.test(argv[i + 1])) a.newName = argv[++i]; }
+    else if (s.startsWith('--new=')) { a.new = true; a.newName = s.slice(6); }
+    else if (s === '--export') { a.exportIn = argv[++i]; a.exportOut = argv[++i]; }
+    else if (s === '--encoder') a.encoder = argv[++i];
+    else if (s === '--no-loudnorm') a.noLoud = true;
+    else if (s === '--fps') a.fps = +argv[++i];
+    else if (s === '--res') a.res = +argv[++i];
+    else if (s === '--crf') a.crf = +argv[++i];
+    else if (/\.ssp$/i.test(s) && !s.startsWith('-')) rest.push(s);
+    else if (!s.startsWith('-') && s !== '.' && !fs.existsSync(s)) a._plain = s;   // 순서가 바뀌어 떨어진 「새 이름」
+  }
+  if (a.new && !a.newName && a._plain) a.newName = a._plain;
+  delete a._plain;
+  if (!a.open && rest.length && !a.exportIn) a.open = rest[0];
+  for (const k of ['open', 'exportIn', 'exportOut']) if (a[k]) a[k] = path.resolve(a[k]);
+  return a;
+}
+const CLI = parseCli(process.argv.slice(1));
+const EXPORT_MODE = !!(CLI.exportIn && CLI.exportOut);
+if (EXPORT_MODE) {
+  // 창 없이 내보내기: 켜져 있는 앱과 안 부딪치게 설정 폴더를 따로 (한 번에 하나 규칙도 안 씀)
+  app.setPath('userData', path.join(require('os').tmpdir(), 'ShortsStudio-export-' + process.pid));
+  try { const tmp = require('os').tmpdir(); for (const n of fs.readdirSync(tmp)) if (/^ShortsStudio-export-\d+$/.test(n) && n !== 'ShortsStudio-export-' + process.pid) fs.rmSync(path.join(tmp, n), { recursive: true, force: true }); } catch { }   // 지난번에 남은 것 정리
+} else {
+  app.setPath('userData', process.env.SHORTS_USERDATA || path.join(app.getPath('appData'), 'ShortsStudio'));  // 시험 때는 따로
+  // 한 번에 하나만 실행 (다운로드·바탕화면 두 exe를 같이 켜면 같은 프로젝트를 서로 덮어쓰게 됨) → 이미 켜져 있으면 그 창을 앞으로 + 명령줄을 넘김
+  if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
+  app.on('second-instance', (_e, argv) => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore(); win.show(); win.focus();
+    const a = parseCli(argv.slice(1));
+    if (a.open || a.new) win.webContents.send('cli', a); else win.webContents.send('second-instance');
+  });
+}
+
+let win;
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1600, height: 960, minWidth: 1200, minHeight: 720, show: !EXPORT_MODE,
+    backgroundColor: '#17181c',
+    title: '쇼츠 스튜디오',
+    icon: path.join(__dirname, 'assets', 'icon.png'),
+    webPreferences: { nodeIntegration: true, contextIsolation: false, webSecurity: false, backgroundThrottling: false }
+  });
+  Menu.setApplicationMenu(null);
+  // Ctrl+PrintScreen = 미리보기 화면 저장 (PrintScreen 은 페이지에 keydown 이 안 오는 경우가 있어 여기서도 잡음)
+  win.webContents.on('before-input-event', (_e, input) => { if (input.key === 'PrintScreen' && input.control) win.webContents.send('snapshot'); });
+  win.loadFile(path.join(__dirname, 'src', 'index.html'));
+  if (EXPORT_MODE) {
+    win.webContents.on('console-message', (_e, _l, msg) => { if (/^\[export\]/.test(msg)) console.log(msg); });
+  }
+  if (process.env.SHORTS_TEST) {
+    // 개발용 자동 시험
+    win.webContents.on('console-message', (_e, _l, msg) => console.log('[page]', msg));
+    win.webContents.once('did-finish-load', async () => {
+      try {
+        const r = await win.webContents.executeJavaScript(fs.readFileSync(process.env.SHORTS_TEST, 'utf8'));
+        console.log('[test-result]', JSON.stringify(r));
+        if (process.env.SHORTS_SHOT) { const img = await win.webContents.capturePage(); fs.writeFileSync(process.env.SHORTS_SHOT, img.toJPEG(85)); }
+      } catch (e) { console.log('[test-error]', e && e.message); }
+      win.__allowClose = true; app.quit();
+    });
+  }
+  win.on('close', (e) => {
+    if (win.__allowClose) return;
+    e.preventDefault();
+    win.webContents.send('want-close');
+  });
+}
+
+ipcMain.handle('open-files', async (_e, opts) => {
+  const r = await dialog.showOpenDialog(win, opts);
+  return r.canceled ? [] : r.filePaths;
+});
+ipcMain.handle('save-file', async (_e, opts) => {
+  const r = await dialog.showSaveDialog(win, opts);
+  return r.canceled ? null : r.filePath;
+});
+ipcMain.handle('confirm', async (_e, opts) => {
+  const r = await dialog.showMessageBox(win, opts);
+  return r.response;
+});
+ipcMain.handle('paths', () => ({
+  userData: app.getPath('userData'),
+  resources: app.isPackaged ? process.resourcesPath : path.join(__dirname, 'vendor'),
+  videos: app.getPath('videos'),
+  desktop: app.getPath('desktop'),
+  cli: CLI,
+  isPackaged: app.isPackaged
+}));
+// 앱 전체 메모리 (모든 프로세스 합, MB) — 성능 측정용
+ipcMain.handle('mem', () => Math.round(app.getAppMetrics().reduce((a, p) => a + (p.memory.workingSetSize || 0), 0) / 1024));
+ipcMain.on('export-done', (_e, code) => { win.__allowClose = true; try { fs.rmSync(app.getPath('userData'), { recursive: true, force: true }); } catch { } app.exit(code || 0); });
+ipcMain.on('really-close', () => { win.__allowClose = true; win.close(); });
+ipcMain.on('show-item', (_e, p) => shell.showItemInFolder(p));
+ipcMain.handle('free-space', (_e, p) => { try { const s = fs.statfsSync(p); return s.bavail * s.bsize; } catch { return -1; } });
+ipcMain.handle('trash', async (_e, p) => { try { await shell.trashItem(p); return true; } catch { return false; } });
+ipcMain.on('toggle-devtools', () => win.webContents.toggleDevTools());
+
+app.whenReady().then(createWindow);
+app.on('window-all-closed', () => app.quit());

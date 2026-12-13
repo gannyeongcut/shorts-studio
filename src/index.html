@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>쇼츠 스튜디오</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- 아이콘 묶음 (직접 그린 선 아이콘) -->
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="i-media" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9.2v5.6l4.6-2.8z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6h14M12 6v13M8.5 19h7"/></symbol>
+    <symbol id="i-template" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7 5 11l4 4"/><path d="M5 11h9a5 5 0 0 1 0 10h-3"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 7 4 4-4 4"/><path d="M19 11h-9a5 5 0 0 0 0 10h3"/></symbol>
+    <symbol id="i-split" viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M8 7H5v10h3M16 7h3v10h-3"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/></symbol>
+    <symbol id="i-detach" viewBox="0 0 24 24"><path d="M4 10v4h3l4 3V7L7 10z"/><path d="M15 9a4 4 0 0 1 0 6M18 7a7 7 0 0 1 0 10"/></symbol>
+    <symbol id="i-slow" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7"/><path d="M12 9v4l2.5 2M10 3h4"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><path d="m12 4 8 8-8 8-8-8z"/></symbol>
+    <symbol id="i-match" viewBox="0 0 24 24"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></symbol>
+    <symbol id="i-magnet" viewBox="0 0 24 24"><path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z"/><path d="M6 8h4M14 8h4"/></symbol>
+    <symbol id="i-snap" viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="2 2"/><path d="M4 8h6v8H4M20 8h-6v8h6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-zoomin" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4M8 11h6M11 8v6"/></symbol>
+    <symbol id="i-zoomout" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4M8 11h6"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+    <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><path d="M4 20 20 4"/></symbol>
+    <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 10v4h3l4 3V7L7 10z"/><path d="M15 9a4 4 0 0 1 0 6"/></symbol>
+    <symbol id="i-volx" viewBox="0 0 24 24"><path d="M4 10v4h3l4 3V7L7 10z"/><path d="m15 10 4 4M19 10l-4 4"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18" cy="12" r="1.2" fill="currentColor"/></symbol>
+    <symbol id="i-film" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 5v14M16 5v14M4 9.5h4M4 14.5h4M16 9.5h4M16 14.5h4"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 17V6l10-2v11"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="15" r="2"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m5 18 5-5 3 3 2-2 4 4"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5.5v13M16 5.5v13" stroke-width="3"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M7 6v12M18 6l-8 6 8 6z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M17 6v12M6 6l8 6-8 6z"/></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 14v5h14v-5"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+    <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M6 4l12 7-5.5 1.5L10 18z"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M10.5 18.5h3"/><path d="M10 8.5v5l4-2.5z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7"/><path d="M6 9.5V20h12V9.5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5V18a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5V9a1.5 1.5 0 0 0-1.5-1.5h-7L10 5H5a1.5 1.5 0 0 0-1.5 1.5z"/></symbol>
+    <symbol id="i-scene" viewBox="0 0 24 24"><rect x="3" y="6" width="7" height="12" rx="1.5"/><rect x="14" y="6" width="7" height="12" rx="1.5"/><path d="M12 3v3M12 18v3M12 10v4"/></symbol>
+    <symbol id="i-merge" viewBox="0 0 24 24"><rect x="3" y="7" width="7" height="10" rx="1.5"/><rect x="14" y="7" width="7" height="10" rx="1.5"/><path d="M10 12h4M12.5 10.5 14 12l-1.5 1.5"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+    <symbol id="i-addtrack" viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="5" rx="1"/><rect x="3" y="13" width="12" height="5" rx="1"/><path d="M19 9v8M15 13h8"/></symbol>
+  </defs>
+</svg>
+
+<!-- 맨 위 줄: 메뉴 · 프로젝트 이름 · 내보내기 -->
+<header id="topbar">
+  <button id="btnHome" class="ghost" title="홈 (프로젝트 목록) — 지금 작업은 저장돼요"><svg class="ic"><use href="#i-home"/></svg></button>
+  <div class="menu-wrap">
+    <button id="btnMenu" class="ghost"><svg class="ic"><use href="#i-menu"/></svg><span>메뉴</span><svg class="ic sm"><use href="#i-down"/></svg></button>
+    <div id="menuPop" class="pop hidden">
+      <button id="btnHome2">홈으로 (프로젝트 목록)</button>
+      <button id="btnNew">새 프로젝트</button>
+      <button id="btnRename">프로젝트 이름 바꾸기</button>
+      <hr>
+      <button id="btnSave">지금 저장 <kbd>Ctrl+S</kbd></button>
+      <button id="btnSaveAs">사본을 파일로 저장 <kbd>Ctrl+Shift+S</kbd></button>
+      <button id="btnOpen">프로젝트 파일 가져오기 <kbd>Ctrl+O</kbd></button>
+      <hr>
+      <button id="btnToCapcut">CapCut 프로젝트로 내보내기</button>
+      <hr>
+      <button id="btnSettings">설정 (민감도 등)</button>
+      <button id="btnDevtools">개발자 도구 <kbd>F12</kbd></button>
+    </div>
+  </div>
+  <div class="spacer"></div>
+  <div class="proj-name" id="projName">새 프로젝트</div>
+  <div class="spacer"></div>
+  <span id="lenBadge" class="badge"></span>
+  <button id="btnExport" class="accent"><svg class="ic"><use href="#i-export"/></svg>내보내기</button>
+</header>
+
+<main id="workspace">
+  <!-- 왼쪽: 소재 패널 -->
+  <aside id="left" class="panel">
+    <nav class="tabs">
+      <button data-tab="media" class="on"><svg class="ic"><use href="#i-media"/></svg><span>미디어</span></button>
+      <button data-tab="text"><svg class="ic"><use href="#i-text"/></svg><span>텍스트</span></button>
+    </nav>
+    <div class="left-body">
+      <div class="subnav" id="subnav-media">
+        <div class="sn-grp"><span>가져오기</span><svg class="ic sm"><use href="#i-down"/></svg></div>
+        <button data-view="media" class="on">미디어</button>
+        <div class="sn-grp"><span>내 보관함</span><svg class="ic sm"><use href="#i-down"/></svg></div>
+        <button data-view="presets">나의 사전 설정</button>
+      </div>
+      <div class="subnav hidden" id="subnav-text">
+        <div class="sn-grp"><span>텍스트 추가</span><svg class="ic sm"><use href="#i-down"/></svg></div>
+        <button class="on">자막 프리셋</button>
+      </div>
+
+      <section class="tab-body" id="tab-media">
+        <div class="view" id="view-media">
+          <div class="lib-tools">
+            <button id="btnImport" class="imp"><svg class="ic"><use href="#i-plus"/></svg>가져오기</button>
+            <div class="search"><svg class="ic sm"><use href="#i-search"/></svg><input id="mediaSearch" placeholder="미디어 검색"></div>
+          </div>
+          <div class="lib-cap">모두</div>
+          <div id="mediaList"></div>
+          <div id="mediaEmpty" class="drop-hint">
+            <svg class="ic big"><use href="#i-plus"/></svg>
+            <div>가져오기</div>
+            <div class="mini">영상·음성·이미지를 여기로 끌어 놓아도 돼요</div>
+          </div>
+        </div>
+        <div class="view hidden" id="view-presets">
+          <div class="lib-tools">
+            <div class="search"><svg class="ic sm"><use href="#i-search"/></svg><input id="presetSearch" placeholder="사전 설정 이름 검색"></div>
+          </div>
+          <div class="lib-cap">모두 · 누르면 새 트랙에 한 번에 깔려요</div>
+          <div id="templateList"></div>
+        </div>
+      </section>
+      <section class="tab-body hidden" id="tab-text">
+        <div class="lib-cap">누르면 재생 위치에 들어가요</div>
+        <div id="textPresetList"></div>
+      </section>
+    </div>
+  </aside>
+  <div class="vsplit" data-split="left"></div>
+
+  <!-- 가운데: 플레이어 -->
+  <section id="center" class="panel">
+    <div class="phead"><span>플레이어</span><span class="dim" id="playerName"></span></div>
+    <div id="stageWrap">
+      <canvas id="stage" width="1080" height="1920"></canvas>
+      <canvas id="overlay"></canvas>
+    </div>
+    <div id="transport">
+      <div class="tc"><span id="timeNow">00:00:00:00</span><span class="slash">|</span><span id="timeTotal">00:00:00:00</span></div>
+      <div class="tp-mid">
+        <button id="btnBack" class="icon" title="한 프레임 뒤로 (←)"><svg class="ic"><use href="#i-prev"/></svg></button>
+        <button id="btnPlay" class="icon play" title="재생/정지 (Space)"><svg class="ic"><use href="#i-play"/></svg></button>
+        <button id="btnFwd" class="icon" title="한 프레임 앞으로 (→)"><svg class="ic"><use href="#i-next"/></svg></button>
+      </div>
+      <div class="tp-right">
+        <button id="btnYT" class="icon" title="유튜브 쇼츠 화면으로 보기 — 버튼·채널 이름에 자막이 가리는지 확인"><svg class="ic"><use href="#i-phone"/></svg></button>
+        <span class="ratio">9:16</span>
+        <button id="btnSnap" class="icon" title="지금 화면을 PNG로 바탕화면에 저장 (Ctrl+PrintScreen)"><svg class="ic"><use href="#i-camera"/></svg></button>
+        <button id="btnFull" class="icon" title="전체 화면으로 보기"><svg class="ic"><use href="#i-full"/></svg></button>
+      </div>
+    </div>
+  </section>
+  <div class="vsplit" data-split="right"></div>
+
+  <!-- 오른쪽: 속성 -->
+  <aside id="right" class="panel">
+    <div id="inspector"></div>
+  </aside>
+</main>
+
+<div class="hsplit" id="hsplit"></div>
+
+<!-- 아래: 타임라인 -->
+<section id="timeline" class="panel">
+  <div id="tlTools">
+    <button class="icon on" title="선택"><svg class="ic"><use href="#i-cursor"/></svg></button>
+    <span class="sep"></span>
+    <button id="btnUndo" class="icon" title="되돌리기 (Ctrl+Z)"><svg class="ic"><use href="#i-undo"/></svg></button>
+    <button id="btnRedo" class="icon" title="다시 하기 (Ctrl+Y)"><svg class="ic"><use href="#i-redo"/></svg></button>
+    <span class="sep"></span>
+    <button id="tSplit" class="icon" title="분할 — 재생 위치에서 자르기 (S, Ctrl+B)"><svg class="ic"><use href="#i-split"/></svg></button>
+    <button id="tMerge" class="icon" title="합치기 — 자른 조각들을 다시 하나로 (붙어 있는 조각을 함께 골라서)"><svg class="ic"><use href="#i-merge"/></svg></button>
+    <button id="tDelete" class="icon" title="삭제 (Delete)"><svg class="ic"><use href="#i-trash"/></svg></button>
+    <button id="tKey" class="icon" title="재생 위치에 키프레임 (K)"><svg class="ic"><use href="#i-key"/></svg></button>
+    <button id="tFit" class="icon" title="화면 꽉 채우기 (F)"><svg class="ic"><use href="#i-fit"/></svg></button>
+    <span class="sep"></span>
+    <button id="tScene" class="icon" title="장면 분할 — 화면이 바뀌는 곳마다 자동으로 나누기"><svg class="ic"><use href="#i-scene"/></svg></button>
+    <button id="tDetach" class="icon" title="오디오 분리 — 영상의 소리를 오디오 트랙으로 떼어 내기 (영상 컷엔 소리가 안 남음)"><svg class="ic"><use href="#i-detach"/></svg></button>
+    <button id="tSlowAudio" class="icon" title="슬로+원래 소리 — 슬로 영상 아래에 1배속 소리 깔기"><svg class="ic"><use href="#i-slow"/></svg></button>
+    <button id="tCompound" class="icon" title="복합 클립 만들기 — 고른 클립을 하나로 묶기 (Alt+G)"><svg class="ic"><use href="#i-template"/></svg></button>
+    <button id="tMatch" class="icon" title="길이 맞추기 — 영상과 나레이션을 함께 선택하면 영상 속도를 나레이션 길이에 맞춰요"><svg class="ic"><use href="#i-match"/></svg></button>
+    <span class="spacer"></span>
+    <div id="scopeBar" class="hidden"><button id="scopeBack" title="복합 클립에서 나가기 (Esc)"><span class="bk">‹</span><span id="scopeName"></span></button></div>
+    <button id="tMagnet" class="icon on" title="메인 트랙 자석 — 메인 영상을 빈틈 없이 붙이기"><svg class="ic"><use href="#i-magnet"/></svg></button>
+    <button id="tLink" class="icon on" title="연동 — 메인 영상 컷을 옮기거나 지우면 그 위 자막·소리도 같이 움직임"><svg class="ic"><use href="#i-link"/></svg></button>
+    <button id="tSnapBtn" class="icon on" title="자석(스냅) — 클립 끝·재생 위치에 붙기"><svg class="ic"><use href="#i-snap"/></svg></button>
+    <input type="checkbox" id="tSnap" checked hidden>
+    <button id="tAddTrack" class="icon" title="트랙 추가"><svg class="ic"><use href="#i-addtrack"/></svg></button>
+    <span class="sep"></span>
+    <button id="tZoomOut" class="icon" title="축소 (Ctrl+휠)"><svg class="ic"><use href="#i-zoomout"/></svg></button>
+    <input type="range" id="tZoom" min="0" max="1000" step="1" value="600">
+    <button id="tZoomIn" class="icon" title="확대 (Ctrl+휠)"><svg class="ic"><use href="#i-zoomin"/></svg></button>
+  </div>
+  <div id="tlBody">
+    <div id="tlHeads"></div>
+    <div id="tlScroll">
+      <div id="tlInner">
+        <div id="tlRuler"></div>
+        <div id="tlRows"></div>
+        <div id="tlPlayhead"><div class="knob"></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div id="exportModal" class="modal hidden">
+  <div class="modal-box">
+    <h2>내보내기</h2>
+    <div class="row"><label>해상도</label><select id="exRes"><option value="1">1080P (1080 × 1920)</option><option value="0.6667">720P (720 × 1280)</option></select></div>
+    <div class="row"><label>프레임 속도</label><select id="exFps"><option value="30">30fps</option><option value="60">60fps</option></select></div>
+    <div class="row"><label>화질</label><select id="exQ"><option value="18">높음</option><option value="21">보통</option><option value="15">최고</option></select></div>
+    <div class="row"><label>인코더</label><select id="exEnc"><option value="auto">자동 (그래픽카드 있으면 그걸로 — 빠름)</option><option value="cpu">CPU (느리지만 어디서나)</option></select></div>
+    <div class="row"><label></label><span class="mini" id="exEncInfo"></span></div>
+    <div class="row"><label>소리 크기</label><label class="chkrow" style="margin:0"><input type="checkbox" id="exLoud" checked> 유튜브 기준에 맞추기 <span class="mini">(−14 LUFS · 최고 −1 dBTP)</span></label></div>
+    <div class="row"><label>형식</label><span class="dim">MP4 (H.264 + AAC 384kbps · 48kHz 스테레오)</span></div>
+    <div id="exWarn" class="warn"></div>
+    <div class="progress hidden" id="exProg"><div class="bar"><div id="exBar"></div></div><div id="exMsg"></div></div>
+    <div class="btns"><button id="exCancel">닫기</button><button id="exGo" class="accent">내보내기</button></div>
+  </div>
+</div>
+
+<!-- 홈: 프로젝트 목록 -->
+<div id="home">
+  <aside class="home-side">
+    <div class="home-brand"><svg class="ic"><use href="#i-media"/></svg>쇼츠 스튜디오</div>
+    <button class="hs-item on"><svg class="ic"><use href="#i-home"/></svg>홈</button>
+    <div class="home-side-foot mini">편집하는 동안 자동으로 저장돼요.</div>
+  </aside>
+  <main class="home-main">
+    <button id="homeCreate" class="home-create"><span class="hc-plus"><svg class="ic"><use href="#i-plus"/></svg></span>프로젝트 만들기</button>
+    <div class="home-head">
+      <h2>프로젝트 <span id="projCount" class="dim"></span></h2>
+      <span class="spacer"></span>
+      <div class="search"><svg class="ic sm"><use href="#i-search"/></svg><input id="homeSearch" placeholder="프로젝트 검색"></div>
+      <button id="homeCapcut" class="ghost-btn" title="CapCut 프로젝트를 골라 간녕컷 프로젝트로 옮기기 (CapCut 파일은 그대로)"><svg class="ic sm"><use href="#i-export"/></svg>CapCut 프로젝트 가져오기</button>
+      <button id="homeOpen" class="ghost-btn" title="다른 곳에 저장해 둔 .ssp 파일을 목록으로 가져와 열기"><svg class="ic sm"><use href="#i-folder"/></svg>파일 가져오기</button>
+    </div>
+    <div id="projGrid"></div>
+    <div id="projEmpty" class="proj-empty hidden">아직 프로젝트가 없어요. 위의 「프로젝트 만들기」를 눌러 시작하세요.</div>
+  </main>
+</div>
+<div id="projMenu" class="pop hidden"></div>
+<div id="trackMenu" class="pop hidden"></div>
+<div id="clipMenu" class="pop hidden"></div>
+<div id="toast" class="hidden"></div>
+
+<script src="render.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

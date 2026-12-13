@@ -429,3 +429,15 @@ body.ph-drag, body.ph-drag * { cursor: ew-resize !important; user-select: none; 
 .note-box { width: 440px; }
 .note-box textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; background: #1c1c1c; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 8px; }
 .note-reply { margin-top: 8px; padding: 8px; background: #17321f; border-radius: 6px; font-size: 12px; }
+
+/* 검사 창 — 열어 둔 채 타임라인을 만질 수 있게 오른쪽 위에 띄움 */
+.check-modal { background: transparent; pointer-events: none; align-items: flex-start; justify-content: flex-end; }
+.check-box { pointer-events: auto; width: 520px; max-height: 70vh; display: flex; flex-direction: column; margin: 70px 16px 0 0; box-shadow: 0 8px 30px rgba(0,0,0,.6); }
+.check-box h2 .warn { color: #ffcf33; }
+.check-list { overflow-y: auto; margin: 8px 0; border: 1px solid #333; border-radius: 6px; }
+.check-row { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-bottom: 1px solid #2a2a2a; cursor: pointer; font-size: 12px; }
+.check-row:hover { background: #2a2a2a; } .check-row.on { background: #1d3a3c; }
+.check-row .ct { color: #aaa; font-variant-numeric: tabular-nums; width: 78px; flex: none; }
+.check-row .ck { flex: none; padding: 1px 6px; border-radius: 4px; background: #444; font-size: 11px; }
+.ck-cutEnd, .ck-cutStart { background: #7a3b2e !important; } .ck-tiny, .ck-gap { background: #6b5a1e !important; } .ck-loud { background: #7a2e4e !important; }
+.check-row .cm { flex: 1; }

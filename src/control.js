@@ -277,6 +277,7 @@ async function rpc(method, p) {
       return { started: true, out };
     }
     case 'export_status': return ctlExport || { state: 'none' };
+    case 'check': { needOpen(); return runChecks(); }
     default: throw new Error('모르는 명령: ' + method);
   }
 }
@@ -304,3 +305,88 @@ window.addEventListener('beforeunload', () => {
   try { if (ctlFile && JSON.parse(fs.readFileSync(ctlFile, 'utf8')).pid === process.pid) fs.unlinkSync(ctlFile); } catch { }
 });
 (function waitPaths() { if (PATHS.resources) startControl(); else setTimeout(waitPaths, 200); })();
+
+// ───────────────────────── 4) 자동 점검 (내보내기 전 흔한 실수 찾기) ─────────────────────────
+// 말 도중 끊긴 컷 · 1~2프레임 조각 · 메인 영상 빈틈 · 컷 밖으로 나간 자막 · 너무 짧은 자막 · 화면 밖으로 나간 자막 · 너무 크거나 작은 소리
+function runChecks() {
+  const P = root, F = 1 / (P.fps || 30), W = P.width, H = P.height, out = [];
+  const add = (t, kind, msg, c) => out.push({ t: r3(t), kind, msg, id: c ? c.id : null, parent: c && c._parent ? c._parent : null });
+  const trk = (c) => (P.tracks.find(t => t.id === c.track) || {});
+  const mains = P.clips.filter(c => trk(c).main && (c.type === 'video' || c.type === 'image' || c.type === 'compound')).sort((a, b) => a.start - b.start);
+  const mainEnd = mains.length ? Math.max(...mains.map(c => c.start + c.dur)) : 0;
+  // 1~2프레임짜리 조각 (복합 클립 안도)
+  const walk = (cs, parent, off) => { for (const c of cs) { if (c.dur <= 2 * F + 1e-4) add(off + c.start, 'tiny', `${Math.round(c.dur / F)}프레임짜리 ${({ video: '영상', audio: '소리', text: '자막', image: '이미지', compound: '복합 클립' })[c.type] || c.type} 조각${parent ? ' (복합 클립 안)' : ''}`, Object.assign({}, c, { _parent: parent })); if (c.type === 'compound') walk(c.clips || [], c.id, off + c.start - (c.in || 0)); } };
+  walk(P.clips, null, 0);
+  // 메인 영상 빈틈 (검은 화면)
+  let cur = 0;
+  for (const c of mains) { if (c.start - cur > F * 0.6) add(cur, 'gap', `메인 영상 빈틈 ${((c.start - cur) / F).toFixed(0)}프레임 (${(c.start - cur).toFixed(2)}초) — 검은 화면`, null); cur = Math.max(cur, c.start + c.dur); }
+  // 말 도중 끊긴 컷: 실제로 소리를 내는 조각(소리 있는 메인 영상 + 영상에서 떼어 낸 오디오) 경계에서 원본 소리가 계속 이어지면
+  const vidMedia = new Set((P.media || []).filter(m => m.type === 'video' && m.hasAudio).map(m => m.id));
+  const srcs = [
+    ...mains.filter(c => c.type === 'video' && vidMedia.has(c.mediaId) && !c.noAudio && !c.muted && (c.volume == null || c.volume > 0.05)),
+    ...P.clips.filter(c => c.type === 'audio' && vidMedia.has(c.mediaId) && !c.muted && (c.volume == null || c.volume > 0.05))
+  ].map(c => ({ c, s0: c.in || 0, s1: (c.in || 0) + c.dur * (c.speed || 1), t0: c.start, t1: c.start + c.dur })).sort((a, b) => a.t0 - b.t0);
+  const lvl = (pk, a, b) => { let mx = 0; for (let i = Math.max(0, Math.floor(a * 100)); i < Math.min(pk.length, Math.ceil(b * 100)); i++) if (pk[i] > mx) mx = pk[i]; return mx; };
+  const avg = (pk, a, b) => { let t = 0, n = 0; for (let i = Math.max(0, Math.floor(a * 100)); i < Math.min(pk.length, Math.ceil(b * 100)); i++) { t += pk[i]; n++; } return n ? t / n : 0; };
+  for (const x of srcs) {
+    const m = (P.media || []).find(q => q.id === x.c.mediaId), pk = peaksOf(m); if (!pk) continue;
+    const arr = []; for (let k = Math.floor(x.s0 * 100); k < Math.min(pk.length, x.s1 * 100); k++) arr.push(pk[k]);
+    if (arr.length < 10) continue;
+    arr.sort((a, b) => a - b); const ref = Math.max(70, arr[Math.floor(arr.length * 0.8)]), th = ref * 0.6;
+    // 바로 이어지는 조각(같은 원본이 끊김 없이 이어짐)은 컷이 아님
+    const contNext = srcs.some(y => y !== x && y.c.mediaId === x.c.mediaId && Math.abs(y.s0 - x.s1) < 0.05 && Math.abs(y.t0 - x.t1) < F * 1.5);
+    const contPrev = srcs.some(y => y !== x && y.c.mediaId === x.c.mediaId && Math.abs(y.s1 - x.s0) < 0.05 && Math.abs(y.t1 - x.t0) < F * 1.5);
+    const kindName = x.c.type === 'audio' ? '떼어 낸 소리' : '컷';
+    if (!contNext && lvl(pk, x.s1 - 0.06, x.s1) > th && lvl(pk, x.s1, x.s1 + 0.12) > th && avg(pk, x.s1, x.s1 + 0.12) > ref * 0.45) add(x.t1, 'cutEnd', `말 도중에 끊겼을 수 있음 — ${kindName} 끝 뒤로 원본 소리가 이어져요`, x.c);
+    if (!contPrev && x.t0 > F && lvl(pk, x.s0 - 0.12, x.s0) > th && lvl(pk, x.s0, x.s0 + 0.06) > th && avg(pk, x.s0 - 0.12, x.s0) > ref * 0.45) add(x.t0, 'cutStart', `말 중간에서 시작했을 수 있음 — ${kindName} 시작 앞에서 원본 소리가 이어져 와요`, x.c);
+  }
+  // 자막: 컷 밖 · 너무 짧음 · 화면 밖
+  for (const c of P.clips) {
+    if (c.type !== 'text') continue;
+    const tr = trk(c), special = isSpecialText(c) || /제목|템플릿/.test(tr.name || '');
+    if (mainEnd && c.start + c.dur > mainEnd + F) add(c.start, 'textOut', `자막이 영상 끝(${mainEnd.toFixed(2)}초)보다 ${(c.start + c.dur - mainEnd).toFixed(2)}초 더 나가요: 「${String(c.text).slice(0, 20)}」`, c);
+    if (!special && c.dur < 0.5 && c.dur > 2 * F + 1e-4) add(c.start, 'textShort', `자막이 너무 짧아요 (${c.dur.toFixed(2)}초 — 읽기 어려움): 「${String(c.text).slice(0, 20)}」`, c);
+    const tf = R.transformAt(c, c.start + Math.min(c.dur / 2, 0.5)), b = R.textBounds(sctx, c, tf, W, H);
+    const cx = W / 2 + tf.x * W / 2, cy = H / 2 - tf.y * H / 2;
+    if (cx - b.w / 2 < -2 || cx + b.w / 2 > W + 2 || cy - b.h / 2 < -2 || cy + b.h / 2 > H + 2) add(c.start, 'textWide', `자막이 화면 밖으로 나가요: 「${String(c.text).slice(0, 20)}」`, c);
+  }
+  // 소리 크기
+  for (const c of R.leafClips(P)) {
+    if (c.type !== 'audio' && !(c.type === 'video' && !c.noAudio)) continue;
+    if (c.muted) continue;
+    const v = c.volume == null ? 1 : c.volume;
+    if (v > 2) add(c.start, 'loud', `소리를 ${Math.round(v * 100)}%로 키웠어요 — 찢어질 수 있음`, c);
+    else if (v > 0 && v < 0.05) add(c.start, 'quiet', `소리가 ${Math.round(v * 100)}%라 거의 안 들려요 (끄려던 거면 소리 끄기)`, c);
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+const CHECK_LABEL = { tiny: '조각', gap: '빈틈', cutEnd: '말 끊김', cutStart: '말 끊김', textOut: '자막 밖', textShort: '짧은 자막', textWide: '화면 밖', loud: '소리 큼', quiet: '소리 작음' };
+function showChecks() {
+  if (homeOpen) return;
+  if (scopePath.length) exitAllCompounds();
+  const list = runChecks();
+  document.querySelectorAll('.check-box').forEach(e => e.closest('.modal').remove());
+  const m = document.createElement('div'); m.className = 'modal check-modal';
+  m.innerHTML = `<div class="modal-box check-box"><h2>검사 ${list.length ? `<span class="warn">${list.length}개</span>` : '— 문제 없음'}</h2>
+    ${list.length ? `<div class="mini">줄을 누르면 그 자리로 가서 클립을 골라요. 창은 열어 둔 채 고칠 수 있어요.</div>
+    <div class="check-list">${list.map((x, i) => `<div class="check-row" data-i="${i}"><span class="ct">${fmtTC(x.t)}</span><span class="ck ck-${x.kind}">${CHECK_LABEL[x.kind]}</span><span class="cm">${escapeHtml(x.msg)}</span></div>`).join('')}</div>` : '<div class="mini">말 끊김·1~2프레임 조각·빈틈·자막 위치·소리 크기를 봤어요.</div>'}
+    <div class="btns">${list.length ? '<button class="c-note ghost-btn">전부 메모로 남기기</button><button class="c-again ghost-btn">다시 검사</button>' : ''}<button class="c-close accent">닫기</button></div></div>`;
+  document.body.appendChild(m);
+  m.querySelectorAll('.check-row').forEach(r => r.onclick = () => {
+    const x = list[+r.dataset.i]; m.querySelectorAll('.check-row.on').forEach(e => e.classList.remove('on')); r.classList.add('on');
+    if (player.playing) player.pause();
+    seek(x.t);
+    const c = x.id && !x.parent && project.clips.find(k => k.id === x.id);
+    if (c) { selection = [c.id]; revealClip(c); } else { const sl = Math.max(0, x.t * pps - tlScroll.clientWidth * 0.3); tlScroll.scrollLeft = sl; }
+  });
+  m.querySelector('.c-close').onclick = () => m.remove();
+  if (list.length) {
+    m.querySelector('.c-again').onclick = () => showChecks();
+    m.querySelector('.c-note').onclick = () => {
+      const before = snapshot(), have = new Set(notesOf().map(n => n.t + '|' + n.text));
+      let n = 0; for (const x of list) { const text = '[검사] ' + x.msg; if (have.has(r3(x.t) + '|' + text)) continue; notesOf().push({ id: 'n' + uid(), t: r3(x.t), text, done: false, reply: '', at: Date.now(), by: 'check' }); n++; }
+      notesOf().sort((a, b) => a.t - b.t); commit(before); renderTimeline(); toast(`메모 ${n}개를 남겼어요 — Claude에게 「메모 처리해」라고 하면 돼요`, 4000); m.remove();
+    };
+  }
+}
+document.querySelector('#tCheck').onclick = showChecks;

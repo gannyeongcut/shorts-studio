@@ -25,5 +25,5 @@ npm start
 
 - **M 키**: 재생 위치에 메모(「여기 말끝 잘림」). 눈금 줄에 노란 핀 → Claude가 처리하면 초록.
 - **MCP 조작 통로**: 앱이 켜지면 `%APPDATA%\ShortsStudio\control.json`(127.0.0.1 포트 + 비밀 키)을 남기고, `mcp/server.js`가 그걸로 앱을 읽고 고친다.
-  등록: `claude mcp add gannyeongcut -s user -- node "<앱 폴더>\resources\app\mcp\server.js"`
+  등록: `claude mcp add gangnaengcut -s user -- node "<앱 폴더>\resources\app\mcp\server.js"`
 - **손봄 기록**: 프로젝트 폴더의 `edits.jsonl` (형식은 `SSP_FORMAT.md`).

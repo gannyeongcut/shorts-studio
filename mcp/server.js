@@ -2,7 +2,7 @@
 'use strict';
 /* 강냉컷 MCP 서버 — Claude가 켜져 있는 강냉컷을 읽고 고치는 통로.
    앱이 켜지면 %APPDATA%\ShortsStudio\control.json 에 {port, token}을 적는다. 이 서버는 그걸 읽어 127.0.0.1로만 요청한다.
-   의존 패키지 없음 (MCP stdio = 줄 단위 JSON-RPC). 등록: claude mcp add gannyeongcut -s user -- node <이 파일> */
+   의존 패키지 없음 (MCP stdio = 줄 단위 JSON-RPC). 등록: claude mcp add gangnaengcut -s user -- node <이 파일> */
 const fs = require('fs'), path = require('path'), os = require('os'), http = require('http');
 
 const CTL = process.env.GANNYEONGCUT_CONTROL || path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'ShortsStudio', 'control.json');
@@ -41,13 +41,14 @@ const TOOLS = [
   { name: 'save', desc: '지금 프로젝트를 바로 저장(평소엔 앱이 몇 초마다 알아서 저장).', props: {} },
   { name: 'open', desc: '홈 화면의 프로젝트를 이름(일부도 됨)으로 열기.', props: { name: str }, req: ['name'] },
   { name: 'export', desc: '영상 내보내기 시작(1080×1920, 유튜브 음량 맞춤). 바로 돌아오고, 끝났는지는 export_status로 봄. out 없으면 사용자 동영상 폴더/<프로젝트 이름>.mp4.', props: { out: str } },
+  { name: 'check', desc: '자동 점검: 말 도중 끊긴 컷(소리가 컷 경계를 넘어 이어짐)·1~2프레임 조각·메인 영상 빈틈·영상 끝 밖으로 나간 자막·0.5초 미만 자막·화면 밖 자막·너무 크거나 작은 소리. 각 항목: t(초)·kind·msg·id(클립). 고친 뒤 다시 돌려 0개인지 확인.', props: {} },
   { name: 'export_status', desc: '내보내기 진행 상황: state(running/done/failed/cancelled)·progress(0~1)·msg·out.', props: {} }
 ];
 
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 async function handle(m) {
   const { id, method, params } = m;
-  if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'gannyeongcut', version: '1.0.0' }, instructions: '강냉컷(쇼츠 편집기)이 켜져 있어야 씀. 시간 단위는 초. 위치 x,y는 -1~1(가운데 0, y는 위가 +), 1080×1920 기준 1픽셀 = x 2/1080, y 2/1920. 고친 뒤 snapshot으로 확인하고, 메모를 처리했으면 note_done으로 무엇을 했는지 남길 것.' } });
+  if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'gangnaengcut', version: '1.0.0' }, instructions: '강냉컷(쇼츠 편집기)이 켜져 있어야 씀. 시간 단위는 초. 위치 x,y는 -1~1(가운데 0, y는 위가 +), 1080×1920 기준 1픽셀 = x 2/1080, y 2/1920. 고친 뒤 snapshot으로 확인하고, 메모를 처리했으면 note_done으로 무엇을 했는지 남길 것.' } });
   if (method === 'notifications/initialized' || (method && method.startsWith('notifications/'))) return;
   if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
   if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: TOOLS.map(t => ({ name: t.name, description: t.desc, inputSchema: { type: 'object', properties: t.props, required: t.req || [] } })) } });

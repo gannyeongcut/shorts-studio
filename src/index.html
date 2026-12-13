@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>쇼츠 스튜디오</title>
+<title>강냉컷</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -229,14 +229,17 @@
 <!-- 홈: 프로젝트 목록 -->
 <div id="home">
   <aside class="home-side">
-    <div class="home-brand"><svg class="ic"><use href="#i-media"/></svg>쇼츠 스튜디오</div>
-    <button class="hs-item on"><svg class="ic"><use href="#i-home"/></svg>홈</button>
+    <div class="home-brand"><svg class="ic"><use href="#i-media"/></svg>강냉컷</div>
+    <button id="homeAll" class="hs-item on" title="모든 프로젝트 · 프로젝트를 여기로 끌어다 놓으면 폴더에서 빠져요"><svg class="ic"><use href="#i-home"/></svg>홈</button>
+    <div class="hs-label">폴더</div>
+    <div id="homeFolders"></div>
+    <button id="homeNewFolder" class="hs-item hs-new"><svg class="ic"><use href="#i-plus"/></svg>새 폴더</button>
     <div class="home-side-foot mini">편집하는 동안 자동으로 저장돼요.</div>
   </aside>
   <main class="home-main">
     <button id="homeCreate" class="home-create"><span class="hc-plus"><svg class="ic"><use href="#i-plus"/></svg></span>프로젝트 만들기</button>
     <div class="home-head">
-      <h2>프로젝트 <span id="projCount" class="dim"></span></h2>
+      <h2><span id="homeTitle">프로젝트</span> <span id="projCount" class="dim"></span></h2>
       <span class="spacer"></span>
       <div class="search"><svg class="ic sm"><use href="#i-search"/></svg><input id="homeSearch" placeholder="프로젝트 검색"></div>
       <button id="homeCapcut" class="ghost-btn" title="CapCut 프로젝트를 골라 강냉컷 프로젝트로 옮기기 (CapCut 파일은 그대로)"><svg class="ic sm"><use href="#i-export"/></svg>CapCut 프로젝트 가져오기</button>

@@ -1,5 +1,5 @@
 'use strict';
-/* 쇼츠 스튜디오 — 편집기 본체 */
+/* 강냉컷 — 편집기 본체 */
 const { ipcRenderer, webUtils } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -782,7 +782,13 @@ function fitCompoundToEnd(comp) {
   comp.dur = Math.min(want, R.innerDuration(comp) - (comp.in || 0));
   return true;
 }
-function fitTemplates() { for (const c of root.clips) if (c.type === 'compound' && c.autoFit) fitCompoundToEnd(c); }
+function fitTemplates() {
+  for (const c of root.clips) {
+    if (c.type !== 'compound' || !c.autoFit) continue;
+    if (root.clips.some(x => x !== c && x.track === c.track)) { c.autoFit = false; continue; }   // 같은 트랙에 조각이 더 있으면(잘라 쓴 것) 자동으로 안 늘림
+    fitCompoundToEnd(c);
+  }
+}
 function saveSelectionAsTemplate() {
   const cs = selClips().filter(c => c.type === 'text' || c.type === 'image');
   if (!cs.length) { toast('글자나 이미지 클립을 선택하고 눌러 주세요'); return; }
@@ -1778,6 +1784,7 @@ function splitClip(c, t) {
     const lt = t - c.start;
     const b = clone(c); b.id = 'c' + uid();
     b.start = t; b.dur = c.dur - lt;
+    if (c.autoFit) { c.autoFit = false; b.autoFit = false; }   // 자른 사전 설정은 「영상 끝까지 자동으로」를 끔 — 안 끄면 한 조각을 지워도 남은 조각이 다시 늘어나 덮음
     if (c.in != null) b.in = c.in + lt * (c.speed || 1);
     if (c.kfs) {
       const bk = {}, ck = {};
@@ -3207,7 +3214,7 @@ function writeProjectFiles(withThumb) {
 // as = true: 프로젝트 파일 사본을 다른 곳에 저장 (보관·옮기기용)
 async function saveProject(as) {
   if (as) {
-    const f = await ipcRenderer.invoke('save-file', { title: '프로젝트 사본 저장', defaultPath: path.join(PATHS.videos, (root.name || '프로젝트') + '.ssp'), filters: [{ name: '쇼츠 스튜디오 프로젝트', extensions: ['ssp'] }] });
+    const f = await ipcRenderer.invoke('save-file', { title: '프로젝트 사본 저장', defaultPath: path.join(PATHS.videos, (root.name || '프로젝트') + '.ssp'), filters: [{ name: '강냉컷 프로젝트', extensions: ['ssp'] }] });
     if (!f) return false;
     fs.writeFileSync(f, serialize()); toast('사본을 저장했어요'); return true;
   }
@@ -3256,12 +3263,13 @@ function createProject(data, name) {
   setRoot(data || newProject()); root.name = name || defaultProjectName();
   projFolder = folder; resetEditorState();
   writeProjectFiles(false);
+  if (homeOpen && homeFolder) try { putInFolder(id, homeFolder); } catch { }   // 폴더를 보는 중에 만들거나 가져온 건 그 폴더로
   return { id, folder, file: path.join(folder, 'project.ssp'), name: root.name };
 }
 async function newProjectFromHome() { createProject(); showEditor(); afterLoad(); updateTitle(); }
 // 다른 곳의 .ssp 를 목록으로 가져와 열기. 같은 .ssp 를 또 넘기면(쇼츠 도구가 다시 짠 것) 그 프로젝트를 새 내용으로 바꿈 (전 내용은 백업)
 async function openProject(f) {
-  if (!f) { [f] = await ipcRenderer.invoke('open-files', { properties: ['openFile'], filters: [{ name: '쇼츠 스튜디오 프로젝트', extensions: ['ssp'] }] }); if (!f) return; }
+  if (!f) { [f] = await ipcRenderer.invoke('open-files', { properties: ['openFile'], filters: [{ name: '강냉컷 프로젝트', extensions: ['ssp'] }] }); if (!f) return; }
   let data; try { data = deserialize(fs.readFileSync(f, 'utf8')); } catch (e) { toast('프로젝트를 열 수 없어요: ' + e.message, 5000); return; }
   if (!homeOpen && dirty && projFolder) writeProjectFiles(true);
   const src = path.resolve(f);
@@ -3289,18 +3297,85 @@ async function goHome() {
 }
 function showEditor() { homeOpen = false; $('#home').classList.add('hidden'); requestDraw(); }
 function showHome() { homeOpen = true; $('#home').classList.remove('hidden'); renderHome(); }
+// ── 홈 폴더 (작품별 정리) — userData/folders.json: { folders: [{id, name}], map: { 프로젝트id: 폴더id } } ──
+let homeFolder = null;          // 지금 보는 폴더 (null = 홈: 전부)
+const foldersFile = () => path.join(PATHS.userData, 'folders.json');
+function loadFolders() { try { const d = JSON.parse(fs.readFileSync(foldersFile(), 'utf8')); return { folders: d.folders || [], map: d.map || {} }; } catch { return { folders: [], map: {} }; } }
+function saveFolders(d) { const f = foldersFile(), tmp = f + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(d, null, 1)); fs.renameSync(tmp, f); }
+function putInFolder(projId, folderId) { const d = loadFolders(); if (folderId) d.map[projId] = folderId; else delete d.map[projId]; saveFolders(d); }
+async function newFolder() {
+  const n = await prompt2('새 폴더 이름 (예: 폭싹, 천강)', ''); if (!n) return;
+  const d = loadFolders(); const f = { id: 'f' + uid(), name: n }; d.folders.push(f); saveFolders(d);
+  homeFolder = f.id; renderHome();
+}
+async function renameFolder(id) {
+  const d = loadFolders(), f = d.folders.find(x => x.id === id); if (!f) return;
+  const n = await prompt2('폴더 이름 바꾸기', f.name); if (!n || n === f.name) return;
+  f.name = n; saveFolders(d); renderHome();
+}
+async function deleteFolder(id) {
+  const d = loadFolders(), f = d.folders.find(x => x.id === id); if (!f) return;
+  const cnt = Object.values(d.map).filter(v => v === id).length;
+  const r = await ipcRenderer.invoke('confirm', { type: 'question', buttons: ['폴더 지우기', '취소'], defaultId: 1, cancelId: 1, message: `「${f.name}」 폴더를 지울까요?`, detail: cnt ? `안에 있던 프로젝트 ${cnt}개는 지워지지 않고 홈으로 나와요.` : '빈 폴더예요.' });
+  if (r !== 0) return;
+  d.folders = d.folders.filter(x => x.id !== id); for (const k of Object.keys(d.map)) if (d.map[k] === id) delete d.map[k];
+  saveFolders(d); if (homeFolder === id) homeFolder = null; renderHome();
+}
+function openFolderMenu(id, x, y) {
+  const menu = $('#projMenu');
+  menu.innerHTML = `<button data-m="rename">이름 바꾸기</button><hr><button data-m="del" class="danger">폴더 지우기 (프로젝트는 그대로)</button>`;
+  menu.style.left = Math.min(x, innerWidth - 220) + 'px'; menu.style.top = Math.min(y, innerHeight - 120) + 'px'; menu.classList.remove('hidden');
+  menu.querySelectorAll('button').forEach(b => b.onclick = () => { menu.classList.add('hidden'); if (b.dataset.m === 'rename') renameFolder(id); else deleteFolder(id); });
+}
+let dragProj = null;
+// 프로젝트 카드를 끌어 놓을 수 있는 자리 (폴더 = 넣기, 홈 = 폴더에서 빼기)
+function dropTarget(el, folderId) {
+  el.addEventListener('dragover', (e) => { if (!dragProj) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; el.classList.add('drop'); });
+  el.addEventListener('dragleave', () => el.classList.remove('drop'));
+  el.addEventListener('drop', (e) => {
+    el.classList.remove('drop'); if (!dragProj) return; e.preventDefault(); e.stopPropagation();
+    const p = dragProj; dragProj = null;
+    putInFolder(p.id, folderId);
+    const d = loadFolders(), f = d.folders.find(x => x.id === folderId);
+    toast(folderId ? `「${p.name}」을(를) 「${f ? f.name : ''}」 폴더에 넣었어요` : `「${p.name}」을(를) 폴더에서 뺐어요`, 2500);
+    renderHome();
+  });
+}
+function renderHomeSide(all, map) {
+  const d = loadFolders(), box = $('#homeFolders'); box.innerHTML = '';
+  $('#homeAll').classList.toggle('on', !homeFolder);
+  for (const f of d.folders) {
+    const n = all.filter(p => map[p.id] === f.id).length;
+    const b = document.createElement('button'); b.className = 'hs-item hs-folder' + (homeFolder === f.id ? ' on' : ''); b.title = '누르면 열기 · 두 번 누르면 이름 바꾸기 · 오른쪽 클릭 = 메뉴 · 프로젝트를 끌어다 놓으면 넣기';
+    b.innerHTML = `${icon('folder')}<span class="hf-name">${escapeHtml(f.name)}</span><span class="hf-n">${n}</span>`;
+    b.onclick = () => { homeFolder = f.id; renderHome(); };
+    b.ondblclick = () => renameFolder(f.id);
+    b.oncontextmenu = (e) => { e.preventDefault(); openFolderMenu(f.id, e.clientX, e.clientY); };
+    dropTarget(b, f.id);
+    box.appendChild(b);
+  }
+}
 function renderHome() {
   const q = ($('#homeSearch').value || '').trim().toLowerCase();
-  const list = listProjects().filter(p => !q || p.name.toLowerCase().includes(q));
+  const all = listProjects(), fd = loadFolders(), map = fd.map;
+  if (homeFolder && !fd.folders.some(f => f.id === homeFolder)) homeFolder = null;
+  renderHomeSide(all, map);
+  const fname = homeFolder ? fd.folders.find(f => f.id === homeFolder).name : '';
+  $('#homeTitle').textContent = homeFolder ? fname : '프로젝트';
+  const list = all.filter(p => (!homeFolder || map[p.id] === homeFolder) && (!q || p.name.toLowerCase().includes(q)));
   const box = $('#projGrid'); box.innerHTML = '';
   $('#projEmpty').classList.toggle('hidden', list.length > 0 || !!q);
+  $('#projEmpty').textContent = homeFolder ? '이 폴더는 비어 있어요. 홈에서 프로젝트를 끌어다 왼쪽 폴더에 놓으면 들어와요.' : '아직 프로젝트가 없어요. 위의 「프로젝트 만들기」를 눌러 시작하세요.';
   $('#projCount').textContent = list.length ? `${list.length}개` : '';
   for (const p of list) {
     const d = new Date(p.modified);
     const el = document.createElement('div'); el.className = 'pcard';
     el.innerHTML = `<div class="pthumb" style="${p.thumb ? `background-image:url('${fileUrl(p.thumb)}?${p.modified}')` : ''}">${p.thumb ? '' : icon('film', 'big')}<button class="pmore" title="메뉴">${icon('more')}</button></div>
       <div class="pname" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</div>
-      <div class="pmeta">${fmt(p.duration, false)} · ${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}</div>`;
+      <div class="pmeta">${fmt(p.duration, false)} · ${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}${!homeFolder && map[p.id] && fd.folders.find(f => f.id === map[p.id]) ? ` · <span class="pfold">${escapeHtml(fd.folders.find(f => f.id === map[p.id]).name)}</span>` : ''}</div>`;
+    el.draggable = true;
+    el.addEventListener('dragstart', (e) => { dragProj = p; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.name); el.classList.add('dragging'); document.body.classList.add('proj-dragging'); });
+    el.addEventListener('dragend', () => { dragProj = null; el.classList.remove('dragging'); document.body.classList.remove('proj-dragging'); });
     el.onclick = (e) => { if (e.target.closest('.pmore')) return; openProjectFolder(p); };
     el.querySelector('.pmore').onclick = (e) => { e.stopPropagation(); openProjMenu(p, e.currentTarget); };
     box.appendChild(el);
@@ -3325,7 +3400,7 @@ function showBackups(p) {
 }
 function openProjMenu(p, anchor) {
   const r = anchor.getBoundingClientRect(), menu = $('#projMenu');
-  menu.innerHTML = `<button data-m="open">열기</button><button data-m="rename">이름 바꾸기</button><button data-m="dup">복제</button><button data-m="copy">사본을 파일로 저장</button><button data-m="folder">폴더 열기</button><button data-m="restore">백업에서 되살리기</button><hr><button data-m="del" class="danger">삭제 (휴지통으로)</button>`;
+  menu.innerHTML = `<button data-m="open">열기</button><button data-m="rename">이름 바꾸기</button><button data-m="dup">복제</button><button data-m="copy">사본을 파일로 저장</button><button data-m="folder">폴더 열기</button><button data-m="restore">백업에서 되살리기</button>${loadFolders().map[p.id] ? '<button data-m="unfold">폴더에서 빼기</button>' : ''}<hr><button data-m="del" class="danger">삭제 (휴지통으로)</button>`;
   menu.style.left = Math.min(r.left, innerWidth - 200) + 'px'; menu.style.top = Math.min(r.bottom + 4, innerHeight - 230) + 'px';
   menu.classList.remove('hidden');
   menu.querySelectorAll('button').forEach(b => b.onclick = async () => {
@@ -3347,11 +3422,12 @@ function openProjMenu(p, anchor) {
       renderHome(); toast('복제했어요');
     }
     if (m === 'copy') {
-      const f = await ipcRenderer.invoke('save-file', { title: '프로젝트 사본 저장', defaultPath: path.join(PATHS.videos, p.name + '.ssp'), filters: [{ name: '쇼츠 스튜디오 프로젝트', extensions: ['ssp'] }] });
+      const f = await ipcRenderer.invoke('save-file', { title: '프로젝트 사본 저장', defaultPath: path.join(PATHS.videos, p.name + '.ssp'), filters: [{ name: '강냉컷 프로젝트', extensions: ['ssp'] }] });
       if (f) { fs.copyFileSync(p.file, f); toast('사본을 저장했어요'); }
     }
     if (m === 'folder') ipcRenderer.send('show-item', p.file);
     if (m === 'restore') showBackups(p);
+    if (m === 'unfold') { putInFolder(p.id, null); renderHome(); }
     if (m === 'del') {
       const r2 = await ipcRenderer.invoke('confirm', { type: 'warning', buttons: ['휴지통으로', '취소'], defaultId: 1, cancelId: 1, message: `「${p.name}」 프로젝트를 지울까요?`, detail: '프로젝트 파일만 휴지통으로 가요. 가져온 원본 영상은 그대로예요. 휴지통에서 되살릴 수 있어요.' });
       if (r2 !== 0) return;
@@ -3665,6 +3741,9 @@ $('#btnNew').onclick = async () => { await confirmDiscard(); newProjectFromHome(
 $('#btnHome').onclick = goHome; $('#btnHome2').onclick = goHome;
 $('#btnRename').onclick = async () => { const n = await prompt2('프로젝트 이름', root.name); if (n) { root.name = n; setDirty(); } };
 $('#homeCreate').onclick = newProjectFromHome;
+$('#homeAll').onclick = () => { homeFolder = null; renderHome(); };
+$('#homeNewFolder').onclick = newFolder;
+dropTarget($('#homeAll'), null);
 $('#homeOpen').onclick = () => openProject();
 $('#homeCapcut').onclick = showCapcutPicker;
 $('#homeSearch').addEventListener('input', renderHome);

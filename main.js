@@ -57,7 +57,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1600, height: 960, minWidth: 1200, minHeight: 720, show: !EXPORT_MODE,
     backgroundColor: '#17181c',
-    title: '쇼츠 스튜디오',
+    title: '강냉컷',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     webPreferences: { nodeIntegration: true, contextIsolation: false, webSecurity: false, backgroundThrottling: false }
   });

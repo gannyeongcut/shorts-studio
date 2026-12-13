@@ -452,3 +452,15 @@ body.ph-drag, body.ph-drag * { cursor: ew-resize !important; user-select: none; 
 .km-row kbd { background: #333; border: 1px solid #555; border-radius: 4px; padding: 1px 6px; font-family: inherit; font-size: 11px; }
 .km-wait { color: #ffcf33; }
 .set-box { width: 560px; }
+
+/* 홈 폴더 */
+.hs-label { margin: 14px 10px 4px; font-size: 11px; color: #7d7f86; }
+.hs-folder { display: flex; align-items: center; gap: 8px; text-align: left; }
+.hs-folder .hf-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs-folder .hf-n { font-size: 11px; color: #7d7f86; }
+.hs-new { color: #8a8c93; }
+.hs-item.drop { outline: 2px dashed #22d3df; background: #1d3a3c !important; }
+body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed #3a3c42; }
+.pcard.dragging { opacity: .45; }
+.pfold { color: #22d3df; }
+#homeFolders { display: flex; flex-direction: column; gap: 4px; max-height: 50vh; overflow-y: auto; }

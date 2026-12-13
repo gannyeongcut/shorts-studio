@@ -103,7 +103,10 @@ function drawCompound(ctx, clip, tf, t, getSource, opts, W, H) {
   drawVisual(ctx, cv, W, H, clip, tf, W, H);
 }
 
-function isActive(clip, t) { return t >= clip.start && t < clip.start + clip.dur; }
+// 클립이 그 시각에 보이나 — 1ms 안쪽 차이는 같은 칸으로 봄.
+// 바깥 도구가 시작을 4.800001·4.966667처럼 칸 시각보다 아주 조금 늦게 적어도 그 칸에 앞 컷이 한 칸 더 나오지 않게 (2026-12-14 천강 세션 보고)
+const EDGE_EPS = 1e-3;
+function isActive(clip, t) { return t >= clip.start - EDGE_EPS && t < clip.start + clip.dur - EDGE_EPS; }
 
 // 클립 화면 위치(px)
 function clipCenter(W, H, tf) { return [W / 2 + tf.x * W / 2, H / 2 - tf.y * H / 2]; }

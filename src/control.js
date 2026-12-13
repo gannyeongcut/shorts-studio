@@ -277,7 +277,7 @@ async function rpc(method, p) {
       return { started: true, out };
     }
     case 'export_status': return ctlExport || { state: 'none' };
-    case 'check': { needOpen(); return runChecks(); }
+    case 'check': { needOpen(); return runChecksReady(); }
     default: throw new Error('모르는 명령: ' + method);
   }
 }
@@ -308,7 +308,31 @@ window.addEventListener('beforeunload', () => {
 
 // ───────────────────────── 4) 자동 점검 (내보내기 전 흔한 실수 찾기) ─────────────────────────
 // 말 도중 끊긴 컷 · 1~2프레임 조각 · 메인 영상 빈틈 · 컷 밖으로 나간 자막 · 너무 짧은 자막 · 화면 밖으로 나간 자막 · 너무 크거나 작은 소리
-function runChecks() {
+// 목소리 판정 — 쇼츠 도구 tlvoice.py 를 그대로 옮김 (같은 판정이어야 만든 결과가 검사를 그대로 통과함, 2026-12-14 천강 세션 대조)
+//   pcm: 원본 s초부터 dur초를 가운데 채널(FC)·8000Hz로 읽어 10ms 칸마다 dB = 20·log10(RMS+1)
+const pcmMem = new Map();
+function pcmDb(file, s, dur) {
+  const key = file + '|' + s.toFixed(3) + '|' + dur.toFixed(3);
+  if (pcmMem.has(key)) return pcmMem.get(key);
+  const once = (af) => new Promise((res) => {
+    const chunks = []; const pr = spawn(FFMPEG, ['-v', 'error', '-ss', s.toFixed(3), '-t', dur.toFixed(3), '-i', file, ...af, '-ar', '8000', '-f', 's16le', '-'], { windowsHide: true });
+    pr.stdout.on('data', d => chunks.push(d)); pr.on('error', () => res(null));
+    pr.on('close', () => { const b = Buffer.concat(chunks), n = Math.floor((b.length >> 1) / 80), out = new Float32Array(n); for (let i = 0; i < n; i++) { let acc = 0; for (let j = 0; j < 80; j++) { const v = b.readInt16LE((i * 80 + j) * 2); acc += v * v; } out[i] = 20 * Math.log10(Math.sqrt(acc / 80) + 1); } res(n ? out : null); });
+  });
+  const pr = (async () => (await once(['-af', 'pan=mono|c0=FC'])) || (await once(['-ac', '1'])) || new Float32Array(0))();
+  pcmMem.set(key, pr); return pr;
+}
+const pctl = (arr, q) => { const a = [...arr].sort((x, y) => x - y); if (!a.length) return 0; const r = (a.length - 1) * q, lo = Math.floor(r), hi = Math.ceil(r); return a[lo] + (a[hi] - a[lo]) * (r - lo); };   // numpy.percentile(linear)
+// tlvoice.edge_voiced: 원본 t초 앞뒤 0.06초를 읽어 문턱 넘는 칸을 5칸 창으로 다듬고(합 ≥ 2), 앞 [2:6]과 뒤 [6:10]에 모두 목소리면 끊김
+async function edgeVoiced(file, t, thr) {
+  const db = await pcmDb(file, t - 0.06, 0.12); const raw = [...db].map(x => x > thr ? 1 : 0);
+  if (raw.length < 10) return false;
+  const sm = raw.map((_, i) => { let s = 0; for (let j = i - 2; j <= i + 2; j++) if (j >= 0 && j < raw.length) s += raw[j]; return s >= 2; });
+  return sm.slice(2, 6).some(Boolean) && sm.slice(6, 10).some(Boolean);
+}
+const runChecksReady = () => runChecks();
+async function pool(items, n, fn) { const out = new Array(items.length); let i = 0; await Promise.all([...Array(Math.min(n, items.length))].map(async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } })); return out; }
+async function runChecks() {
   const P = root, F = 1 / (P.fps || 30), W = P.width, H = P.height, out = [];
   const add = (t, kind, msg, c) => out.push({ t: r3(t), kind, msg, id: c ? c.id : null, parent: c && c._parent ? c._parent : null });
   const trk = (c) => (P.tracks.find(t => t.id === c.track) || {});
@@ -320,26 +344,34 @@ function runChecks() {
   // 메인 영상 빈틈 (검은 화면)
   let cur = 0;
   for (const c of mains) { if (c.start - cur > F * 0.6) add(cur, 'gap', `메인 영상 빈틈 ${((c.start - cur) / F).toFixed(0)}프레임 (${(c.start - cur).toFixed(2)}초) — 검은 화면`, null); cur = Math.max(cur, c.start + c.dur); }
-  // 말 도중 끊긴 컷: 실제로 소리를 내는 조각(소리 있는 메인 영상 + 영상에서 떼어 낸 오디오) 경계에서 원본 소리가 계속 이어지면
+  // 말 도중 끊긴 컷 — 쇼츠 도구 tlvoice.edge_voiced 와 같은 기준(2026-12-14 천강 세션 보고: 배경 소음을 말로 봄):
+  //   가운데 채널(FC, 대사 채널) dB, 문턱 = max(55, 배경 15퍼센타일 + 15), 경계 앞뒤 0.04초에 모두 목소리면 끊김
   const vidMedia = new Set((P.media || []).filter(m => m.type === 'video' && m.hasAudio).map(m => m.id));
   const srcs = [
     ...mains.filter(c => c.type === 'video' && vidMedia.has(c.mediaId) && !c.noAudio && !c.muted && (c.volume == null || c.volume > 0.05)),
     ...P.clips.filter(c => c.type === 'audio' && vidMedia.has(c.mediaId) && !c.muted && (c.volume == null || c.volume > 0.05))
   ].map(c => ({ c, s0: c.in || 0, s1: (c.in || 0) + c.dur * (c.speed || 1), t0: c.start, t1: c.start + c.dur })).sort((a, b) => a.t0 - b.t0);
-  const lvl = (pk, a, b) => { let mx = 0; for (let i = Math.max(0, Math.floor(a * 100)); i < Math.min(pk.length, Math.ceil(b * 100)); i++) if (pk[i] > mx) mx = pk[i]; return mx; };
-  const avg = (pk, a, b) => { let t = 0, n = 0; for (let i = Math.max(0, Math.floor(a * 100)); i < Math.min(pk.length, Math.ceil(b * 100)); i++) { t += pk[i]; n++; } return n ? t / n : 0; };
+  // 배경 = 쓴 구간 가운데 채널 dB(0 넘는 칸)의 15퍼센타일, 문턱 = max(55, 배경 + 15)  (tlvoice.voice_mask · join_thr)
+  const fileOf = (id) => { const m = (P.media || []).find(q => q.id === id); return m ? resolveMediaPath(m) : null; };
+  const thrOf = new Map();
+  for (const id of new Set(srcs.map(x => x.c.mediaId))) {
+    const f = fileOf(id); if (!f || !fs.existsSync(f)) continue;
+    const parts = await pool(srcs.filter(x => x.c.mediaId === id), 6, (x) => pcmDb(f, x.s0, x.s1 - x.s0));
+    const vals = []; for (const p of parts) for (const v of p) if (v > 0) vals.push(v);
+    thrOf.set(id, Math.max(55, pctl(vals, 0.15) + 15));
+  }
+  const fmtSrc = (t) => { const mm = Math.floor(t / 60), ss = (t - mm * 60).toFixed(2); return `${mm}:${ss.padStart(5, '0')}`; };
+  const jobs = [];
   for (const x of srcs) {
-    const m = (P.media || []).find(q => q.id === x.c.mediaId), pk = peaksOf(m); if (!pk) continue;
-    const arr = []; for (let k = Math.floor(x.s0 * 100); k < Math.min(pk.length, x.s1 * 100); k++) arr.push(pk[k]);
-    if (arr.length < 10) continue;
-    arr.sort((a, b) => a - b); const ref = Math.max(70, arr[Math.floor(arr.length * 0.8)]), th = ref * 0.6;
-    // 바로 이어지는 조각(같은 원본이 끊김 없이 이어짐)은 컷이 아님
+    const f = fileOf(x.c.mediaId), thr = thrOf.get(x.c.mediaId); if (!f || thr == null) continue;
     const contNext = srcs.some(y => y !== x && y.c.mediaId === x.c.mediaId && Math.abs(y.s0 - x.s1) < 0.05 && Math.abs(y.t0 - x.t1) < F * 1.5);
     const contPrev = srcs.some(y => y !== x && y.c.mediaId === x.c.mediaId && Math.abs(y.s1 - x.s0) < 0.05 && Math.abs(y.t1 - x.t0) < F * 1.5);
     const kindName = x.c.type === 'audio' ? '떼어 낸 소리' : '컷';
-    if (!contNext && lvl(pk, x.s1 - 0.06, x.s1) > th && lvl(pk, x.s1, x.s1 + 0.12) > th && avg(pk, x.s1, x.s1 + 0.12) > ref * 0.45) add(x.t1, 'cutEnd', `말 도중에 끊겼을 수 있음 — ${kindName} 끝 뒤로 원본 소리가 이어져요`, x.c);
-    if (!contPrev && x.t0 > F && lvl(pk, x.s0 - 0.12, x.s0) > th && lvl(pk, x.s0, x.s0 + 0.06) > th && avg(pk, x.s0 - 0.12, x.s0) > ref * 0.45) add(x.t0, 'cutStart', `말 중간에서 시작했을 수 있음 — ${kindName} 시작 앞에서 원본 소리가 이어져 와요`, x.c);
+    if (!contNext) jobs.push({ f, t: x.s1, thr, then: () => add(x.t1, 'cutEnd', `말 도중에 끊김 — ${kindName} 끝에서 목소리(가운데 채널)가 이어져요 · 원본 ${fmtSrc(x.s1)}`, x.c) });
+    if (!contPrev && x.t0 > F) jobs.push({ f, t: x.s0, thr, then: () => add(x.t0, 'cutStart', `말 중간에서 시작 — ${kindName} 시작 앞에서 목소리(가운데 채널)가 이어져 와요 · 원본 ${fmtSrc(x.s0)}`, x.c) });
   }
+  const hits = await pool(jobs, 8, (j) => edgeVoiced(j.f, j.t, j.thr));
+  jobs.forEach((j, i) => { if (hits[i]) j.then(); });
   // 자막: 컷 밖 · 너무 짧음 · 화면 밖
   for (const c of P.clips) {
     if (c.type !== 'text') continue;
@@ -361,10 +393,11 @@ function runChecks() {
   return out.sort((a, b) => a.t - b.t);
 }
 const CHECK_LABEL = { tiny: '조각', gap: '빈틈', cutEnd: '말 끊김', cutStart: '말 끊김', textOut: '자막 밖', textShort: '짧은 자막', textWide: '화면 밖', loud: '소리 큼', quiet: '소리 작음' };
-function showChecks() {
+async function showChecks() {
   if (homeOpen) return;
   if (scopePath.length) exitAllCompounds();
-  const list = runChecks();
+  const box0 = document.querySelector('#tCheck'); box0.disabled = true; toast('검사 중… (말 끊김은 원본 소리를 읽어서 1~3초)', 2500);
+  let list; try { list = await runChecksReady(); } finally { box0.disabled = false; }
   document.querySelectorAll('.check-box').forEach(e => e.closest('.modal').remove());
   const m = document.createElement('div'); m.className = 'modal check-modal';
   m.innerHTML = `<div class="modal-box check-box"><h2>검사 ${list.length ? `<span class="warn">${list.length}개</span>` : '— 문제 없음'}</h2>

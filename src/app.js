@@ -194,44 +194,109 @@ function freeTrackFor(type, start, dur) {
 // ───────────────────────── 글꼴 ─────────────────────────
 const fontFiles = new Map();   // 이름 → 경로
 const fontLoads = new Map();
+// 글꼴 열쇠(key) = 파일 이름(확장자 뺀 것) — 프로젝트에 저장되는 값이라 바꾸지 않음. .ttc 묶음은 「파일이름#번호」
+// 목록에는 글꼴 안에 적힌 실제 이름(한국어 우선)을 보여 줌
+const fontLabels = new Map();   // key → 보이는 이름
+const fontIdx = new Map();      // key → .ttc 안 번호
+let fontNameCache = null;
+// 글꼴 파일의 name 표에서 이름 읽기 (필요한 부분만 읽음)
+function readFontNames(file) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const rd = (pos, len) => { const b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, pos); return b; };
+    const head = rd(0, 12);
+    const offs = head.toString('latin1', 0, 4) === 'ttcf' ? (() => { const n = Math.min(head.readUInt32BE(8), 64); const t = rd(12, 4 * n); return [...Array(n)].map((_, i) => t.readUInt32BE(i * 4)); })() : [0];
+    return offs.map(o => {
+      const nt = rd(o + 4, 2).readUInt16BE(0), dir = rd(o + 12, 16 * nt);
+      let nameOff = -1, nameLen = 0;
+      for (let i = 0; i < nt; i++) if (dir.toString('latin1', i * 16, i * 16 + 4) === 'name') { nameOff = dir.readUInt32BE(i * 16 + 8); nameLen = dir.readUInt32BE(i * 16 + 12); }
+      if (nameOff < 0) return null;
+      const t = rd(nameOff, Math.min(nameLen, 1 << 20)), count = t.readUInt16BE(2), so = t.readUInt16BE(4);
+      const got = {};
+      for (let i = 0; i < count; i++) {
+        const r = 6 + i * 12; if (r + 12 > t.length) break;
+        const pid = t.readUInt16BE(r), lang = t.readUInt16BE(r + 4), nid = t.readUInt16BE(r + 6), len = t.readUInt16BE(r + 8), off = t.readUInt16BE(r + 10);
+        if (pid !== 3 || ![1, 2, 4, 16, 17].includes(nid) || so + off + len > t.length) continue;
+        const b = Buffer.from(t.subarray(so + off, so + off + len)); b.swap16();
+        const str = b.toString('utf16le').trim(); if (!str) continue;
+        const pri = lang === 0x412 ? 0 : lang === 0x409 ? 1 : 2;
+        if (!got[nid] || got[nid].pri > pri) got[nid] = { pri, str };
+      }
+      const ko = (n) => got[n] && got[n].pri === 0 ? got[n].str : null, any = (n) => got[n] && got[n].str;
+      const join = (f, sub) => f ? f + (sub && !/^(regular|normal|보통|표준)$/i.test(sub) ? ' ' + sub : '') : null;
+      // 순서: 한국어 전체 이름 → 한국어 가족 이름+굵기 → 전체 이름 → 가족 이름+굵기
+      return ko(4) || join(ko(16) || ko(1), any(17) || any(2)) || any(4) || join(any(16) || any(1), any(17) || any(2));
+    });
+  } finally { fs.closeSync(fd); }
+}
 function scanFonts() {
   const dirs = [];
   if (process.env.WINDIR) dirs.push(path.join(process.env.WINDIR, 'Fonts'));
   if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Windows', 'Fonts'));
   dirs.push(path.join(PATHS.userData, 'fonts'));
   if (process.env.SHORTS_FONT_DIR) dirs.push(process.env.SHORTS_FONT_DIR);
+  const cacheFile = path.join(PATHS.userData, 'fontnames.json');
+  if (!fontNameCache) { try { fontNameCache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch { fontNameCache = {}; } }
+  let changed = false;
   for (const d of dirs) {
     let list = [];
     try { list = fs.readdirSync(d); } catch { continue; }
-    for (const f of list) if (/\.(ttf|otf)$/i.test(f)) fontFiles.set(f.replace(/\.(ttf|otf)$/i, ''), path.join(d, f));
+    for (const f of list) {
+      if (!/\.(ttf|otf|ttc)$/i.test(f)) continue;
+      const p = path.join(d, f), base = f.replace(/\.(ttf|otf|ttc)$/i, '');
+      let names = null;
+      try {
+        const st = fs.statSync(p), ck = st.size + ':' + Math.round(st.mtimeMs), hit = fontNameCache[p];
+        if (hit && hit.ck === ck) names = hit.names; else { names = readFontNames(p); fontNameCache[p] = { ck, names }; changed = true; }
+      } catch { names = [null]; }
+      if (/\.ttc$/i.test(f)) names.forEach((n, i) => { const k = base + '#' + i; fontFiles.set(k, p); fontIdx.set(k, i); fontLabels.set(k, n || k); });
+      else { fontFiles.set(base, p); fontIdx.delete(base); fontLabels.set(base, names[0] || base); }
+    }
   }
+  if (changed) try { fs.writeFileSync(cacheFile, JSON.stringify(fontNameCache)); } catch { }
 }
-// 글꼴 추가: 고른 .ttf/.otf 를 userData/fonts 에 복사 (Windows에 설치하지 않아도 이 앱에서 씀)
-const FONT_EXT = /\.(ttf|otf)$/i;
+const fontLabel = (k) => fontLabels.get(k) || k;
+// .ttc 묶음에서 글꼴 하나만 떼어 낸 단독 글꼴 파일(버퍼) 만들기 — 브라우저는 묶음을 바로 못 읽음
+function ttcFace(buf, idx) {
+  const o = buf.readUInt32BE(12 + 4 * idx), nt = buf.readUInt16BE(o + 4);
+  const tabs = [...Array(nt)].map((_, i) => { const r = o + 12 + i * 16; return { tag: buf.subarray(r, r + 4), sum: buf.readUInt32BE(r + 4), off: buf.readUInt32BE(r + 8), len: buf.readUInt32BE(r + 12) }; });
+  let pos = 12 + 16 * nt; const at = tabs.map(t => { const p = pos; pos += (t.len + 3) & ~3; return p; });
+  const out = Buffer.alloc(pos);
+  buf.copy(out, 0, o, o + 12);
+  tabs.forEach((t, i) => { const r = 12 + i * 16; t.tag.copy(out, r); out.writeUInt32BE(t.sum, r + 4); out.writeUInt32BE(at[i], r + 8); out.writeUInt32BE(t.len, r + 12); buf.copy(out, at[i], t.off, t.off + t.len); });
+  return out;
+}
+const fontBuffer = (key) => { const b = fs.readFileSync(fontFiles.get(key)); return fontIdx.has(key) ? ttcFace(b, fontIdx.get(key)) : b; };
+// 글꼴 추가: 고른 .ttf/.otf/.ttc 를 userData/fonts 에 복사 (Windows에 설치하지 않아도 이 앱에서 씀)
+const FONT_EXT = /\.(ttf|otf|ttc)$/i;
 async function addFonts(paths) {
   const dir = path.join(PATHS.userData, 'fonts'); fs.mkdirSync(dir, { recursive: true });
   const added = [], bad = [];
   for (const p of paths) {
     if (!FONT_EXT.test(p)) { bad.push(path.basename(p)); continue; }
-    const name = path.basename(p).replace(FONT_EXT, ''), dst = path.join(dir, path.basename(p));
+    const dst = path.join(dir, path.basename(p));
     try {
-      await new FontFace('__chk' + uid(), fs.readFileSync(p)).load();          // 실제로 읽어 봐서 깨진 파일 거르기
+      const raw = fs.readFileSync(p), isTtc = raw.toString('latin1', 0, 4) === 'ttcf';
+      await new FontFace('__chk' + uid(), isTtc ? ttcFace(raw, 0) : raw).load();   // 실제로 읽어 봐서 깨진 파일 거르기
       if (path.resolve(p).toLowerCase() !== path.resolve(dst).toLowerCase()) fs.copyFileSync(p, dst);
-      fontFiles.set(name, dst); fontLoads.delete(name); await ensureFont(name); added.push(name);
+      scanFonts();
+      const base = path.basename(p).replace(FONT_EXT, '');
+      const keys = [...fontFiles.keys()].filter(k => fontFiles.get(k) === dst && (k === base || k.startsWith(base + '#')));
+      for (const k of keys) { fontLoads.delete(k); await ensureFont(k); added.push(k); }
     } catch (e) { bad.push(path.basename(p)); }
   }
-  if (added.length) toast(`글꼴 ${added.length}개를 추가했어요: ${added.slice(0, 3).join(', ')}${added.length > 3 ? ' 외' : ''}`, 4000);
-  if (bad.length) toast(`글꼴로 못 읽은 파일: ${bad.slice(0, 3).join(', ')} (.ttf·.otf만 돼요)`, 5000);
+  if (added.length) toast(`글꼴 ${added.length}개를 추가했어요: ${added.slice(0, 3).map(fontLabel).join(', ')}${added.length > 3 ? ' 외' : ''}`, 4000);
+  if (bad.length) toast(`글꼴로 못 읽은 파일: ${bad.slice(0, 3).join(', ')} (.ttf·.otf·.ttc만 돼요)`, 5000);
   return added;
 }
-const pickFonts = async () => addFonts(await ipcRenderer.invoke('open-files', { title: '글꼴 추가', properties: ['openFile', 'multiSelections'], filters: [{ name: '글꼴 (ttf, otf)', extensions: ['ttf', 'otf'] }] }));
+const pickFonts = async () => addFonts(await ipcRenderer.invoke('open-files', { title: '글꼴 추가', properties: ['openFile', 'multiSelections'], filters: [{ name: '글꼴 (ttf, otf, ttc)', extensions: ['ttf', 'otf', 'ttc'] }] }));
 function ensureFont(name) {
   if (!name || fontLoads.has(name)) return fontLoads.get(name) || Promise.resolve();
   const p = fontFiles.get(name);
   if (!p) { fontLoads.set(name, Promise.resolve()); return fontLoads.get(name); }
   const pr = (async () => {
     try {
-      const ff = new FontFace(name, fs.readFileSync(p));
+      const ff = new FontFace(name, fontBuffer(name));
       await ff.load(); document.fonts.add(ff); requestDraw();
     } catch (e) { console.warn('font', name, e); }
   })();
@@ -762,8 +827,21 @@ function requestDraw() { needDraw = true; }
 const player = {
   playing: false, t0: 0, time0: 0, els: new Map(), actx: null,
   ctx() { if (!this.actx) this.actx = new AudioContext(); return this.actx; },
-  resetAll() { for (const id of [...this.els.keys()]) this.drop(id); },
-  drop(id) { const e = this.els.get(id); if (!e) return; for (const x of [e, e.aud].filter(Boolean)) { try { x.el.pause(); x.el.removeAttribute('src'); x.el.load(); x.gain && x.gain.disconnect(); } catch { } } this.els.delete(id); },
+  // 다 쓴 영상 창은 버리지 않고 잠깐 맡아 둠 — 같은 영상의 다른 컷이 다시 쓰면 파일을 새로 열지 않아 빨리 나옴
+  pool: new Map(), poolN: 0,
+  resetAll() { for (const id of [...this.els.keys()]) this.drop(id); for (const list of this.pool.values()) list.forEach(e => this.kill(e)); this.pool.clear(); this.poolN = 0; },
+  kill(e) { for (const x of [e, e.aud].filter(Boolean)) { try { x.el.pause(); x.el.removeAttribute('src'); x.el.load(); x.gain && x.gain.disconnect(); } catch { } } },
+  drop(id) { const e = this.els.get(id); if (!e) return; this.kill(e); this.els.delete(id); },
+  park(id) {
+    const e = this.els.get(id); if (!e) return; this.els.delete(id);
+    try { e.el.pause(); if (e.aud) e.aud.el.pause(); } catch { }
+    e.parked = performance.now();
+    const list = this.pool.get(e.key) || []; list.push(e); this.pool.set(e.key, list); this.poolN++;
+    while (this.poolN > 6) {           // 너무 많이 쥐고 있지 않게 오래된 것부터 버림
+      let ok = null, ot = Infinity; for (const [k, l] of this.pool) if (l.length && l[0].parked < ot) { ot = l[0].parked; ok = k; }
+      if (ok == null) break; this.kill(this.pool.get(ok).shift()); this.poolN--;
+    }
+  },
   get(clip) {
     let e = this.els.get(clip.id);
     const m = mediaById(clip.mediaId);
@@ -773,6 +851,7 @@ const player = {
     const ap = vp ? null : readyProxy(m);
     const key = p + '|' + (vp || '') + '|' + (ap || '');
     if (e && e.key !== key) { this.drop(clip.id); e = null; }
+    if (!e) { const list = this.pool.get(key); if (list && list.length) { e = list.pop(); this.poolN--; e.wait = true; this.els.set(clip.id, e); return e; } }
     if (!e) {
       const route = (el) => { try { const ac = this.ctx(); const src = ac.createMediaElementSource(el); const g = ac.createGain(); src.connect(g).connect(ac.destination); return g; } catch (err) { console.warn(err); return null; } };
       const el = document.createElement(m.type === 'audio' ? 'audio' : 'video');
@@ -850,7 +929,7 @@ const player = {
         }
       }
     }
-    for (const id of [...this.els.keys()]) if (!keep.has(id)) this.drop(id);
+    for (const id of [...this.els.keys()]) if (!keep.has(id)) this.park(id);
   }
 };
 
@@ -860,6 +939,7 @@ function sourceFor(clip) {
   if (m.type === 'image') { const im = imageNow(resolveMediaPath(m)); return im ? { src: im, w: im.naturalWidth, h: im.naturalHeight } : null; }
   const e = player.els.get(clip.id);
   if (!e || e.el.readyState < 2) return null;
+  if (e.wait) { if (e.el.seeking) return null; e.wait = false; }   // 다시 쓴 창: 새 자리로 옮겨지기 전 옛 장면은 안 그림
   return { src: e.el, w: e.el.videoWidth || m.w, h: e.el.videoHeight || m.h };
 }
 
@@ -2204,11 +2284,11 @@ function renderInspector() {
   const blendSec = () => sec('blend', '혼합', prop('불투명도', 'opacity', tf.opacity, KN('opacity')), { reset: true, kf: KN('opacity') });
 
   if (c.type === 'text') {
-    const fonts = [...fontFiles.keys()].sort((a, b) => (/Gmarket/.test(b) - /Gmarket/.test(a)) || a.localeCompare(b));
+    const fonts = [...fontFiles.keys()].sort((a, b) => (/Gmarket/.test(b) - /Gmarket/.test(a)) || (/[가-힣]/.test(fontLabel(b)) - /[가-힣]/.test(fontLabel(a))) || fontLabel(a).localeCompare(fontLabel(b), 'ko'));
     if (!fonts.includes(c.font)) fonts.unshift(c.font);
     panes.push(['text', '텍스트', seg(['기본']) +
       sec('txt', '텍스트', `<textarea class="txt" id="iText">${escapeHtml(c.text || '')}</textarea>
-        <div class="prow inline"><div class="pl">글꼴</div><div class="pc"><select id="iFont">${fonts.map(f => `<option ${f === c.font ? 'selected' : ''}>${f}</option>`).join('')}</select><button id="iFontAdd" class="kf-btn" title="ttf·otf 글꼴 파일을 골라 추가 (창에 끌어다 놓아도 됨)">+ 추가</button></div></div>
+        <div class="prow inline"><div class="pl">글꼴</div><div class="pc"><select id="iFont">${fonts.map(f => `<option value="${escapeHtml(f)}" ${f === c.font ? 'selected' : ''} title="${escapeHtml(path.basename(fontFiles.get(f) || f))}">${escapeHtml(fontLabel(f))}${fontFiles.has(f) ? '' : ' (이 PC에 없음)'}</option>`).join('')}</select><button id="iFontAdd" class="kf-btn" title="ttf·otf 글꼴 파일을 골라 추가 (창에 끌어다 놓아도 됨)">+ 추가</button></div></div>
         ${prop('글자 크기', 'size', c.size)}
         <div class="prow inline"><div class="pl">패턴</div><div class="pc"><button id="iItalic" class="tgl ${c.italic ? 'on' : ''}" title="기울임"><i>I</i></button>
           <span class="spacer"></span><button data-al="left" class="tgl ${c.align === 'left' ? 'on' : ''}">왼쪽</button><button data-al="center" class="tgl ${!c.align || c.align === 'center' ? 'on' : ''}">가운데</button><button data-al="right" class="tgl ${c.align === 'right' ? 'on' : ''}">오른쪽</button></div></div>

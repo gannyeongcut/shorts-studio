@@ -1,4 +1,4 @@
-# 간녕컷 (ShortsStudio)
+# 강냉컷 (ShortsStudio)
 
 유튜브 드라마 쇼츠(9:16, 1080×1920, 45~60초)를 만드는 개인용 Windows 영상 편집기 (Electron).
 

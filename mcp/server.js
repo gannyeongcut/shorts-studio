@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-/* 간녕컷 MCP 서버 — Claude가 켜져 있는 간녕컷을 읽고 고치는 통로.
+/* 강냉컷 MCP 서버 — Claude가 켜져 있는 강냉컷을 읽고 고치는 통로.
    앱이 켜지면 %APPDATA%\ShortsStudio\control.json 에 {port, token}을 적는다. 이 서버는 그걸 읽어 127.0.0.1로만 요청한다.
    의존 패키지 없음 (MCP stdio = 줄 단위 JSON-RPC). 등록: claude mcp add gannyeongcut -s user -- node <이 파일> */
 const fs = require('fs'), path = require('path'), os = require('os'), http = require('http');
@@ -10,14 +10,14 @@ const CTL = process.env.GANNYEONGCUT_CONTROL || path.join(process.env.APPDATA ||
 function call(method, params) {
   return new Promise((resolve, reject) => {
     let c;
-    try { c = JSON.parse(fs.readFileSync(CTL, 'utf8')); } catch { return reject(new Error('간녕컷이 안 켜져 있어요 — 앱을 먼저 켜 주세요 (control.json 없음)')); }
+    try { c = JSON.parse(fs.readFileSync(CTL, 'utf8')); } catch { return reject(new Error('강냉컷이 안 켜져 있어요 — 앱을 먼저 켜 주세요 (control.json 없음)')); }
     const body = JSON.stringify({ method, params: params || {} });
     const req = http.request({ host: '127.0.0.1', port: c.port, path: '/rpc', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), Authorization: 'Bearer ' + c.token }, timeout: 120000 }, (res) => {
       let d = ''; res.setEncoding('utf8');
       res.on('data', x => d += x);
       res.on('end', () => { try { const j = JSON.parse(d); j.ok ? resolve(j.result) : reject(new Error(j.error)); } catch (e) { reject(new Error('응답을 못 읽음: ' + d.slice(0, 200))); } });
     });
-    req.on('error', () => reject(new Error('간녕컷에 연결하지 못했어요 — 앱이 꺼졌거나 다시 켜는 중이에요')));
+    req.on('error', () => reject(new Error('강냉컷에 연결하지 못했어요 — 앱이 꺼졌거나 다시 켜는 중이에요')));
     req.on('timeout', () => req.destroy(new Error('시간 초과')));
     req.end(body);
   });
@@ -47,7 +47,7 @@ const TOOLS = [
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 async function handle(m) {
   const { id, method, params } = m;
-  if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'gannyeongcut', version: '1.0.0' }, instructions: '간녕컷(쇼츠 편집기)이 켜져 있어야 씀. 시간 단위는 초. 위치 x,y는 -1~1(가운데 0, y는 위가 +), 1080×1920 기준 1픽셀 = x 2/1080, y 2/1920. 고친 뒤 snapshot으로 확인하고, 메모를 처리했으면 note_done으로 무엇을 했는지 남길 것.' } });
+  if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'gannyeongcut', version: '1.0.0' }, instructions: '강냉컷(쇼츠 편집기)이 켜져 있어야 씀. 시간 단위는 초. 위치 x,y는 -1~1(가운데 0, y는 위가 +), 1080×1920 기준 1픽셀 = x 2/1080, y 2/1920. 고친 뒤 snapshot으로 확인하고, 메모를 처리했으면 note_done으로 무엇을 했는지 남길 것.' } });
   if (method === 'notifications/initialized' || (method && method.startsWith('notifications/'))) return;
   if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
   if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: TOOLS.map(t => ({ name: t.name, description: t.desc, inputSchema: { type: 'object', properties: t.props, required: t.req || [] } })) } });

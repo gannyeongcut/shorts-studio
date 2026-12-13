@@ -206,6 +206,25 @@ function scanFonts() {
     for (const f of list) if (/\.(ttf|otf)$/i.test(f)) fontFiles.set(f.replace(/\.(ttf|otf)$/i, ''), path.join(d, f));
   }
 }
+// 글꼴 추가: 고른 .ttf/.otf 를 userData/fonts 에 복사 (Windows에 설치하지 않아도 이 앱에서 씀)
+const FONT_EXT = /\.(ttf|otf)$/i;
+async function addFonts(paths) {
+  const dir = path.join(PATHS.userData, 'fonts'); fs.mkdirSync(dir, { recursive: true });
+  const added = [], bad = [];
+  for (const p of paths) {
+    if (!FONT_EXT.test(p)) { bad.push(path.basename(p)); continue; }
+    const name = path.basename(p).replace(FONT_EXT, ''), dst = path.join(dir, path.basename(p));
+    try {
+      await new FontFace('__chk' + uid(), fs.readFileSync(p)).load();          // 실제로 읽어 봐서 깨진 파일 거르기
+      if (path.resolve(p).toLowerCase() !== path.resolve(dst).toLowerCase()) fs.copyFileSync(p, dst);
+      fontFiles.set(name, dst); fontLoads.delete(name); await ensureFont(name); added.push(name);
+    } catch (e) { bad.push(path.basename(p)); }
+  }
+  if (added.length) toast(`글꼴 ${added.length}개를 추가했어요: ${added.slice(0, 3).join(', ')}${added.length > 3 ? ' 외' : ''}`, 4000);
+  if (bad.length) toast(`글꼴로 못 읽은 파일: ${bad.slice(0, 3).join(', ')} (.ttf·.otf만 돼요)`, 5000);
+  return added;
+}
+const pickFonts = async () => addFonts(await ipcRenderer.invoke('open-files', { title: '글꼴 추가', properties: ['openFile', 'multiSelections'], filters: [{ name: '글꼴 (ttf, otf)', extensions: ['ttf', 'otf'] }] }));
 function ensureFont(name) {
   if (!name || fontLoads.has(name)) return fontLoads.get(name) || Promise.resolve();
   const p = fontFiles.get(name);
@@ -2005,7 +2024,7 @@ async function saveSnapshot() {
   const W = project.width, H = project.height, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   R.renderFrame(cv.getContext('2d'), project, time, sourceFor, { scale: 1 });
   const tc = fmtTC(time).replace(/:/g, '-');
-  const base = `간녕컷 ${(root.name || '화면').replace(/[\\/:*?"<>|]/g, ' ')} ${tc}`;
+  const base = `강냉컷 ${(root.name || '화면').replace(/[\\/:*?"<>|]/g, ' ')} ${tc}`;
   let f = path.join(PATHS.desktop, base + '.png');
   for (let i = 2; fs.existsSync(f); i++) f = path.join(PATHS.desktop, `${base} (${i}).png`);
   try {
@@ -2189,7 +2208,7 @@ function renderInspector() {
     if (!fonts.includes(c.font)) fonts.unshift(c.font);
     panes.push(['text', '텍스트', seg(['기본']) +
       sec('txt', '텍스트', `<textarea class="txt" id="iText">${escapeHtml(c.text || '')}</textarea>
-        <div class="prow inline"><div class="pl">글꼴</div><div class="pc"><select id="iFont">${fonts.map(f => `<option ${f === c.font ? 'selected' : ''}>${f}</option>`).join('')}</select></div></div>
+        <div class="prow inline"><div class="pl">글꼴</div><div class="pc"><select id="iFont">${fonts.map(f => `<option ${f === c.font ? 'selected' : ''}>${f}</option>`).join('')}</select><button id="iFontAdd" class="kf-btn" title="ttf·otf 글꼴 파일을 골라 추가 (창에 끌어다 놓아도 됨)">+ 추가</button></div></div>
         ${prop('글자 크기', 'size', c.size)}
         <div class="prow inline"><div class="pl">패턴</div><div class="pc"><button id="iItalic" class="tgl ${c.italic ? 'on' : ''}" title="기울임"><i>I</i></button>
           <span class="spacer"></span><button data-al="left" class="tgl ${c.align === 'left' ? 'on' : ''}">왼쪽</button><button data-al="center" class="tgl ${!c.align || c.align === 'center' ? 'on' : ''}">가운데</button><button data-al="right" class="tgl ${c.align === 'right' ? 'on' : ''}">오른쪽</button></div></div>
@@ -2364,6 +2383,7 @@ function bindInspector(c) {
     insp.querySelectorAll('.sw').forEach(sw => sw.onclick = () => applyColor(c, ta, sw.dataset.c));
     q('#iColor').addEventListener('change', (e) => applyColor(c, ta, e.target.value));
     q('#iFont').onchange = async (e) => { const b = snapshot(); c.font = e.target.value; await ensureFont(c.font); commit(b); requestDraw(); };
+    q('#iFontAdd').onclick = async () => { const got = await pickFonts(); if (!got.length) return; const b = snapshot(); for (const x of selClips().filter(x => x.type === 'text')) x.font = got[0]; commit(b); renderInspector(); requestDraw(); };
     act('#iItalic', () => c.italic = !c.italic);
     q('#iFxPop').onclick = () => applyTextFx([c], { pop: true, bang: false });
     q('#iFxBang').onclick = () => applyTextFx([c], { pop: true, bang: true });
@@ -2461,7 +2481,7 @@ function deserialize(txt) {
   return p;
 }
 // ───────────────────────── CapCut 프로젝트 가져오기 ─────────────────────────
-// 사용자 본인의 CapCut 프로젝트(draft_content.json)를 읽기만 해서 간녕컷 프로젝트로 옮김. CapCut 파일은 건드리지 않음.
+// 사용자 본인의 CapCut 프로젝트(draft_content.json)를 읽기만 해서 강냉컷 프로젝트로 옮김. CapCut 파일은 건드리지 않음.
 // (폭싹 세션의 capcut_to_ssp.py 를 옮긴 것)
 const capcutDir = () => path.join(process.env.LOCALAPPDATA || '', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft');
 function listCapcutDrafts() {
@@ -2575,7 +2595,7 @@ function showCapcutPicker() {
   const list = listCapcutDrafts();
   const m = document.createElement('div'); m.className = 'modal';
   m.innerHTML = `<div class="modal-box cc-box"><h2>CapCut 프로젝트 가져오기</h2>
-    <div class="mini" style="margin:-8px 0 10px">CapCut 파일은 읽기만 하고 바꾸지 않아요. 가져온 건 새 간녕컷 프로젝트가 돼요.</div>
+    <div class="mini" style="margin:-8px 0 10px">CapCut 파일은 읽기만 하고 바꾸지 않아요. 가져온 건 새 강냉컷 프로젝트가 돼요.</div>
     <div class="search" style="margin-bottom:10px"><svg class="ic sm"><use href="#i-search"/></svg><input id="ccSearch" placeholder="CapCut 프로젝트 이름 검색"></div>
     <div class="cc-list" id="ccList"></div>
     <div id="ccMsg" class="mini" style="min-height:16px;margin-top:8px"></div>
@@ -2634,11 +2654,11 @@ function reportError(kind, err) {
 }
 window.addEventListener('error', (e) => reportError('error', e.error || e.message));
 window.addEventListener('unhandledrejection', (e) => reportError('promise', e.reason));
-ipcRenderer.on('second-instance', () => toast('간녕컷은 이미 켜져 있어요 — 두 개를 같이 켜면 프로젝트가 서로 덮어써져서 하나만 열어요', 5000));
+ipcRenderer.on('second-instance', () => toast('강냉컷은 이미 켜져 있어요 — 두 개를 같이 켜면 프로젝트가 서로 덮어써져서 하나만 열어요', 5000));
 
 // ───────────────────────── CapCut 프로젝트로 내보내기 ─────────────────────────
 // 방법(shorts-work/tools/build_from_template.py 와 같음): 사용자의 CapCut 프로젝트 하나를 바탕으로 복사해 새 프로젝트를 만들고,
-// 바탕 프로젝트의 클립·재료를 견본으로 복제해 간녕컷 내용으로 채운다. 기존 CapCut 프로젝트는 건드리지 않는다. CapCut 은 꺼 둬야 한다.
+// 바탕 프로젝트의 클립·재료를 견본으로 복제해 강냉컷 내용으로 채운다. 기존 CapCut 프로젝트는 건드리지 않는다. CapCut 은 꺼 둬야 한다.
 const { execSync } = require('child_process');
 const crypto = require('crypto');
 const ccUuid = () => crypto.randomUUID().toUpperCase();
@@ -2730,7 +2750,7 @@ function buildCapcutDraft(proj, base) {
   const add = (k, m) => { (nd.materials[k] = nd.materials[k] || []).push(m); return m.id; };
   const { tracks, clips } = flattenForCapcut(proj, W, H, warn);
   const mediaOf = (id) => proj.media.find(m => m.id === id);
-  // 화면 순서: 간녕컷 트랙 배열 앞쪽이 위 → 아래부터 render_index 를 올려 줌. 소리는 0
+  // 화면 순서: 강냉컷 트랙 배열 앞쪽이 위 → 아래부터 render_index 를 올려 줌. 소리는 0
   const vis = tracks.filter(t => clips.some(c => c.track === t.id && c.type !== 'audio')).reverse();
   let textSeen = false;
   const riBase = new Map();
@@ -2840,7 +2860,7 @@ async function exportToCapcut() {
   const base = pickCapcutBase(root.capcutSource);
   if (!base) { toast('바탕으로 쓸 CapCut 프로젝트(영상·소리·자막이 다 있는 것)를 찾지 못했어요', 6000); return; }
   const DRAFTS = capcutDir();
-  let name = (root.name || '간녕컷').replace(/[\\/:*?"<>|]/g, ' ').replace(/\s*\(CapCut\)$/, '') + ' (간녕컷)';
+  let name = (root.name || '강냉컷').replace(/[\\/:*?"<>|]/g, ' ').replace(/\s*\(CapCut\)$/, '') + ' (강냉컷)';
   for (let i = 2; fs.existsSync(path.join(DRAFTS, name)); i++) name = name.replace(/( \(\d+\))?$/, '') + ` (${i})`;
   const N = path.join(DRAFTS, name);
   let built;
@@ -3717,7 +3737,9 @@ document.addEventListener('drop', (e) => {
   e.preventDefault();
   const ps = [...e.dataTransfer.files].map(f => (webUtils && webUtils.getPathForFile) ? webUtils.getPathForFile(f) : f.path).filter(Boolean);
   const proj = ps.find(p => p.endsWith('.ssp'));
-  if (proj) openProject(proj); else if (!homeOpen) importFiles(ps); else toast('프로젝트를 먼저 만들거나 열어 주세요');
+  const fonts = ps.filter(p => FONT_EXT.test(p)), rest = ps.filter(p => !FONT_EXT.test(p));
+  if (fonts.length) addFonts(fonts);                 // 글꼴 파일은 어디서 놓아도 글꼴 목록에 추가
+  if (proj) openProject(proj); else if (rest.length) { if (!homeOpen) importFiles(rest); else toast('프로젝트를 먼저 만들거나 열어 주세요'); }
 });
 
 // ───────────────────────── 시작 ─────────────────────────

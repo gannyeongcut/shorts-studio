@@ -1,5 +1,5 @@
 'use strict';
-/* 간녕컷 — Claude와 같이 일하기 위한 세 가지 (app.js 다음에 불러옴, app.js의 함수·변수를 그대로 씀)
+/* 강냉컷 — Claude와 같이 일하기 위한 세 가지 (app.js 다음에 불러옴, app.js의 함수·변수를 그대로 씀)
    1) 타임라인 메모: M 키 → 그 자리에 한 줄 메모. 눈금 줄에 핀으로 남고, 처리하면 「완료」로 바뀜
    2) 손봄 기록: 되돌리기 단계(commit)마다 무엇이 어떻게 바뀌었는지 프로젝트 폴더 edits.jsonl 에 한 줄씩
    3) 조작 통로: 127.0.0.1 에만 열리는 작은 서버 + 비밀 키(userData/control.json). mcp/server.js 가 이걸로 앱을 읽고 고침 */
@@ -192,7 +192,7 @@ function applyOp(op, out) {
 }
 async function rpc(method, p) {
   p = p || {};
-  const needOpen = () => { if (homeOpen || !project) throw new Error('프로젝트가 안 열려 있어요 (간녕컷 홈 화면)'); };
+  const needOpen = () => { if (homeOpen || !project) throw new Error('프로젝트가 안 열려 있어요 (강냉컷 홈 화면)'); };
   switch (method) {
     case 'state': {
       if (homeOpen || !project) return { open: false, projects: listProjects().slice(0, 10).map(x => ({ name: x.name, modified: x.modified })) };

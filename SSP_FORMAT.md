@@ -110,3 +110,29 @@ ShortsStudio.exe --export "x.ssp" "y.mp4" [--encoder auto|cpu] [--no-loudnorm] [
 ```
 - 내보내기는 소리를 유튜브 기준(−14 LUFS, 최고 −1 dBTP)에 맞춘다(`--no-loudnorm`으로 끔).
 - 창 없이 내보내기는 따로 설정 폴더를 써서 켜져 있는 앱과 부딪치지 않는다.
+
+
+## 타임라인 메모 (`notes`, 2026-12-14)
+
+최상위(root)에만 있음. 사용자가 M 키로 남기고, Claude가 처리하면 `done`·`reply`를 채운다.
+
+```json
+"notes": [ { "id": "n1a2b3c", "t": 4.0, "text": "여기 말끝 잘림", "done": false, "reply": "", "at": 1797184731356, "by": "claude"? } ]
+```
+
+## 손봄 기록 (`edits.jsonl`, 프로젝트 폴더)
+
+`%APPDATA%\ShortsStudio\projects\<id>\edits.jsonl` — 되돌리기 한 단계마다 한 줄(바뀐 클립이 없으면 안 적음).
+
+```json
+{"ts":"2026-12-14T02:40:01.123Z","source":"user","t":5.53,"changes":[
+  {"op":"set","id":"c34","type":"text","label":"금명에게…","field":"start","from":3.9,"to":3.7},
+  {"op":"add","id":"c99","type":"text","label":"…","parent":null,"start":5,"dur":2,"track":"자막"},
+  {"op":"remove","id":"c12","type":"video","label":"원본.mkv","parent":null,"start":10,"dur":1.5}]}
+```
+
+- `source`: `user` = 사용자가 앱에서 직접, `claude` = MCP 조작 통로로.
+- `how`: `undo`·`redo`면 되돌리기·다시 하기로 생긴 변화(앞 줄을 무르는 것). 없으면 보통 편집.
+- `field`: track·start·dur·in·speed·volume·x·y·scale·rot·opacity·text·color·size·font·fx·noAudio·mediaId·kfs(키프레임은 종류 목록만).
+- `parent`: 복합 클립 안 클립이면 그 복합 클립 id.
+- 연동(메인 컷을 옮기면 자막이 따라감)으로 함께 움직인 클립도 같은 줄에 들어간다.

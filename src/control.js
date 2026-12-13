@@ -1,0 +1,305 @@
+'use strict';
+/* 간녕컷 — Claude와 같이 일하기 위한 세 가지 (app.js 다음에 불러옴, app.js의 함수·변수를 그대로 씀)
+   1) 타임라인 메모: M 키 → 그 자리에 한 줄 메모. 눈금 줄에 핀으로 남고, 처리하면 「완료」로 바뀜
+   2) 손봄 기록: 되돌리기 단계(commit)마다 무엇이 어떻게 바뀌었는지 프로젝트 폴더 edits.jsonl 에 한 줄씩
+   3) 조작 통로: 127.0.0.1 에만 열리는 작은 서버 + 비밀 키(userData/control.json). mcp/server.js 가 이걸로 앱을 읽고 고침 */
+
+// ───────────────────────── 1) 타임라인 메모 ─────────────────────────
+const notesOf = () => (root.notes = Array.isArray(root.notes) ? root.notes : []);
+
+function noteModal(note) {
+  return new Promise((resolve) => {
+    const m = document.createElement('div'); m.className = 'modal';
+    const isNew = !note.id;
+    m.innerHTML = `<div class="modal-box note-box"><h2>${isNew ? '메모 남기기' : '메모'} <span class="mini">${fmtTC(note.t)}</span></h2>
+      <textarea class="note-txt" rows="3" placeholder="예: 여기 말끝 잘림 / 이 컷 빼 / 자막 늦음">${escapeHtml(note.text || '')}</textarea>
+      ${note.reply ? `<div class="note-reply"><b>처리 메모</b> ${escapeHtml(note.reply)}</div>` : ''}
+      <div class="btns">
+        ${isNew ? '' : `<button class="n-del ghost-btn">지우기</button><button class="n-done ghost-btn">${note.done ? '다시 할 일로' : '완료로 표시'}</button>`}
+        <button class="n-cancel ghost-btn">닫기</button><button class="n-ok accent">${isNew ? '남기기' : '저장'}</button></div>
+      <div class="mini" style="margin-top:8px">Enter = ${isNew ? '남기기' : '저장'} · Shift+Enter = 줄바꿈 · Esc = 닫기</div></div>`;
+    document.body.appendChild(m);
+    const ta = m.querySelector('textarea'); setTimeout(() => { ta.focus(); ta.select(); }, 20);
+    const close = (r) => { m.remove(); resolve(r); };
+    m.querySelector('.n-ok').onclick = () => close({ act: 'save', text: ta.value.trim() });
+    m.querySelector('.n-cancel').onclick = () => close(null);
+    if (!isNew) { m.querySelector('.n-del').onclick = () => close({ act: 'delete' }); m.querySelector('.n-done').onclick = () => close({ act: 'toggle', text: ta.value.trim() }); }
+    ta.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); close({ act: 'save', text: ta.value.trim() }); }
+      else if (e.key === 'Escape') close(null);
+    });
+    m.addEventListener('mousedown', (e) => { if (e.target === m) close(null); });
+  });
+}
+async function addNoteHere() {
+  if (homeOpen) return;
+  if (scopePath.length) { toast('메모는 바깥 타임라인에서 남겨요 (Esc로 복합 클립에서 나온 뒤)'); return; }
+  if (player.playing) player.pause();
+  const t = time, r = await noteModal({ t, text: '' });
+  if (!r || !r.text) return;
+  const before = snapshot();
+  notesOf().push({ id: 'n' + uid(), t: +t.toFixed(3), text: r.text, done: false, reply: '', at: Date.now() });
+  notesOf().sort((a, b) => a.t - b.t);
+  commit(before); renderTimeline(); toast('메모를 남겼어요 — Claude에게 「메모 처리해」라고 하면 돼요', 3000);
+}
+async function openNote(id) {
+  const n = notesOf().find(x => x.id === id); if (!n) return;
+  seek(n.t);
+  const r = await noteModal(n); if (!r) return;
+  const before = snapshot();
+  if (r.act === 'delete') root.notes = notesOf().filter(x => x.id !== id);
+  else if (r.act === 'toggle') { n.done = !n.done; if (r.text) n.text = r.text; }
+  else if (r.text) n.text = r.text;
+  commit(before); renderTimeline();
+}
+// 눈금 줄에 핀 그리기 (renderRuler 뒤에 덧붙임)
+const _renderRuler = renderRuler;
+renderRuler = function (dur) {
+  _renderRuler(dur);
+  if (scopePath.length || !root) return;
+  for (const n of notesOf()) {
+    const d = document.createElement('div'); d.className = 'note-pin' + (n.done ? ' done' : '');
+    d.style.left = n.t * pps + 'px';
+    d.title = (n.done ? '✔ ' : '') + n.text + (n.reply ? '\n— ' + n.reply : '') + '\n(클릭 = 열기)';
+    d.addEventListener('mousedown', (e) => { e.stopPropagation(); e.preventDefault(); openNote(n.id); });
+    tlRuler.appendChild(d);
+  }
+};
+window.addEventListener('keydown', (e) => {
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
+  if (document.querySelector('.modal:not(.hidden)')) return;
+  if ((e.key === 'm' || e.key === 'M' || e.key === 'ㅡ') && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); addNoteHere(); }
+});
+
+// ───────────────────────── 2) 손봄 기록 ─────────────────────────
+// 되돌리기 한 단계 = 한 줄. source: 'user'(사용자가 직접) | 'claude'(조작 통로로)
+let ctlSource = null;
+const LOG_FIELDS = ['track', 'start', 'dur', 'in', 'speed', 'volume', 'x', 'y', 'scale', 'rot', 'opacity', 'text', 'color', 'size', 'font', 'fx', 'noAudio', 'mediaId'];
+function flatClips(r) {
+  const out = new Map();
+  const walk = (clips, parent) => { for (const c of clips || []) { out.set(c.id, { c, parent }); if (c.type === 'compound') walk(c.clips, c.id); } };
+  walk(r && r.clips, null);
+  return out;
+}
+function clipLabel(c, rr) {
+  if (c.type === 'text') return String(c.text || '').slice(0, 30);
+  const m = (rr.media || []).find(x => x.id === c.mediaId);
+  return m ? m.name : c.type;
+}
+const r3 = (v) => typeof v === 'number' ? +v.toFixed(3) : v;
+function diffRoots(a, b) {
+  const A = flatClips(a), B = flatClips(b), ch = [];
+  const trName = (rr, id) => { const all = []; const walk = (x) => { for (const t of x.tracks || []) all.push(t); for (const c of x.clips || []) if (c.type === 'compound') walk(c); }; walk(rr); const t = all.find(t => t.id === id); return t ? t.name : id; };
+  for (const [id, { c, parent }] of B) {
+    const o = A.get(id);
+    if (!o) { ch.push({ op: 'add', id, type: c.type, label: clipLabel(c, b), parent, start: r3(c.start), dur: r3(c.dur), track: trName(b, c.track) }); continue; }
+    for (const f of LOG_FIELDS) {
+      const x = o.c[f], y = c[f];
+      if (JSON.stringify(x ?? null) === JSON.stringify(y ?? null)) continue;
+      if (typeof x === 'number' && typeof y === 'number' && Math.abs(x - y) < 1e-6) continue;
+      ch.push({ op: 'set', id, type: c.type, label: clipLabel(c, b), field: f, from: f === 'track' ? trName(a, x) : r3(x), to: f === 'track' ? trName(b, y) : r3(y) });
+    }
+    if (JSON.stringify(o.c.kfs || null) !== JSON.stringify(c.kfs || null)) ch.push({ op: 'set', id, type: c.type, label: clipLabel(c, b), field: 'kfs', from: Object.keys(o.c.kfs || {}).filter(k => (o.c.kfs[k] || []).length), to: Object.keys(c.kfs || {}).filter(k => (c.kfs[k] || []).length) });
+  }
+  for (const [id, { c, parent }] of A) if (!B.has(id)) ch.push({ op: 'remove', id, type: c.type, label: clipLabel(c, a), parent, start: r3(c.start), dur: r3(c.dur) });
+  const na = JSON.stringify(a.notes || []), nb = JSON.stringify(b.notes || []);
+  return { changes: ch, notesChanged: na !== nb };
+}
+function logEdit(beforeTxt, how) {
+  if (!projFolder || !beforeTxt) return;
+  const a = JSON.parse(beforeTxt), d = diffRoots(a, root);
+  if (!d.changes.length) return;
+  const line = { ts: new Date().toISOString(), source: ctlSource || 'user', t: +time.toFixed(3), changes: d.changes };
+  if (how) line.how = how;                     // 'undo' | 'redo' — 되돌린 것도 남겨야 최종 손봄이 맞게 셈
+  fs.appendFileSync(path.join(projFolder, 'edits.jsonl'), JSON.stringify(line) + '\n');
+}
+const _commit = commit;
+commit = function (before) {
+  _commit(before);
+  try { logEdit(before); } catch (e) { console.warn('손봄 기록 실패', e); }
+};
+const _undo = undo, _redo = redo;
+undo = function () { const b = undoStack.length ? snapshot() : null; _undo(); try { if (b) logEdit(b, 'undo'); } catch (e) { console.warn(e); } };
+redo = function () { const b = redoStack.length ? snapshot() : null; _redo(); try { if (b) logEdit(b, 'redo'); } catch (e) { console.warn(e); } };
+
+// ───────────────────────── 3) 조작 통로 (Claude MCP 서버가 씀) ─────────────────────────
+const ctlHttp = require('http'), ctlCrypto = require('crypto');
+let ctl = null, ctlFile = null, ctlExport = null;
+
+function waitFramesReady(ms) {
+  return new Promise((resolve) => {
+    const t0 = performance.now();
+    const tick = () => {
+      const busy = [...player.els.entries()].some(([id, e]) => { const c = project.clips.find(x => x.id === id); return c && R.isActive(c, time) && (e.el.seeking || e.el.readyState < 2); });
+      if (!busy || performance.now() - t0 > ms) { requestAnimationFrame(() => requestAnimationFrame(resolve)); return; }
+      setTimeout(tick, 40);
+    };
+    setTimeout(tick, 60);
+  });
+}
+function clipSummary(c) {
+  const tr = trackById(c.track) || {}, m = mediaById(c.mediaId);
+  const o = { id: c.id, type: c.type, track: tr.name || c.track, main: !!tr.main, start: r3(c.start), end: r3(c.start + c.dur), dur: r3(c.dur) };
+  if (c.type === 'text') { o.text = c.text; if (c.fx) o.fx = c.fx; if (c.special) o.special = true; }
+  if (m) o.media = m.name;
+  if (c.type === 'video' || c.type === 'audio') { o.in = r3(c.in || 0); if ((c.speed || 1) !== 1) o.speed = r3(c.speed); if (c.volume != null && c.volume !== 1) o.volume = r3(c.volume); if (c.noAudio) o.noAudio = true; }
+  if (c.type !== 'audio') { o.x = r3(c.x || 0); o.y = r3(c.y || 0); o.scale = r3(c.scale == null ? 1 : c.scale); }
+  if (c.type === 'compound') o.clips = (c.clips || []).length;
+  const k = Object.keys(c.kfs || {}).filter(g => (c.kfs[g] || []).length); if (k.length) o.keyframes = k;
+  return o;
+}
+function findTrack(v) { return project.tracks.find(t => t.id === v || t.name === v); }
+function applyOp(op, out) {
+  const get = (id) => { const c = project.clips.find(x => x.id === id); if (!c) throw new Error('없는 클립: ' + id); return c; };
+  switch (op.op) {
+    case 'set': {
+      const c = get(op.id), tr = trackById(c.track) || {};
+      if (op.track != null) { const t = findTrack(op.track); if (!t) throw new Error('없는 트랙: ' + op.track); c.track = t.id; }
+      if (op.text != null) c.text = String(op.text);
+      for (const f of ['color', 'size', 'font', 'opacity', 'rot']) if (op[f] != null) c[f] = op[f];
+      if (op.in != null) c.in = Math.max(0, +op.in);
+      if (op.start != null) c.start = Math.max(0, +op.start);
+      if (op.speed != null) changeLenWithRipple(c, () => setSpeed(c, clamp(+op.speed, 0.1, 10)));
+      if (op.dur != null) { const d = Math.max(1 / fps(), +op.dur); if (tr.main) changeLenWithRipple(c, () => { c.dur = d; }); else c.dur = d; }
+      if (op.volume != null) { const v = Math.max(0, +op.volume), k = c.kfs && c.kfs.volume; if (k && k.length) { const r = v / (c.volume == null ? 1 : c.volume || 1); c.kfs.volume = k.map(q => ({ ...q, v: q.v * r })); } c.volume = v; }
+      if (op.x != null || op.y != null) {
+        const dx = op.x != null ? +op.x - (c.x || 0) : 0, dy = op.y != null ? +op.y - (c.y || 0) : 0;
+        if (c.kfs && c.kfs.pos && c.kfs.pos.length) c.kfs.pos = c.kfs.pos.map(k => ({ ...k, x: k.x + dx, y: k.y + dy }));
+        c.x = (c.x || 0) + dx; c.y = (c.y || 0) + dy;
+      }
+      if (op.scale != null) { const s = +op.scale, base = c.scale == null ? 1 : c.scale; if (c.kfs && c.kfs.scale && c.kfs.scale.length && base) c.kfs.scale = c.kfs.scale.map(k => ({ ...k, v: k.v * s / base })); c.scale = s; }
+      out.push(c.id); break;
+    }
+    case 'shift': { for (const id of op.ids) { const c = get(id); c.start = Math.max(0, c.start + (+op.by)); out.push(id); } break; }
+    case 'split': {
+      const c = get(op.id), t = +op.t;
+      if (!(t > c.start + 1e-3 && t < c.start + c.dur - 1e-3)) throw new Error(`자를 시각 ${t}초가 클립 ${c.id} 안(${r3(c.start)}~${r3(c.start + c.dur)})이 아님`);
+      out.push(c.id, splitClip(c, t).id); break;
+    }
+    case 'delete': { const ids = new Set(op.ids); for (const id of ids) get(id); project.clips = project.clips.filter(c => !ids.has(c.id)); break; }
+    case 'add_text': {
+      const like = op.like ? get(op.like) : project.clips.find(c => c.type === 'text' && !c.special);
+      const c = Object.assign(clone(TEXT_BASE), like ? clone(like) : {}, { id: 'c' + uid(), text: String(op.text || ''), start: +op.start, dur: +(op.dur || 2) });
+      delete c.kfs; delete c.fx;
+      c.track = op.track && findTrack(op.track) ? findTrack(op.track).id : (like ? like.track : freeTrackFor('text', c.start, c.dur));
+      project.clips.push(c); ensureFont(c.font); out.push(c.id); break;
+    }
+    default: throw new Error('모르는 작업: ' + op.op);
+  }
+}
+async function rpc(method, p) {
+  p = p || {};
+  const needOpen = () => { if (homeOpen || !project) throw new Error('프로젝트가 안 열려 있어요 (간녕컷 홈 화면)'); };
+  switch (method) {
+    case 'state': {
+      if (homeOpen || !project) return { open: false, projects: listProjects().slice(0, 10).map(x => ({ name: x.name, modified: x.modified })) };
+      const notes = (root.notes || []);
+      return { open: true, name: root.name, folder: projFolder, scope: scopePath.length ? 'compound' : 'root', time: r3(time), duration: r3(R.projectDuration(project)), playing: player.playing, fps: fps(), size: [project.width, project.height], selection, tracks: project.tracks.map(t => ({ id: t.id, name: t.name, type: t.type, main: !!t.main, clips: project.clips.filter(c => c.track === t.id).length })), notes: { open: notes.filter(n => !n.done).length, done: notes.filter(n => n.done).length } };
+    }
+    case 'clips': {
+      needOpen();
+      let cs = project.clips.slice();
+      if (p.from != null) cs = cs.filter(c => c.start + c.dur > +p.from);
+      if (p.to != null) cs = cs.filter(c => c.start < +p.to);
+      if (p.type) cs = cs.filter(c => c.type === p.type);
+      if (p.track) { const t = findTrack(p.track); cs = cs.filter(c => t && c.track === t.id); }
+      if (p.ids) cs = cs.filter(c => p.ids.includes(c.id));
+      return cs.sort((a, b) => a.start - b.start).map(clipSummary);
+    }
+    case 'clip': { needOpen(); const c = project.clips.find(x => x.id === p.id); if (!c) throw new Error('없는 클립: ' + p.id); return c; }
+    case 'seek': { needOpen(); if (player.playing) player.pause(); seek(+p.t); return { time: r3(time) }; }
+    case 'select': { needOpen(); selection = (p.ids || []).filter(id => project.clips.some(c => c.id === id)); renderTimeline(); renderInspector(); requestDraw(); if (selection[0]) { const c = project.clips.find(x => x.id === selection[0]); try { revealClip(c); } catch { } } return { selection }; }
+    case 'snapshot': {
+      needOpen();
+      if (p.t != null) { if (player.playing) player.pause(); seek(+p.t); }
+      await waitFramesReady(4000);
+      const W = project.width, H = project.height, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      R.renderFrame(cv.getContext('2d'), project, time, sourceFor, { scale: 1 });
+      const w = Math.max(120, Math.min(W, +(p.width || 540))), h = Math.round(H * w / W);
+      const sm = document.createElement('canvas'); sm.width = w; sm.height = h; sm.getContext('2d').drawImage(cv, 0, 0, w, h);
+      return { time: r3(time), width: w, height: h, png: sm.toDataURL('image/png').split(',')[1] };
+    }
+    case 'edit': {
+      needOpen();
+      if (!Array.isArray(p.ops) || !p.ops.length) throw new Error('ops가 비었어요');
+      const before = snapshot(), touched = [];
+      try { for (const op of p.ops) applyOp(op, touched); }
+      catch (e) { root = JSON.parse(before); applyScope(); afterLoad(); throw e; }   // 하나라도 틀리면 통째로 되돌림
+      compactMain();
+      ctlSource = 'claude';
+      try { commit(before); } finally { ctlSource = null; }
+      selection = [...new Set(touched)].filter(id => project.clips.some(c => c.id === id));
+      renderTimeline(); renderInspector(); requestDraw();
+      if (p.label) toast('Claude: ' + p.label, 3000);
+      return { ok: true, touched: selection, clips: selection.map(id => clipSummary(project.clips.find(c => c.id === id))) };
+    }
+    case 'undo': { needOpen(); ctlSource = 'claude'; try { undo(); } finally { ctlSource = null; } return { ok: true }; }
+    case 'redo': { needOpen(); ctlSource = 'claude'; try { redo(); } finally { ctlSource = null; } return { ok: true }; }
+    case 'notes': { needOpen(); const ns = (root.notes || []); return p.all ? ns : ns.filter(n => !n.done); }
+    case 'note_add': { needOpen(); const before = snapshot(); const n = { id: 'n' + uid(), t: +(+p.t).toFixed(3), text: String(p.text || ''), done: false, reply: '', at: Date.now(), by: 'claude' }; notesOf().push(n); notesOf().sort((a, b) => a.t - b.t); ctlSource = 'claude'; try { commit(before); } finally { ctlSource = null; } renderTimeline(); return n; }
+    case 'note_done': {
+      needOpen(); const n = notesOf().find(x => x.id === p.id); if (!n) throw new Error('없는 메모: ' + p.id);
+      const before = snapshot(); n.done = p.done !== false; if (p.reply != null) n.reply = String(p.reply);
+      ctlSource = 'claude'; try { commit(before); } finally { ctlSource = null; } renderTimeline(); return n;
+    }
+    case 'edit_log': {
+      needOpen(); const f = projFolder && path.join(projFolder, 'edits.jsonl');
+      if (!f || !fs.existsSync(f)) return [];
+      let lines = fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+      if (p.source) lines = lines.filter(l => l.source === p.source);
+      return lines.slice(-(+p.limit || 50));
+    }
+    case 'save': { needOpen(); writeProjectFiles(false); return { file: filePath }; }
+    case 'open': {
+      const list = listProjects(), q = String(p.name || '');
+      const hit = list.find(x => x.name === q) || list.find(x => (x.name || '').includes(q));
+      if (!hit) throw new Error('그런 이름의 프로젝트가 없어요: ' + q);
+      await openProject(hit.file || path.join(hit.folder, 'project.ssp'));
+      return { name: root.name };
+    }
+    case 'export': {
+      needOpen();
+      if (exporting || (ctlExport && ctlExport.state === 'running')) throw new Error('이미 내보내는 중이에요');
+      const out = p.out || path.join(PATHS.videos, (root.name || '쇼츠').replace(/[\\/:*?"<>|]/g, ' ') + '.mp4');
+      const outN = path.resolve(out).toLowerCase();
+      if (R.leafClips(root).some(c => { const m = mediaById(c.mediaId); return m && path.resolve(resolveMediaPath(m)).toLowerCase() === outN; })) throw new Error('그 파일은 이 프로젝트의 원본이에요');
+      player.pause();
+      ctlExport = { state: 'running', out, progress: 0, msg: '', started: Date.now() };
+      exporting = true;
+      const job = ctlExport;
+      exportVideo(out, { scale: 1, fps: root.fps || 30, crf: 18, encoder: localStorage.getItem('exEnc') || 'auto', loudness: localStorage.getItem('exLoud') !== '0' }, (r, msg) => { job.progress = +r.toFixed(3); job.msg = msg; })
+        .then(r => { job.state = r === 'cancel' ? 'cancelled' : 'done'; job.sec = +((Date.now() - job.started) / 1000).toFixed(1); if (job.state === 'done') toast('Claude가 내보냈어요: ' + path.basename(out), 5000); })
+        .catch(e => { job.state = 'failed'; job.error = String(e.message || e); })
+        .finally(() => { exporting = false; });
+      return { started: true, out };
+    }
+    case 'export_status': return ctlExport || { state: 'none' };
+    default: throw new Error('모르는 명령: ' + method);
+  }
+}
+function startControl() {
+  if (ctl || (PATHS.cli && PATHS.cli.exportIn)) return;
+  const token = ctlCrypto.randomBytes(24).toString('hex');
+  ctl = ctlHttp.createServer((req, res) => {
+    const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
+    if (req.headers.origin) return send(403, { ok: false, error: 'origin' });            // 웹페이지에서 오는 요청은 막음
+    if (req.method !== 'POST' || req.url !== '/rpc') return send(404, { ok: false, error: 'not found' });
+    if (req.headers.authorization !== 'Bearer ' + token) return send(401, { ok: false, error: 'token' });
+    let body = '';
+    req.on('data', d => { body += d; if (body.length > 20e6) req.destroy(); });
+    req.on('end', async () => {
+      try { const q = JSON.parse(body || '{}'); send(200, { ok: true, result: await rpc(q.method, q.params) }); }
+      catch (e) { send(200, { ok: false, error: String(e.message || e) }); }
+    });
+  });
+  ctl.listen(0, '127.0.0.1', () => {
+    ctlFile = path.join(PATHS.userData, 'control.json');
+    try { fs.writeFileSync(ctlFile, JSON.stringify({ port: ctl.address().port, token, pid: process.pid, started: new Date().toISOString() })); } catch (e) { console.warn(e); }
+  });
+}
+window.addEventListener('beforeunload', () => {
+  try { if (ctlFile && JSON.parse(fs.readFileSync(ctlFile, 'utf8')).pid === process.pid) fs.unlinkSync(ctlFile); } catch { }
+});
+(function waitPaths() { if (PATHS.resources) startControl(); else setTimeout(waitPaths, 200); })();

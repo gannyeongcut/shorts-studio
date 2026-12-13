@@ -421,3 +421,11 @@ body.space-panning, body.space-panning * { cursor: grabbing !important; user-sel
 /* 하얀 선 몸통도 잡기 — 선 좌우 5px까지 */
 #tlPlayhead .grab { position: absolute; top: 0; bottom: 0; left: -6px; width: 11px; pointer-events: auto; cursor: ew-resize; }
 body.ph-drag, body.ph-drag * { cursor: ew-resize !important; user-select: none; }
+
+/* 타임라인 메모 핀 */
+.note-pin { position: absolute; top: 1px; width: 12px; height: 15px; margin-left: -6px; background: #ffcf33; clip-path: polygon(0 0, 100% 0, 100% 70%, 50% 100%, 0 70%); cursor: pointer; z-index: 7; }
+.note-pin.done { background: #3fbf7f; opacity: .75; }
+.note-pin:hover { filter: brightness(1.2); }
+.note-box { width: 440px; }
+.note-box textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; background: #1c1c1c; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 8px; }
+.note-reply { margin-top: 8px; padding: 8px; background: #17321f; border-radius: 6px; font-size: 12px; }

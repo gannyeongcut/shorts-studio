@@ -2133,6 +2133,7 @@ function projectPane() {
       <h3>단축키</h3>
       <div class="keys">
         <b>Space</b><span>재생 / 정지</span>
+        <b>M</b><span>재생 위치에 메모 남기기 (눈금 줄의 노란 핀 — 클릭하면 열기·완료·지우기)</span>
         <b>방향키</b><span>고른 영상·자막 이동 (기본 1px · Ctrl 5px · Shift 10px, 메뉴 > 설정에서 바꿈) — 아무것도 안 고르면 프레임 이동</span>
         <b>Space + 끌기</b><span>타임라인 좌우 이동 (민감도: 메뉴 > 설정)</span>
         <b>S · Ctrl+B</b><span>분할</span>

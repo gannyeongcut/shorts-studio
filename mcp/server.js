@@ -1,0 +1,72 @@
+#!/usr/bin/env node
+'use strict';
+/* 간녕컷 MCP 서버 — Claude가 켜져 있는 간녕컷을 읽고 고치는 통로.
+   앱이 켜지면 %APPDATA%\ShortsStudio\control.json 에 {port, token}을 적는다. 이 서버는 그걸 읽어 127.0.0.1로만 요청한다.
+   의존 패키지 없음 (MCP stdio = 줄 단위 JSON-RPC). 등록: claude mcp add gannyeongcut -s user -- node <이 파일> */
+const fs = require('fs'), path = require('path'), os = require('os'), http = require('http');
+
+const CTL = process.env.GANNYEONGCUT_CONTROL || path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'ShortsStudio', 'control.json');
+
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    let c;
+    try { c = JSON.parse(fs.readFileSync(CTL, 'utf8')); } catch { return reject(new Error('간녕컷이 안 켜져 있어요 — 앱을 먼저 켜 주세요 (control.json 없음)')); }
+    const body = JSON.stringify({ method, params: params || {} });
+    const req = http.request({ host: '127.0.0.1', port: c.port, path: '/rpc', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), Authorization: 'Bearer ' + c.token }, timeout: 120000 }, (res) => {
+      let d = ''; res.setEncoding('utf8');
+      res.on('data', x => d += x);
+      res.on('end', () => { try { const j = JSON.parse(d); j.ok ? resolve(j.result) : reject(new Error(j.error)); } catch (e) { reject(new Error('응답을 못 읽음: ' + d.slice(0, 200))); } });
+    });
+    req.on('error', () => reject(new Error('간녕컷에 연결하지 못했어요 — 앱이 꺼졌거나 다시 켜는 중이에요')));
+    req.on('timeout', () => req.destroy(new Error('시간 초과')));
+    req.end(body);
+  });
+}
+
+const num = { type: 'number' }, str = { type: 'string' };
+const TOOLS = [
+  { name: 'state', desc: '지금 열린 프로젝트 요약: 이름·길이·재생 위치·고른 클립·트랙·메모 수. 홈 화면이면 최근 프로젝트 목록.', props: {} },
+  { name: 'clips', desc: '클립 목록(시작 순). 각 클립: id·종류·트랙·시작/끝/길이·원본 시작(in)·속도·음량·자막 글자·위치(x,y: -1~1, 가운데 0, y 위가 +)·크기·키프레임 종류. 범위·종류로 거를 수 있음.', props: { from: num, to: num, type: { type: 'string', enum: ['video', 'audio', 'text', 'image', 'compound'] }, track: str, ids: { type: 'array', items: str } } },
+  { name: 'clip', desc: '클립 하나의 전체 데이터(키프레임·글자 모양 포함).', props: { id: str }, req: ['id'] },
+  { name: 'seek', desc: '재생 위치 옮기기(초). 재생 중이면 멈춤.', props: { t: num }, req: ['t'] },
+  { name: 'select', desc: '클립 고르기(사용자 화면에서도 골라지고 그 클립으로 타임라인이 옮겨감).', props: { ids: { type: 'array', items: str } }, req: ['ids'] },
+  { name: 'snapshot', desc: '미리보기 화면을 그림으로 받기(완성 영상과 같은 그리기). t를 주면 그 시각으로 옮긴 뒤 찍음. width 기본 540.', props: { t: num, width: num }, image: true },
+  { name: 'edit', desc: '여러 고치기를 한 번에(사용자 쪽에서 Ctrl+Z 한 번에 되돌아감). 하나라도 틀리면 전부 취소. ops 항목: {op:"set", id, start?, dur?, in?, speed?, volume?, text?, x?, y?, scale?, rot?, opacity?, color?, size?, track?} · {op:"shift", ids, by(초, -는 앞으로)} · {op:"split", id, t} · {op:"delete", ids} · {op:"add_text", text, start, dur?, like?(글자 모양 따올 자막 id), track?}. 메인 영상 길이·속도를 바꾸면 뒤 컷·자막이 따라 당겨짐(연동 설정대로). label은 사용자 화면에 잠깐 뜨는 설명.', props: { ops: { type: 'array', items: { type: 'object' } }, label: str }, req: ['ops'] },
+  { name: 'undo', desc: '되돌리기 한 번(Ctrl+Z와 같음).', props: {} },
+  { name: 'redo', desc: '다시 하기 한 번.', props: {} },
+  { name: 'notes', desc: '사용자가 M 키로 남긴 타임라인 메모(처리 안 된 것만, all=true면 전부). 각 메모: id·t(초)·text·done·reply.', props: { all: { type: 'boolean' } } },
+  { name: 'note_done', desc: '메모를 처리 완료로 표시하고 무엇을 했는지 한 줄 남김(사용자가 핀을 열면 보임). done=false면 다시 할 일로.', props: { id: str, reply: str, done: { type: 'boolean' } }, req: ['id'] },
+  { name: 'note_add', desc: '타임라인에 메모 남기기(사용자에게 확인을 부탁할 자리 등).', props: { t: num, text: str }, req: ['t', 'text'] },
+  { name: 'edit_log', desc: '손봄 기록: 되돌리기 단계마다 바뀐 것(클립·필드·전→후). source="user"면 사용자가 직접 바꾼 것만, "claude"면 이 통로로 바꾼 것만.', props: { limit: num, source: { type: 'string', enum: ['user', 'claude'] } } },
+  { name: 'save', desc: '지금 프로젝트를 바로 저장(평소엔 앱이 몇 초마다 알아서 저장).', props: {} },
+  { name: 'open', desc: '홈 화면의 프로젝트를 이름(일부도 됨)으로 열기.', props: { name: str }, req: ['name'] },
+  { name: 'export', desc: '영상 내보내기 시작(1080×1920, 유튜브 음량 맞춤). 바로 돌아오고, 끝났는지는 export_status로 봄. out 없으면 사용자 동영상 폴더/<프로젝트 이름>.mp4.', props: { out: str } },
+  { name: 'export_status', desc: '내보내기 진행 상황: state(running/done/failed/cancelled)·progress(0~1)·msg·out.', props: {} }
+];
+
+const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+async function handle(m) {
+  const { id, method, params } = m;
+  if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'gannyeongcut', version: '1.0.0' }, instructions: '간녕컷(쇼츠 편집기)이 켜져 있어야 씀. 시간 단위는 초. 위치 x,y는 -1~1(가운데 0, y는 위가 +), 1080×1920 기준 1픽셀 = x 2/1080, y 2/1920. 고친 뒤 snapshot으로 확인하고, 메모를 처리했으면 note_done으로 무엇을 했는지 남길 것.' } });
+  if (method === 'notifications/initialized' || (method && method.startsWith('notifications/'))) return;
+  if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
+  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: TOOLS.map(t => ({ name: t.name, description: t.desc, inputSchema: { type: 'object', properties: t.props, required: t.req || [] } })) } });
+  if (method === 'tools/call') {
+    const t = TOOLS.find(x => x.name === params.name);
+    if (!t) return send({ jsonrpc: '2.0', id, error: { code: -32602, message: '모르는 도구: ' + params.name } });
+    try {
+      const r = await call(t.name, params.arguments || {});
+      if (t.image) return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'image', data: r.png, mimeType: 'image/png' }, { type: 'text', text: `t=${r.time}s ${r.width}×${r.height}` }] } });
+      return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(r, null, 1) }] } });
+    } catch (e) { return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: '실패: ' + e.message }], isError: true } }); }
+  }
+  if (id != null) send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'method not found: ' + method } });
+}
+let buf = '', pending = 0, ended = false;
+const maybeExit = () => { if (ended && !pending) process.exit(0); };
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (d) => {
+  buf += d; let i;
+  while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line) continue; let m; try { m = JSON.parse(line); } catch { continue; } pending++; handle(m).finally(() => { pending--; maybeExit(); }); }
+});
+process.stdin.on('end', () => { ended = true; maybeExit(); });

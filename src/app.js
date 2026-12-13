@@ -1156,9 +1156,8 @@ function handleAt(e) {
 overlay.addEventListener('mousemove', (e) => {
   if (e.buttons) return;
   const h = handleAt(e);
-  if (h) { overlay.style.cursor = h.h === 'rot' ? 'grab' : (h.h % 2 ? 'nesw-resize' : 'nwse-resize'); return; }
-  const [px, py] = stagePoint(e);
-  overlay.style.cursor = selClips().some(c => R.isActive(c, time) && c.type !== 'audio' && insideBox(c, px, py)) ? 'move' : 'default';
+  if (h) { overlay.style.cursor = h.h === 'rot' ? 'default' : (h.h % 2 ? 'nesw-resize' : 'nwse-resize'); return; }   // 회전 손잡이도 기본 화살표
+  overlay.style.cursor = 'default';   // 요소 위에서도 기본 화살표 (4방향 화살표는 안 씀 — 2026-12-14 사용자)
 });
 overlay.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
@@ -3222,6 +3221,21 @@ async function saveProject(as) {
   writeProjectFiles(true); toast('저장했어요');
   return true;
 }
+// 다른 이름으로 저장: 지금 상태를 새 프로젝트(새 이름)로 만들고 그쪽에서 계속 편집. 원래 프로젝트는 저장된 그대로 남음.
+// 같은 폴더(작품)에 들어가고, 되돌리기 기록도 이어짐
+async function saveAsNewProject() {
+  if (homeOpen || !projFolder) return false;
+  const n = await prompt2('다른 이름으로 저장 — 새 프로젝트 이름', (root.name || '프로젝트') + ' (2)'); if (!n) return false;
+  try { writeProjectFiles(true); } catch (e) { console.warn(e); }          // 원래 것은 지금 상태로 저장해 둠
+  const oldId = path.basename(projFolder), fd = loadFolders(), inFold = fd.map[oldId];
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  root.name = n; projFolder = path.join(projDir(), id);
+  delete root.sourceSsp;                                                     // 바깥 .ssp 와의 연결은 원래 것에만
+  writeProjectFiles(true);
+  if (inFold) putInFolder(id, inFold);
+  updateTitle(); toast(`「${n}」(으)로 저장했어요 — 이제 이 프로젝트를 편집하고 있어요 (원래 것은 그대로)`, 4000);
+  return true;
+}
 let saveFailToast = 0;
 setInterval(() => {
   if (dirty && projFolder && !homeOpen && !exporting) {
@@ -3778,6 +3792,7 @@ const menuPop = $('#menuPop'), trackMenu = $('#trackMenu');
 $('#btnMenu').onclick = (e) => { e.stopPropagation(); menuPop.classList.toggle('hidden'); };
 menuPop.addEventListener('click', () => menuPop.classList.add('hidden'));
 $('#btnSaveAs').onclick = () => saveProject(true);
+$('#btnSaveNew').onclick = () => saveAsNewProject();
 $('#btnToCapcut').onclick = () => exportToCapcut();
 $('#btnDevtools').onclick = () => ipcRenderer.send('toggle-devtools');
 window.addEventListener('mousedown', (e) => {

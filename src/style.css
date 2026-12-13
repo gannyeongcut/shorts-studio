@@ -417,3 +417,7 @@ body.space-panning, body.space-panning * { cursor: grabbing !important; user-sel
 .set-c { display: flex; align-items: center; gap: 10px; }
 .set-c input[type=range] { flex: 1; }
 .set-v { width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* 하얀 선 몸통도 잡기 — 선 좌우 5px까지 */
+#tlPlayhead .grab { position: absolute; top: 0; bottom: 0; left: -6px; width: 11px; pointer-events: auto; cursor: ew-resize; }
+body.ph-drag, body.ph-drag * { cursor: ew-resize !important; user-select: none; }

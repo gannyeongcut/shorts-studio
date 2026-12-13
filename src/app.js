@@ -1510,17 +1510,42 @@ function updateLenBadge() {
   b.className = 'badge ' + (ok ? 'ok' : 'bad');
 }
 // 눈금/빈곳 누르면 재생 위치 이동
+// 재생 위치(하얀 선) 끌기 — 눈금 줄·맨 위 손잡이·선 몸통 어디서든.
+// 스냅 켜짐이면 컷 시작·끝에 붙음(Ctrl 누르면 안 붙음), 화면 양 끝으로 가면 타임라인이 저절로 넘어감
 function rulerScrub(e) {
+  if (e.button !== 0) return;
+  e.preventDefault();
   if (player.playing) player.pause();          // 직접 눌러 옮기면 재생은 멈춤
-  const r = tlRows.getBoundingClientRect();
-  const go = (ev) => seek((ev.clientX - r.left) / pps);
-  go(e);
-  const mm = (ev) => go(ev);
-  const mu = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu); };
+  const pts = [];
+  for (const c of project.clips) pts.push(c.start, clipEnd(c));
+  let lastX = e.clientX, lastCtrl = e.ctrlKey;
+  const go = () => {
+    let t = Math.max(0, (lastX - tlRows.getBoundingClientRect().left) / pps);
+    let snapped = null;
+    if ($('#tSnap').checked && !lastCtrl) {
+      const tol = 8 / pps; let best = tol;
+      for (const p of pts) { const d = Math.abs(p - t); if (d < best) { best = d; snapped = p; } }
+      if (snapped != null) t = snapped;
+    }
+    showSnap(snapped); seek(t);
+  };
+  go();
+  document.body.classList.add('ph-drag');
+  // 끝에 대고 있으면 계속 넘어가게 (마우스를 안 움직여도)
+  const timer = setInterval(() => {
+    const r = tlScroll.getBoundingClientRect(), edge = 40;
+    let v = 0;
+    if (lastX > r.right - edge) v = Math.min(40, (lastX - (r.right - edge)) * 0.6 + 4);
+    else if (lastX < r.left + edge && tlScroll.scrollLeft > 0) v = -Math.min(40, ((r.left + edge) - lastX) * 0.6 + 4);
+    if (v) { tlScroll.scrollLeft += v; go(); }
+  }, 30);
+  const mm = (ev) => { lastX = ev.clientX; lastCtrl = ev.ctrlKey; go(); };
+  const mu = () => { clearInterval(timer); showSnap(null); document.body.classList.remove('ph-drag'); window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu); };
   window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
 }
 tlRuler.addEventListener('mousedown', rulerScrub);
 $('#tlPlayhead .knob').addEventListener('mousedown', (e) => { e.stopPropagation(); rulerScrub(e); });
+$('#tlPlayhead .grab').addEventListener('mousedown', (e) => { e.stopPropagation(); rulerScrub(e); });
 // 빈 곳: 클릭 = 선택 해제 + 재생 위치 이동 / 끌기 = 사각형 안 클립 고르기 (Shift = 더하기)
 tlRows.addEventListener('mousedown', (e) => {
   if (e.target.closest('.clip') || e.button !== 0) return;

@@ -168,9 +168,49 @@ function fontPxOf(clip, W) { return (clip.size || 10) * TEXT_K * (W / 1080); }
 //   clip.tone2 = { color, stroke, shadow, bold?, side: 'bottom'|'top'(다른 모양이 보이는 쪽), line(선 위치, 글자 가운데 기준 · 화면 세로 단위 · 위가 +), feather(흐림 폭 · 화면 짧은 변의 절반 기준) }
 //   (CapCut 「나의 사전 설정7」의 글자 + 분할 마스크 복합 클립 겹치기를 한 자막으로 옮긴 것)
 const toneCanvases = [];
-function drawText(ctx, clip, tf, W, H) {
+// 글자 화면 효과(clip.vfx, lt = 클립 안 시간): CapCut 화면 효과를 그 자막에만 비슷하게
+//   flash  {t0,t1}: 시작에 환하게 번쩍 → 줄어듦 (플래시 샤프)
+//   glitch {t0,t1}: 칸마다 좌우로 튀고 빨강·하늘색이 갈라짐 (쇼크 글리치)
+//   shake  {t0?,t1?, amp}: 계속 흔들림
+const hash01 = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+function vfxAt(clip, lt) {
+  const out = []; if (!Array.isArray(clip.vfx) || lt == null) return out;
+  for (const v of clip.vfx) { const t0 = v.t0 || 0, t1 = v.t1 == null ? Infinity : v.t1; if (lt >= t0 && lt < t1) out.push({ ...v, k: t1 === Infinity ? 1 : (lt - t0) / Math.max(1e-6, t1 - t0) }); }
+  return out;
+}
+function drawText(ctx, clip, tf, W, H, lt) {
   const text = clip.text == null ? '' : String(clip.text);
   if (!text.trim()) return;
+  const fx = vfxAt(clip, lt);
+  if (fx.length) {
+    const frame = Math.floor((lt || 0) * 30);
+    let t = tf;
+    for (const v of fx) {
+      if (v.type === 'shake') { const a = v.amp || 0.012; t = { ...t, x: t.x + (hash01(frame) - 0.5) * a * 2, y: t.y + (hash01(frame + 99) - 0.5) * a * 2 * 0.56 }; }
+      if (v.type === 'glitch') {
+        const on = hash01(frame * 3.1) > 0.35, dx = (hash01(frame) - 0.5) * 0.06;
+        t = { ...t, x: t.x + (on ? dx : 0) };
+        if (on) {   // 빨강·하늘색으로 갈라진 그림자 두 장
+          const sep = 0.012 + hash01(frame + 7) * 0.02;
+          ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha *= 0.85;
+          drawTextOnce(ctx, Object.assign({}, clip, { color: '#ff1040', spans: [], stroke: null, shadow: null, tone2: null }), { ...t, x: t.x - sep }, W, H);
+          drawTextOnce(ctx, Object.assign({}, clip, { color: '#00e8ff', spans: [], stroke: null, shadow: null, tone2: null }), { ...t, x: t.x + sep }, W, H);
+          ctx.restore();
+        }
+      }
+    }
+    drawTextBody(ctx, clip, t, W, H);
+    for (const v of fx) if (v.type === 'flash') {   // 환하게 번쩍: 흰 빛을 덧칠하고 번지게, 점점 약해짐
+      const a = Math.max(0, 1 - v.k) * (v.amount || 0.9);
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha *= a;
+      drawTextOnce(ctx, Object.assign({}, clip, { color: '#ffffff', spans: [], stroke: null, tone2: null, shadow: { color: '#ffffff', alpha: 1, dist: 0, blur: 0.35, angle: 0 } }), t, W, H);
+      ctx.restore();
+    }
+    return;
+  }
+  drawTextBody(ctx, clip, tf, W, H);
+}
+function drawTextBody(ctx, clip, tf, W, H) {
   drawTextOnce(ctx, clip, tf, W, H);
   const t2 = clip.tone2;
   if (!t2 || typeof document === 'undefined') return;
@@ -184,7 +224,10 @@ function drawText(ctx, clip, tf, W, H) {
   // 선 한쪽만 남기기 (글자 기준 좌표: 가운데에서, 글자 회전 따라)
   const [cx, cy] = clipCenter(W, H, tf);
   c2.save(); c2.translate(cx, cy); if (tf.rot) c2.rotate(tf.rot * Math.PI / 180);
-  const ly = -(t2.line || 0) * H / 2, band = Math.max(0.5, (t2.feather || 0) * Math.min(W, H) * 0.5);
+  // em: 선 위치·흐림을 글자 크기 기준으로 (글자를 키우거나 줄여도 같은 모양) — 아니면 화면 기준(예전 값)
+  const fpx = fontPxOf(clip, W) * tf.scale;
+  const ly = t2.em ? -(t2.line || 0) * fpx : -(t2.line || 0) * H / 2;
+  const band = Math.max(0.5, t2.em ? (t2.feather || 0) * fpx : (t2.feather || 0) * Math.min(W, H) * 0.5);
   const g = c2.createLinearGradient(0, ly - band / 2, 0, ly + band / 2);
   const showBottom = (t2.side || 'bottom') === 'bottom';
   g.addColorStop(0, showBottom ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,1)'); g.addColorStop(1, showBottom ? 'rgba(0,0,0,1)' : 'rgba(0,0,0,0)');
@@ -338,7 +381,7 @@ function renderFrame(ctx, project, t, getSource, opts = {}) {
     for (const clip of clips) {
       if (clip.type === 'audio') continue;
       const tf = transformAt(clip, t);
-      if (clip.type === 'text') drawText(ctx, clip, tf, W, H);
+      if (clip.type === 'text') drawText(ctx, clip, tf, W, H, t - clip.start);
       else if (clip.type === 'compound') drawCompound(ctx, clip, tf, t, getSource, opts, W, H);
       else {
         const s = getSource(pre ? { ...clip, id: pre + clip.id } : clip);

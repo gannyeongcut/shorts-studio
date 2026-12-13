@@ -81,15 +81,16 @@
     "shadow": null,
     "bold": 0,
     "side": "top",
-    "line": -0.0116,
-    "feather": 0.29
+    "line": -0.1117,
+    "feather": 1.5712,
+    "em": true
    }
   }
  },
  {
   "name": "무서울 때 쓰는 폰트",
   "group": "나의 사전 설정7",
-  "desc": "전주완판본 각R · 위 #fe0400 / 아래 #000000 · 굵게 · 왼쪽에서 들어오기 0.5초",
+  "desc": "전주완판본 각R · 위 #fe0400 / 아래 #000000 · 굵게 · 왼쪽에서 들어오기 0.5초 · 플래시(처음 1초) · 쇼크 글리치(2.4~3.1초)",
   "text": "무서울 때 쓰는 폰트",
   "p": {
    "font": "전주완판본 각R",
@@ -113,14 +114,29 @@
     "shadow": null,
     "bold": 0.008,
     "side": "bottom",
-    "line": -0.0253,
-    "feather": 0.2
-   }
+    "line": -0.2745,
+    "feather": 1.2204,
+    "em": true
+   },
+   "vfx": [
+    {
+     "type": "flash",
+     "t0": 0,
+     "t1": 0.97,
+     "amount": 0.9
+    },
+    {
+     "type": "glitch",
+     "t0": 2.4,
+     "t1": 3.07
+    }
+   ]
   },
   "anim": {
    "in": "slideLeft",
    "dur": 0.5
-  }
+  },
+  "dur": 3.2
  },
  {
   "name": "강조하고 싶은 단어",
@@ -161,8 +177,9 @@
     },
     "bold": 0.008,
     "side": "bottom",
-    "line": 0.0228,
-    "feather": 0.25
+    "line": 0.2981,
+    "feather": 1.8386,
+    "em": true
    }
   }
  },
@@ -207,15 +224,16 @@
     },
     "bold": 0,
     "side": "bottom",
-    "line": 0.0093,
-    "feather": 0.15
+    "line": 0.1216,
+    "feather": 1.1032,
+    "em": true
    }
   }
  },
  {
   "name": "쭈구리 대사",
   "group": "나의 사전 설정7",
-  "desc": "HSBombaram2.1 · 위 #ffffff / 아래 #0066c5 · 기울임",
+  "desc": "HSBombaram2.1 · 위 #ffffff / 아래 #0066c5 · 기울임 · 땀 선 그림",
   "text": "쭈구리 대사",
   "p": {
    "font": "HSBombaram2.1",
@@ -235,10 +253,23 @@
     "shadow": null,
     "bold": 0,
     "side": "bottom",
-    "line": -0.0085,
-    "feather": 0.31
+    "line": -0.1111,
+    "feather": 2.2799,
+    "em": true
    }
-  }
+  },
+  "extras": [
+   {
+    "type": "image",
+    "asset": "sweat_lines.png",
+    "label": "땀 선",
+    "w": 1024,
+    "h": 858,
+    "dx": 0.326,
+    "dy": 0.022,
+    "scale": 0.139
+   }
+  ]
  },
  {
   "name": "무서워요...ㄷㄷ",
@@ -276,8 +307,9 @@
     },
     "bold": 0.008,
     "side": "top",
-    "line": -0.0186,
-    "feather": 0.24
+    "line": -0.1702,
+    "feather": 1.2356,
+    "em": true
    }
   }
  },

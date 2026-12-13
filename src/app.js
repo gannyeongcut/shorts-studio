@@ -692,7 +692,7 @@ function renderTextPresets() {
 }
 function addTextClip(tp) {
   const before = snapshot();
-  const c = Object.assign(clone(TEXT_BASE), clone(tp.p), { id: 'c' + uid(), text: tp.text, start: time, dur: 2 });
+  const c = Object.assign(clone(TEXT_BASE), clone(tp.p), { id: 'c' + uid(), text: tp.text, start: time, dur: tp.dur || 2 });
   if (tp.anim && tp.anim.in === 'slideLeft') {   // 왼쪽에서 들어오기: 왼쪽 밖에서 미끄러져 들어오며 나타남
     const d = Math.min(tp.anim.dur || 0.5, c.dur * 0.8), x = c.x || 0, y = c.y || 0;
     c.kfs = { pos: [{ t: 0, x: x - 0.5, y }, { t: d * 0.6, x: x - 0.06, y }, { t: d, x, y }], opacity: [{ t: 0, v: 0 }, { t: d * 0.6, v: 1 }] };
@@ -700,6 +700,15 @@ function addTextClip(tp) {
   c.track = freeTrackFor('text', c.start, c.dur);
   project.clips.push(c);
   ensureFont(c.font);
+  // 프리셋에 딸린 그림(예: 「쭈구리 대사」 땀 선) — 자막 자리 기준으로 같이 넣음
+  for (const ex of tp.extras || []) {
+    if (ex.type !== 'image') continue;
+    let m = root.media.find(x => x.builtin === ex.asset);
+    if (!m) { m = { id: 'm' + uid(), builtin: ex.asset, path: path.join(ASSETS, 'presets', ex.asset), name: ex.label || ex.asset, type: 'image', w: ex.w, h: ex.h }; root.media.push(m); }
+    const im = { id: 'c' + uid(), type: 'image', mediaId: m.id, start: c.start, dur: c.dur, in: 0, speed: 1, volume: 1, x: (c.x || 0) + (ex.dx || 0), y: (c.y || 0) + (ex.dy || 0), scale: ex.scale || 1, rot: 0, opacity: 1, name: ex.label };
+    im.track = freeTrackFor('video', im.start, im.dur);
+    project.clips.push(im);
+  }
   selection = [c.id];
   commit(before); renderTimeline(); renderInspector(); requestDraw();
   setTimeout(() => { const ta = $('#inspector textarea.txt'); if (ta) { ta.focus(); ta.select(); } }, 30);
@@ -1530,13 +1539,30 @@ function showSnap(t) {
   if (!snapLineEl) { snapLineEl = document.createElement('div'); snapLineEl.className = 'snapline'; tlInner.appendChild(snapLineEl); }
   snapLineEl.style.left = t * pps + 'px';
 }
+// 끄는 중 마우스가 타임라인 화면 왼쪽·오른쪽 끝(40px)에 닿아 있으면 저절로 넘김 — 끝에 가까울수록 빠르게, 마우스를 안 움직여도 계속
+// getX: 마지막 마우스 x · onTick: 넘긴 뒤 다시 계산할 일 · 돌려주는 함수를 부르면 멈춤
+function edgeAutoScroll(getX, onTick) {
+  const timer = setInterval(() => {
+    const x = getX(); if (x == null) return;
+    const r = tlScroll.getBoundingClientRect(), edge = 40;
+    let v = 0;
+    if (x > r.right - edge) v = Math.min(40, (x - (r.right - edge)) * 0.6 + 4);
+    else if (x < r.left + edge && tlScroll.scrollLeft > 0) v = -Math.min(40, ((r.left + edge) - x) * 0.6 + 4);
+    if (!v) return;
+    const need = tlScroll.scrollLeft + tlScroll.clientWidth + v + 200;
+    if (v > 0 && need > tlInner.scrollWidth) tlInner.style.width = need + 'px';   // 끝 너머로도 갈 수 있게 자리를 넓힘
+    tlScroll.scrollLeft += v; onTick();
+  }, 30);
+  return () => clearInterval(timer);
+}
 function startClipDrag(e, c, mode) {
   if (e.shiftKey || e.ctrlKey) {
     selection = selection.includes(c.id) ? selection.filter(i => i !== c.id) : [...selection, c.id];
   } else if (!selection.includes(c.id)) selection = [c.id];
   renderTimeline(); renderInspector(); requestDraw();
   const before = snapshot();
-  const x0 = e.clientX, y0 = e.clientY;
+  const x0 = e.clientX, y0 = e.clientY, sl0 = tlScroll.scrollLeft;
+  let lastEv = null;
   let moving = mode === 'move' ? selClips() : [c];
   if (mode === 'move' && linkOn()) {   // 묶인 클립(영상 ↔ 분리한 소리)도 같이 옮김
     const ids0 = new Set(moving.map(m => m.linkId).filter(Boolean));
@@ -1555,7 +1581,8 @@ function startClipDrag(e, c, mode) {
     return best == null ? [t, null] : [best, best];
   };
   const mm = (ev) => {
-    const dt = (ev.clientX - x0) / pps;
+    lastEv = ev;
+    const dt = (ev.clientX - x0 + tlScroll.scrollLeft - sl0) / pps;   // 화면이 넘어간 만큼도 더함
     if (Math.abs(ev.clientX - x0) < 2 && Math.abs(ev.clientY - y0) < 2 && !changed) return;
     changed = true;
     if (mode === 'move') {
@@ -1597,7 +1624,9 @@ function startClipDrag(e, c, mode) {
     }
     renderTimelineFast(); requestDraw();
   };
+  const stopAuto = edgeAutoScroll(() => (changed && lastEv ? lastEv.clientX : null), () => lastEv && mm(lastEv));
   const mu = () => {
+    stopAuto();
     window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
     showSnap(null);
     if (!changed) { if (mode === 'move' && !e.shiftKey && !e.ctrlKey) { selection = [c.id]; renderTimeline(); renderInspector(); } return; }
@@ -1690,12 +1719,14 @@ function startMarquee(e, onClick) {
   const x0 = e.clientX, y0 = e.clientY;
   const mode = e.ctrlKey && !e.shiftKey ? 'auto' : e.shiftKey ? 'add' : 'set';
   const base = mode === 'set' ? [] : [...selection];
-  let box = null;
+  let box = null, lastEv = null;
+  const ax0 = x0 - tlInner.getBoundingClientRect().left;   // 시작점을 타임라인 안 좌표로 (화면이 넘어가도 그 자리)
   const mm = (ev) => {
+    lastEv = ev;
     if (!box && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
     if (!box) { box = document.createElement('div'); box.className = 'marquee'; tlInner.appendChild(box); }
-    const ir = tlInner.getBoundingClientRect();
-    const L = Math.min(x0, ev.clientX), R2 = Math.max(x0, ev.clientX), T = Math.min(y0, ev.clientY), B = Math.max(y0, ev.clientY);
+    const ir = tlInner.getBoundingClientRect(), sx = ir.left + ax0;
+    const L = Math.min(sx, ev.clientX), R2 = Math.max(sx, ev.clientX), T = Math.min(y0, ev.clientY), B = Math.max(y0, ev.clientY);
     Object.assign(box.style, { left: (L - ir.left) + 'px', top: (T - ir.top) + 'px', width: (R2 - L) + 'px', height: (B - T) + 'px' });
     const hit = [];
     tlRows.querySelectorAll('.clip').forEach(el => { const r = el.getBoundingClientRect(); if (r.right > L && r.left < R2 && r.bottom > T && r.top < B) hit.push(el.dataset.id); });
@@ -1704,7 +1735,9 @@ function startMarquee(e, onClick) {
     selection = sub ? base.filter(id => !hit.includes(id)) : [...new Set([...base, ...hit])];
     tlRows.querySelectorAll('.clip').forEach(el => el.classList.toggle('sel', selection.includes(el.dataset.id)));
   };
+  const stopAuto = edgeAutoScroll(() => (box && lastEv ? lastEv.clientX : null), () => lastEv && mm(lastEv));
   const mu = () => {
+    stopAuto();
     window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
     if (box) { box.remove(); renderTimeline(); renderInspector(); requestDraw(); return; }
     if (onClick) { onClick(); return; }
@@ -2355,8 +2388,8 @@ function renderInspector() {
       sec('stroke', '테두리', c.stroke ? `<div class="prow inline"><div class="pl">색상</div><div class="pc"><input type="color" id="iStrokeC" value="${c.stroke.color}"></div></div>${prop('굵기', 'strokeW', c.stroke.w)}` : '', { check: !!c.stroke }) +
       sec('shadow', '그림자', '', { check: !!c.shadow }) +
       sec('tone2', '두 가지 색 (위·아래)', c.tone2 ? `<div class="prow inline"><div class="pl">다른 색</div><div class="pc"><input type="color" id="iT2Color" value="${c.tone2.color || '#ffffff'}"> <select id="iT2Side"><option value="bottom" ${c.tone2.side !== 'top' ? 'selected' : ''}>아래쪽에</option><option value="top" ${c.tone2.side === 'top' ? 'selected' : ''}>위쪽에</option></select></div></div>
-        <div class="prow inline"><div class="pl">경계 위치</div><div class="pc"><input type="range" id="iT2Line" min="-0.06" max="0.06" step="0.002" value="${c.tone2.line || 0}"></div></div>
-        <div class="prow inline"><div class="pl">흐림</div><div class="pc"><input type="range" id="iT2Feather" min="0" max="0.5" step="0.01" value="${c.tone2.feather || 0}"></div></div>
+        <div class="prow inline"><div class="pl">경계 위치</div><div class="pc"><input type="range" id="iT2Line" ${c.tone2.em ? 'min="-0.6" max="0.6" step="0.01"' : 'min="-0.06" max="0.06" step="0.002"'} value="${c.tone2.line || 0}"></div></div>
+        <div class="prow inline"><div class="pl">흐림</div><div class="pc"><input type="range" id="iT2Feather" ${c.tone2.em ? 'min="0" max="3" step="0.05"' : 'min="0" max="0.5" step="0.01"'} value="${c.tone2.feather || 0}"></div></div>
         <div class="mini">글자 가운데를 지나는 선 한쪽을 다른 색으로 — 테두리·그림자도 그쪽 모양으로 바꾸려면 프리셋에서 가져오세요.</div>` : '', { check: !!c.tone2 }) +
       transformSec()]);
   } else if (c.type === 'video' || c.type === 'image' || c.type === 'compound') {
@@ -2491,7 +2524,7 @@ function bindInspector(c) {
     const b = snapshot(), id = cb.dataset.check;
     if (id === 'stroke') c.stroke = cb.checked ? { color: '#000000', w: 0.06 } : null;
     if (id === 'shadow') c.shadow = cb.checked ? { color: '#000000', alpha: 0.9, dist: 5, blur: 0.047, angle: -45 } : null;
-    if (id === 'tone2') c.tone2 = cb.checked ? { color: '#0066c5', side: 'bottom', line: 0, feather: 0.25 } : null;
+    if (id === 'tone2') c.tone2 = cb.checked ? { color: '#0066c5', side: 'bottom', line: 0, feather: 1.2, em: true } : null;
     commit(b); renderInspector(); requestDraw();
   });
   // 키프레임 (변형 값 넷을 한 묶음으로 저장)

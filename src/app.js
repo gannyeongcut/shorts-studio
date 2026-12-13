@@ -658,20 +658,45 @@ const TEXT_PRESETS = [
   { name: '특수 자막', desc: '노랑 + 검은 테두리 · 대사의 0.9배 · 기울기 없음 (CapCut 「0714 (2)」 기준)', text: '쾅!', p: { color: '#faff03', scale: 0.761, rot: 0, y: 0.15, special: true } },
   { name: '제목 2줄', desc: '노랑 / 빨강 · Bold', text: '첫째 줄 제목\n둘째 줄 제목', p: { font: 'GmarketSansTTFBold', size: 16.09, scale: 1, color: '#f9fe02', spans: [{ s: 7, e: 14, color: '#fe0400' }], letterSpacing: -0.1, lineSpacing: 0.17, stroke: null, y: 0.664 } }
 ];
+// 추가 자막 프리셋 (assets/presets/text-presets.json — CapCut 「나의 사전 설정7」에서 옮긴 것 등)
+let TEXT_PRESETS_EXTRA = [];
+function loadTextPresetsExtra() { try { TEXT_PRESETS_EXTRA = JSON.parse(fs.readFileSync(path.join(ASSETS, 'presets', 'text-presets.json'), 'utf8')); } catch { TEXT_PRESETS_EXTRA = []; } }
+function presetSample(tp, cv) {
+  // 실제 자막 그리기(render.js)로 미리보기 — 글꼴·테두리·그림자·두 가지 색이 그대로 보임
+  const W = 1080, H = 1920, k = cv.width / W, g = cv.getContext('2d');
+  g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#0b0b0c'; g.fillRect(0, 0, cv.width, cv.height);
+  const c = Object.assign(clone(TEXT_BASE), clone(tp.p), { text: (tp.text || '').split('\n')[0] });
+  const sc = Math.min(1.6, 0.9 / Math.max(0.2, (c.size || 14) * (c.scale || 1) * (c.text.length || 1) / 14 / 8));   // 칸에 들어가게
+  g.setTransform(k, 0, 0, k, 0, 0); g.translate(0, -H / 2 + cv.height / k / 2);
+  R.drawText(g, c, { x: 0, y: 0, scale: (c.scale || 1) * sc, rot: 0, opacity: 1 }, W, H);
+}
 function renderTextPresets() {
   const box = $('#textPresetList'); box.innerHTML = '';
-  TEXT_PRESETS.forEach(tp => {
-    const b = document.createElement('button'); b.className = 'preset-btn';
-    const col = tp.p.color || '#ffffff';
-    b.title = tp.desc;
-    b.innerHTML = `<div class="sample-box"><div class="sample" style="color:${col};font-family:'${tp.p.font || TEXT_BASE.font}'">${tp.text.split('\n')[0]}</div></div><div class="desc">${tp.name}</div>`;
-    b.onclick = () => addTextClip(tp);
-    box.appendChild(b);
-  });
+  const groups = [['기본', TEXT_PRESETS]];
+  const extra = {}; for (const tp of TEXT_PRESETS_EXTRA) (extra[tp.group || '추가'] = extra[tp.group || '추가'] || []).push(tp);
+  for (const [g, list] of Object.entries(extra)) groups.push([g, list]);
+  for (const [gname, list] of groups) {
+    if (groups.length > 1) { const h = document.createElement('div'); h.className = 'tp-group'; h.textContent = gname; box.appendChild(h); }
+    for (const tp of list) {
+      const b = document.createElement('button'); b.className = 'preset-btn';
+      b.title = tp.desc || '';
+      const cv = document.createElement('canvas'); cv.width = 260; cv.height = 110; cv.className = 'sample-cv';
+      const sb = document.createElement('div'); sb.className = 'sample-box'; sb.appendChild(cv); b.appendChild(sb);
+      b.insertAdjacentHTML('beforeend', `<div class="desc">${escapeHtml(tp.name)}</div>`);
+      b.onclick = () => addTextClip(tp);
+      box.appendChild(b);
+      const draw = () => { try { presetSample(tp, cv); } catch (e) { console.warn(e); } };
+      draw(); ensureFont((tp.p && tp.p.font) || TEXT_BASE.font).then(draw);
+    }
+  }
 }
 function addTextClip(tp) {
   const before = snapshot();
   const c = Object.assign(clone(TEXT_BASE), clone(tp.p), { id: 'c' + uid(), text: tp.text, start: time, dur: 2 });
+  if (tp.anim && tp.anim.in === 'slideLeft') {   // 왼쪽에서 들어오기: 왼쪽 밖에서 미끄러져 들어오며 나타남
+    const d = Math.min(tp.anim.dur || 0.5, c.dur * 0.8), x = c.x || 0, y = c.y || 0;
+    c.kfs = { pos: [{ t: 0, x: x - 0.5, y }, { t: d * 0.6, x: x - 0.06, y }, { t: d, x, y }], opacity: [{ t: 0, v: 0 }, { t: d * 0.6, v: 1 }] };
+  }
   c.track = freeTrackFor('text', c.start, c.dur);
   project.clips.push(c);
   ensureFont(c.font);
@@ -2319,7 +2344,7 @@ function renderInspector() {
       sec('txt', '텍스트', `<textarea class="txt" id="iText">${escapeHtml(c.text || '')}</textarea>
         <div class="prow inline"><div class="pl">글꼴</div><div class="pc"><select id="iFont">${fonts.map(f => `<option value="${escapeHtml(f)}" ${f === c.font ? 'selected' : ''} title="${escapeHtml(path.basename(fontFiles.get(f) || f))}">${escapeHtml(fontLabel(f))}${fontFiles.has(f) ? '' : ' (이 PC에 없음)'}</option>`).join('')}</select><button id="iFontAdd" class="kf-btn" title="ttf·otf 글꼴 파일을 골라 추가 (창에 끌어다 놓아도 됨)">+ 추가</button></div></div>
         ${prop('글자 크기', 'size', c.size)}
-        <div class="prow inline"><div class="pl">패턴</div><div class="pc"><button id="iItalic" class="tgl ${c.italic ? 'on' : ''}" title="기울임"><i>I</i></button>
+        <div class="prow inline"><div class="pl">패턴</div><div class="pc"><button id="iBold" class="tgl ${c.bold > 0 ? 'on' : ''}" title="굵게"><b>B</b></button><button id="iItalic" class="tgl ${c.italic ? 'on' : ''}" title="기울임"><i>I</i></button>
           <span class="spacer"></span><button data-al="left" class="tgl ${c.align === 'left' ? 'on' : ''}">왼쪽</button><button data-al="center" class="tgl ${!c.align || c.align === 'center' ? 'on' : ''}">가운데</button><button data-al="right" class="tgl ${c.align === 'right' ? 'on' : ''}">오른쪽</button></div></div>
         <div class="prow"><div class="pl">색상 <span class="mini">— 글자 일부를 드래그로 고르면 그 부분만</span></div><div class="swatches" id="iSw">${COLORS.map(([col, nm]) => `<div class="sw" title="${nm}" data-c="${col}" style="background:${col}"></div>`).join('')}<input type="color" id="iColor" value="${c.color || '#ffffff'}" title="다른 색"></div></div>
         ${prop('자간', 'letterSpacing', c.letterSpacing || 0)}
@@ -2329,6 +2354,10 @@ function renderInspector() {
         <label class="chkrow"><input type="checkbox" id="iFitW" ${c.fitWidth ? 'checked' : ''}> 제목 폭 맞추기 — 가장 긴 줄이 화면 폭 95%가 되게 글자 크기 자동</label>`) +
       sec('stroke', '테두리', c.stroke ? `<div class="prow inline"><div class="pl">색상</div><div class="pc"><input type="color" id="iStrokeC" value="${c.stroke.color}"></div></div>${prop('굵기', 'strokeW', c.stroke.w)}` : '', { check: !!c.stroke }) +
       sec('shadow', '그림자', '', { check: !!c.shadow }) +
+      sec('tone2', '두 가지 색 (위·아래)', c.tone2 ? `<div class="prow inline"><div class="pl">다른 색</div><div class="pc"><input type="color" id="iT2Color" value="${c.tone2.color || '#ffffff'}"> <select id="iT2Side"><option value="bottom" ${c.tone2.side !== 'top' ? 'selected' : ''}>아래쪽에</option><option value="top" ${c.tone2.side === 'top' ? 'selected' : ''}>위쪽에</option></select></div></div>
+        <div class="prow inline"><div class="pl">경계 위치</div><div class="pc"><input type="range" id="iT2Line" min="-0.06" max="0.06" step="0.002" value="${c.tone2.line || 0}"></div></div>
+        <div class="prow inline"><div class="pl">흐림</div><div class="pc"><input type="range" id="iT2Feather" min="0" max="0.5" step="0.01" value="${c.tone2.feather || 0}"></div></div>
+        <div class="mini">글자 가운데를 지나는 선 한쪽을 다른 색으로 — 테두리·그림자도 그쪽 모양으로 바꾸려면 프리셋에서 가져오세요.</div>` : '', { check: !!c.tone2 }) +
       transformSec()]);
   } else if (c.type === 'video' || c.type === 'image' || c.type === 'compound') {
     const mk = c.mask && c.mask.type === 'split' ? c.mask : null;
@@ -2462,6 +2491,7 @@ function bindInspector(c) {
     const b = snapshot(), id = cb.dataset.check;
     if (id === 'stroke') c.stroke = cb.checked ? { color: '#000000', w: 0.06 } : null;
     if (id === 'shadow') c.shadow = cb.checked ? { color: '#000000', alpha: 0.9, dist: 5, blur: 0.047, angle: -45 } : null;
+    if (id === 'tone2') c.tone2 = cb.checked ? { color: '#0066c5', side: 'bottom', line: 0, feather: 0.25 } : null;
     commit(b); renderInspector(); requestDraw();
   });
   // 키프레임 (변형 값 넷을 한 묶음으로 저장)
@@ -2494,12 +2524,18 @@ function bindInspector(c) {
     q('#iFont').onchange = async (e) => { const b = snapshot(); c.font = e.target.value; await ensureFont(c.font); commit(b); requestDraw(); };
     q('#iFontAdd').onclick = async () => { const got = await pickFonts(); if (!got.length) return; const b = snapshot(); for (const x of selClips().filter(x => x.type === 'text')) x.font = got[0]; commit(b); renderInspector(); requestDraw(); };
     act('#iItalic', () => c.italic = !c.italic);
+    act('#iBold', () => { c.bold = c.bold > 0 ? 0 : 0.008; });
     q('#iFxPop').onclick = () => applyTextFx([c], { pop: true, bang: false });
     q('#iFxBang').onclick = () => applyTextFx([c], { pop: true, bang: true });
     q('#iFxOff').onclick = () => removeTextFx([c]);
     q('#iFitW').onchange = (e) => { const b = snapshot(); if (e.target.checked) { c.fitWidth = 0.95; fitTextWidth(c); } else delete c.fitWidth; commit(b); renderInspector(); requestDraw(); };
     act('[data-al]', (el) => c.align = el.dataset.al);
     const sc = q('#iStrokeC'); if (sc) sc.onchange = () => { const b = snapshot(); c.stroke.color = sc.value; commit(b); requestDraw(); };
+    for (const [sel, key, num] of [['#iT2Color', 'color', false], ['#iT2Side', 'side', false], ['#iT2Line', 'line', true], ['#iT2Feather', 'feather', true]]) {
+      const el = q(sel); if (!el) continue; let b0 = null;
+      el.addEventListener('input', () => { if (!b0) b0 = snapshot(); c.tone2[key] = num ? +el.value : el.value; requestDraw(); });
+      el.addEventListener('change', () => { if (!b0) b0 = snapshot(); c.tone2[key] = num ? +el.value : el.value; commit(b0); b0 = null; requestDraw(); });
+    }
   }
   // 속도
   const spr = q('#iSpeedR'), spi = q('#iSpeed'), dui = q('#iDur');
@@ -2682,6 +2718,8 @@ async function convertCapcut(folder, onStep) {
             letterSpacing: x.letter_spacing || 0, lineSpacing: x.line_spacing || 0, maxWidth: x.line_max_width || 0.82, align: 'center', stroke: null, shadow: null });
           if (s0.strokes && s0.strokes.length) { const sk = s0.strokes[0]; c.stroke = { color: hexc(sk.content.solid.color), w: sk.width }; }
           if (s0.shadows && s0.shadows.length) { const sh = s0.shadows[0]; c.shadow = { color: hexc(sh.content.solid.color), alpha: sh.alpha, dist: sh.distance, blur: sh.diffuse, angle: sh.angle }; }
+          else if (x.has_shadow) c.shadow = { color: x.shadow_color || '#000000', alpha: x.shadow_alpha ?? 0.9, dist: x.shadow_distance ?? 5, blur: 0.025 * (x.shadow_smoothing ?? 0.45) / 0.45, angle: x.shadow_angle ?? -45 };
+          if (s0.bold) c.bold = x.bold_width || 0.008;
           if (new Set(sts.map(sty => JSON.stringify(Object.fromEntries(Object.entries(sty).filter(([kk]) => kk !== 'range' && kk !== 'fill').sort())))).size > 1) warn.add('글자 일부만 다른 모양(색 말고)은 첫 모양만 옮김');
         } else { warn.add('못 옮긴 재료: ' + k); continue; }
         const kf = kfsOf(s); if (kf) c.kfs = kf;
@@ -3942,7 +3980,7 @@ bootWhenReady(async function boot() {
   if (!fontFiles.has('GmarketSansTTFBold')) toast('G마켓산스 폰트가 PC에 없어요. 설치하면 자막이 캡컷과 똑같이 나와요.', 5000);
   if (PATHS.cli && PATHS.cli.exportIn) { setRoot(newProject()); loadTemplates(); requestAnimationFrame(loop); await runHeadlessExport(PATHS.cli); return; }
   setRoot(newProject());
-  loadTemplates();
+  loadTemplates(); loadTextPresetsExtra();
   renderTextPresets(); renderTemplates();
   afterLoad(); updateTitle();
   requestAnimationFrame(loop);

@@ -164,9 +164,37 @@ function colorRuns(line, spans, baseColor) {
 
 function fontPxOf(clip, W) { return (clip.size || 10) * TEXT_K * (W / 1080); }
 
+// 두 가지 색 글자(tone2): 같은 글자를 다른 모양(색·테두리·그림자)으로 한 번 더 그려, 글자 가운데를 지나는 선의 한쪽만 부드럽게 보이게
+//   clip.tone2 = { color, stroke, shadow, bold?, side: 'bottom'|'top'(다른 모양이 보이는 쪽), line(선 위치, 글자 가운데 기준 · 화면 세로 단위 · 위가 +), feather(흐림 폭 · 화면 짧은 변의 절반 기준) }
+//   (CapCut 「나의 사전 설정7」의 글자 + 분할 마스크 복합 클립 겹치기를 한 자막으로 옮긴 것)
+const toneCanvases = [];
 function drawText(ctx, clip, tf, W, H) {
   const text = clip.text == null ? '' : String(clip.text);
   if (!text.trim()) return;
+  drawTextOnce(ctx, clip, tf, W, H);
+  const t2 = clip.tone2;
+  if (!t2 || typeof document === 'undefined') return;
+  const cw = ctx.canvas.width, ch = ctx.canvas.height;
+  let cv = toneCanvases.pop() || document.createElement('canvas');
+  if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+  const c2 = cv.getContext('2d'), M = ctx.getTransform();
+  c2.setTransform(1, 0, 0, 1, 0, 0); c2.globalCompositeOperation = 'source-over'; c2.globalAlpha = 1; c2.clearRect(0, 0, cw, ch);
+  c2.setTransform(M);
+  drawTextOnce(c2, Object.assign({}, clip, { color: t2.color || clip.color, spans: [], stroke: t2.stroke === undefined ? clip.stroke : t2.stroke, shadow: t2.shadow === undefined ? clip.shadow : t2.shadow, bold: t2.bold === undefined ? clip.bold : t2.bold }), tf, W, H);
+  // 선 한쪽만 남기기 (글자 기준 좌표: 가운데에서, 글자 회전 따라)
+  const [cx, cy] = clipCenter(W, H, tf);
+  c2.save(); c2.translate(cx, cy); if (tf.rot) c2.rotate(tf.rot * Math.PI / 180);
+  const ly = -(t2.line || 0) * H / 2, band = Math.max(0.5, (t2.feather || 0) * Math.min(W, H) * 0.5);
+  const g = c2.createLinearGradient(0, ly - band / 2, 0, ly + band / 2);
+  const showBottom = (t2.side || 'bottom') === 'bottom';
+  g.addColorStop(0, showBottom ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,1)'); g.addColorStop(1, showBottom ? 'rgba(0,0,0,1)' : 'rgba(0,0,0,0)');
+  c2.globalCompositeOperation = 'destination-in'; c2.fillStyle = g; c2.fillRect(-W * 2, -H * 2, W * 4, H * 4);
+  c2.restore();
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(cv, 0, 0); ctx.restore();
+  toneCanvases.push(cv);
+}
+function drawTextOnce(ctx, clip, tf, W, H) {
+  const text = clip.text == null ? '' : String(clip.text);
   const px = fontPxOf(clip, W) * tf.scale;
   const family = clip.font || 'GmarketSansTTFMedium';
   ctx.save();
@@ -213,6 +241,7 @@ function drawText(ctx, clip, tf, W, H) {
         let x = x0;
         for (const run of colorRuns(line, clip.spans, clip.color || '#ffffff')) {
           ctx.fillStyle = run.color;
+          if (clip.bold > 0) { ctx.strokeStyle = run.color; ctx.lineWidth = clip.bold * px * STROKE_K * 2; ctx.strokeText(run.text, x, 0); }   // 굵게: 같은 색 얇은 테두리로 획을 두껍게 (CapCut bold_width)
           ctx.fillText(run.text, x, 0);
           x += ctx.measureText(run.text).width;
         }

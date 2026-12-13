@@ -98,6 +98,8 @@
         <div class="sn-grp"><span>가져오기</span><svg class="ic sm"><use href="#i-down"/></svg></div>
         <button data-view="media" class="on">미디어</button>
         <div class="sn-grp"><span>내 보관함</span><svg class="ic sm"><use href="#i-down"/></svg></div>
+        <button data-view="lib-sfx">효과음</button>
+        <button data-view="lib-bgm">BGM</button>
         <button data-view="presets">나의 사전 설정</button>
       </div>
       <div class="subnav hidden" id="subnav-text">
@@ -117,6 +119,32 @@
             <svg class="ic big"><use href="#i-plus"/></svg>
             <div>가져오기</div>
             <div class="mini">영상·음성·이미지를 여기로 끌어 놓아도 돼요</div>
+          </div>
+        </div>
+        <div class="view hidden lib-view" id="view-lib-sfx">
+          <div class="lib-tools">
+            <button id="libAdd-sfx" class="imp"><svg class="ic"><use href="#i-plus"/></svg>넣기</button>
+            <div class="search"><svg class="ic sm"><use href="#i-search"/></svg><input id="libSearch-sfx" placeholder="효과음 검색"></div>
+          </div>
+          <div class="lib-cap">내 효과음 · ▶ 미리 듣기 · 끌어서 타임라인에 놓거나 ＋로 재생 위치에</div>
+          <div id="libList-sfx" class="lib-list"></div>
+          <div id="libEmpty-sfx" class="drop-hint">
+            <svg class="ic big"><use href="#i-plus"/></svg>
+            <div>자주 쓰는 효과음을(를) 넣어 두세요</div>
+            <div class="mini">소리 파일을 여기로 끌어 놓아도 돼요 (예: 뚜둥, 쾅, 휙)</div>
+          </div>
+        </div>
+        <div class="view hidden lib-view" id="view-lib-bgm">
+          <div class="lib-tools">
+            <button id="libAdd-bgm" class="imp"><svg class="ic"><use href="#i-plus"/></svg>넣기</button>
+            <div class="search"><svg class="ic sm"><use href="#i-search"/></svg><input id="libSearch-bgm" placeholder="BGM 검색"></div>
+          </div>
+          <div class="lib-cap">내 BGM · ▶ 미리 듣기 · 끌어서 타임라인에 놓거나 ＋로 재생 위치에</div>
+          <div id="libList-bgm" class="lib-list"></div>
+          <div id="libEmpty-bgm" class="drop-hint">
+            <svg class="ic big"><use href="#i-plus"/></svg>
+            <div>자주 쓰는 BGM을(를) 넣어 두세요</div>
+            <div class="mini">소리 파일을 여기로 끌어 놓아도 돼요 (예: 긴장감, 슬픈 피아노)</div>
           </div>
         </div>
         <div class="view hidden" id="view-presets">
@@ -259,5 +287,6 @@
 <script src="app.js"></script>
 <script src="control.js"></script>
 <script src="keys.js"></script>
+<script src="library.js"></script>
 </body>
 </html>

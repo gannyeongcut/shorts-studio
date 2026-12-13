@@ -1405,6 +1405,8 @@ function renderRuler(dur) {
   const lim = document.createElement('div'); lim.className = 'tick limit'; lim.style.left = 60 * pps + 'px'; lim.title = '60초'; tlRuler.appendChild(lim);
 }
 function renderTimeline() {
+  // 줄을 지웠다 다시 만들면 잠깐 높이가 0이 돼 세로 스크롤이 맨 위로 튐 — 기억해 뒀다가 되돌림
+  const keepTop = tlScroll.scrollTop;
   const dur = Math.max(R.projectDuration(project), 60);
   // 끝 뒤에 화면 한 폭만큼 여유 — 끝 근처에서 Ctrl+휠로 줄여도 마우스 아래 지점이 그대로 있게
   const width = (dur + 20) * pps + (tlScroll.clientWidth || 1200);
@@ -1462,6 +1464,8 @@ function renderTimeline() {
     row.dataset.ids = visClipsOn(tr.id).map(c => c.id).join();
     tlRows.appendChild(row);
   });
+  tlHeads.style.paddingBottom = Math.max(0, tlScroll.offsetHeight - tlScroll.clientHeight) + 'px';   // 오른쪽 가로 스크롤바 높이만큼 — 맨 아래까지 내려도 트랙 이름과 줄이 맞게
+  tlScroll.scrollTop = keepTop;
   tlHeads.scrollTop = tlScroll.scrollTop;
   updatePlayheadUI();
   updateLenBadge();
@@ -1541,17 +1545,25 @@ function showSnap(t) {
 }
 // 끄는 중 마우스가 타임라인 화면 왼쪽·오른쪽 끝(40px)에 닿아 있으면 저절로 넘김 — 끝에 가까울수록 빠르게, 마우스를 안 움직여도 계속
 // getX: 마지막 마우스 x · onTick: 넘긴 뒤 다시 계산할 일 · 돌려주는 함수를 부르면 멈춤
-function edgeAutoScroll(getX, onTick) {
+// getPos: 마지막 마우스 {x, y} (없으면 null) — 위·아래 끝(눈금 줄 아래 ~ 가로 스크롤바 위)에서는 세로로도 넘김
+function edgeAutoScroll(getPos, onTick) {
+  const speed = (d) => Math.min(40, d * 0.6 + 4);
+  const maxTop = Math.max(0, tlScroll.scrollHeight - tlScroll.clientHeight);   // 세로 끝 = 끌기 시작 때 트랙 맨 아래 (끄는 상자가 자리를 늘려도 그 밑으로는 안 감)
   const timer = setInterval(() => {
-    const x = getX(); if (x == null) return;
+    const p = getPos(); if (!p) return;
     const r = tlScroll.getBoundingClientRect(), edge = 40;
-    let v = 0;
-    if (x > r.right - edge) v = Math.min(40, (x - (r.right - edge)) * 0.6 + 4);
-    else if (x < r.left + edge && tlScroll.scrollLeft > 0) v = -Math.min(40, ((r.left + edge) - x) * 0.6 + 4);
-    if (!v) return;
-    const need = tlScroll.scrollLeft + tlScroll.clientWidth + v + 200;
-    if (v > 0 && need > tlInner.scrollWidth) tlInner.style.width = need + 'px';   // 끝 너머로도 갈 수 있게 자리를 넓힘
-    tlScroll.scrollLeft += v; onTick();
+    let vx = 0, vy = 0;
+    if (p.x > r.right - edge) vx = speed(p.x - (r.right - edge));
+    else if (p.x < r.left + edge && tlScroll.scrollLeft > 0) vx = -speed((r.left + edge) - p.x);
+    const top = r.top + 26, bottom = r.top + tlScroll.clientHeight;          // 눈금 줄(26px) 아래부터, 가로 스크롤바 위까지
+    if (p.y == null) { /* 길이 바꾸기 등: 세로는 안 넘김 */ }
+    else if (p.y > bottom - edge && tlScroll.scrollTop < maxTop) vy = Math.min(speed(p.y - (bottom - edge)), maxTop - tlScroll.scrollTop);
+    else if (p.y < top + edge && tlScroll.scrollTop > 0) vy = -speed((top + edge) - p.y);
+    if (!vx && !vy) return;
+    if (vx > 0) { const need = tlScroll.scrollLeft + tlScroll.clientWidth + vx + 200; if (need > tlInner.scrollWidth) tlInner.style.width = need + 'px'; }   // 끝 너머로도 갈 수 있게 자리를 넓힘
+    if (vx) tlScroll.scrollLeft += vx;
+    if (vy) { tlScroll.scrollTop += vy; tlHeads.scrollTop = tlScroll.scrollTop; }
+    onTick();
   }, 30);
   return () => clearInterval(timer);
 }
@@ -1561,7 +1573,7 @@ function startClipDrag(e, c, mode) {
   } else if (!selection.includes(c.id)) selection = [c.id];
   renderTimeline(); renderInspector(); requestDraw();
   const before = snapshot();
-  const x0 = e.clientX, y0 = e.clientY, sl0 = tlScroll.scrollLeft;
+  const x0 = e.clientX, y0 = e.clientY, sl0 = tlScroll.scrollLeft, st0 = tlScroll.scrollTop;
   let lastEv = null;
   let moving = mode === 'move' ? selClips() : [c];
   if (mode === 'move' && linkOn()) {   // 묶인 클립(영상 ↔ 분리한 소리)도 같이 옮김
@@ -1598,7 +1610,8 @@ function startClipDrag(e, c, mode) {
       showSnap(line);
       // 트랙 이동 (하나만 끌 때)
       if (moving.length === 1) {
-        let idx = rowRects.findIndex(r => ev.clientY < r.bottom);
+        const vy = ev.clientY + (tlScroll.scrollTop - st0);   // 세로로 넘어간 만큼 (줄 위치는 시작 때 잰 값)
+        let idx = rowRects.findIndex(r => vy < r.bottom);
         if (idx < 0) idx = rowRects.length - 1;
         c.track = project.tracks[clamp(idx, 0, project.tracks.length - 1)].id;
       }
@@ -1624,7 +1637,7 @@ function startClipDrag(e, c, mode) {
     }
     renderTimelineFast(); requestDraw();
   };
-  const stopAuto = edgeAutoScroll(() => (changed && lastEv ? lastEv.clientX : null), () => lastEv && mm(lastEv));
+  const stopAuto = edgeAutoScroll(() => (changed && lastEv ? { x: lastEv.clientX, y: mode === 'move' ? lastEv.clientY : null } : null), () => lastEv && mm(lastEv));
   const mu = () => {
     stopAuto();
     window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
@@ -1720,13 +1733,14 @@ function startMarquee(e, onClick) {
   const mode = e.ctrlKey && !e.shiftKey ? 'auto' : e.shiftKey ? 'add' : 'set';
   const base = mode === 'set' ? [] : [...selection];
   let box = null, lastEv = null;
-  const ax0 = x0 - tlInner.getBoundingClientRect().left;   // 시작점을 타임라인 안 좌표로 (화면이 넘어가도 그 자리)
+  const ax0 = x0 - tlInner.getBoundingClientRect().left, ay0 = y0 - tlInner.getBoundingClientRect().top;   // 시작점을 타임라인 안 좌표로 (화면이 넘어가도 그 자리)
   const mm = (ev) => {
     lastEv = ev;
     if (!box && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
     if (!box) { box = document.createElement('div'); box.className = 'marquee'; tlInner.appendChild(box); }
-    const ir = tlInner.getBoundingClientRect(), sx = ir.left + ax0;
-    const L = Math.min(sx, ev.clientX), R2 = Math.max(sx, ev.clientX), T = Math.min(y0, ev.clientY), B = Math.max(y0, ev.clientY);
+    const ir = tlInner.getBoundingClientRect(), sx = ir.left + ax0, sy = ir.top + ay0;
+    const rb = tlRows.getBoundingClientRect(), ey = Math.max(rb.top, Math.min(rb.bottom - 1, ev.clientY));   // 상자는 트랙 위·아래 끝 밖으로 안 늘어남
+    const L = Math.min(sx, ev.clientX), R2 = Math.max(sx, ev.clientX), T = Math.min(sy, ey), B = Math.max(sy, ey);
     Object.assign(box.style, { left: (L - ir.left) + 'px', top: (T - ir.top) + 'px', width: (R2 - L) + 'px', height: (B - T) + 'px' });
     const hit = [];
     tlRows.querySelectorAll('.clip').forEach(el => { const r = el.getBoundingClientRect(); if (r.right > L && r.left < R2 && r.bottom > T && r.top < B) hit.push(el.dataset.id); });
@@ -1735,7 +1749,7 @@ function startMarquee(e, onClick) {
     selection = sub ? base.filter(id => !hit.includes(id)) : [...new Set([...base, ...hit])];
     tlRows.querySelectorAll('.clip').forEach(el => el.classList.toggle('sel', selection.includes(el.dataset.id)));
   };
-  const stopAuto = edgeAutoScroll(() => (box && lastEv ? lastEv.clientX : null), () => lastEv && mm(lastEv));
+  const stopAuto = edgeAutoScroll(() => (box && lastEv ? { x: lastEv.clientX, y: lastEv.clientY } : null), () => lastEv && mm(lastEv));
   const mu = () => {
     stopAuto();
     window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);

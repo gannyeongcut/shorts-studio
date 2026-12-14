@@ -248,6 +248,7 @@ function scanFonts() {
   const dirs = [];
   if (process.env.WINDIR) dirs.push(path.join(process.env.WINDIR, 'Fonts'));
   if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Windows', 'Fonts'));
+  if (process.platform === 'darwin') dirs.push(path.join(require('os').homedir(), 'Library', 'Fonts'), '/Library/Fonts', '/System/Library/Fonts');
   dirs.push(path.join(PATHS.userData, 'fonts'));
   if (process.env.SHORTS_FONT_DIR) dirs.push(process.env.SHORTS_FONT_DIR);
   const cacheFile = path.join(PATHS.userData, 'fontnames.json');
@@ -3440,7 +3441,7 @@ function deserialize(txt) {
 // ───────────────────────── CapCut 프로젝트 가져오기 ─────────────────────────
 // 사용자 본인의 CapCut 프로젝트(draft_content.json)를 읽기만 해서 강냉컷 프로젝트로 옮김. CapCut 파일은 건드리지 않음.
 // (폭싹 세션의 capcut_to_ssp.py 를 옮긴 것)
-const capcutDir = () => path.join(process.env.LOCALAPPDATA || '', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft');
+const capcutDir = () => process.platform === 'darwin' ? path.join(require('os').homedir(), 'Movies', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft') : path.join(process.env.LOCALAPPDATA || '', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft');
 function listCapcutDrafts() {
   const dir = capcutDir(); if (!fs.existsSync(dir)) return [];
   const out = [];
@@ -3623,6 +3624,7 @@ const crypto = require('crypto');
 const ccUuid = () => crypto.randomUUID().toUpperCase();
 const US = 1e6, usOf = (t) => Math.round(t * US);
 function capcutRunning() {
+  if (process.platform === 'darwin') { try { execSync('pgrep -x CapCut', { stdio: 'ignore' }); return true; } catch { return false; } }
   try { return /CapCut\.exe/i.test(execSync('tasklist /FI "IMAGENAME eq CapCut.exe" /NH', { encoding: 'utf8', windowsHide: true })); } catch { return false; }
 }
 // 바탕 프로젝트의 견본 모으기 (안쪽 복합 클립 초안까지)
@@ -5001,7 +5003,7 @@ window.addEventListener('keydown', (e) => {
     const x = t * pps, w = tlScroll.clientWidth;
     if (x < tlScroll.scrollLeft + 20 || x > tlScroll.scrollLeft + w - 20) tlScroll.scrollLeft = Math.max(0, x - w / 2);
   }
-  else if (k.startsWith('arrow') && nudgeTargets().length) { e.preventDefault(); nudgeSel(k, setting(e.shiftKey ? 'nudge10' : e.ctrlKey ? 'nudge5' : 'nudge1')); }
+  else if (k.startsWith('arrow') && nudgeTargets().length) { e.preventDefault(); nudgeSel(k, setting(e.shiftKey ? 'nudge10' : (e.ctrlKey || e.metaKey) ? 'nudge5' : 'nudge1')); }
   else if (k === 'arrowleft') { e.preventDefault(); seek(time - (e.shiftKey ? 1 : frame())); }
   else if (k === 'arrowright') { e.preventDefault(); seek(time + (e.shiftKey ? 1 : frame())); }
   else if (k === 'escape' && scopePath.length) exitCompound();   // 복합 클립 안이면 Esc 한 번에 바깥으로
@@ -5080,7 +5082,7 @@ bootWhenReady(async function boot() {
   PATHS = await ipcRenderer.invoke('paths');
   loadMyEffects();
   const bundled = path.join(PATHS.resources, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
-  FFMPEG = fs.existsSync(bundled) ? bundled : 'ffmpeg';
+  FFMPEG = fs.existsSync(bundled) ? bundled : (['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg'].find(f => process.platform === 'darwin' && fs.existsSync(f)) || 'ffmpeg');
   scanFonts();
   await Promise.all(['GmarketSansTTFBold', 'GmarketSansTTFMedium'].map(ensureFont));
   if (!fontFiles.has('GmarketSansTTFBold')) toast('G마켓산스 폰트가 PC에 없어요. 설치하면 자막이 캡컷과 똑같이 나와요.', 5000);

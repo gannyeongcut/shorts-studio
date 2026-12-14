@@ -66,7 +66,8 @@ function createWindow() {
     icon: path.join(__dirname, 'assets', 'icon.png'),
     webPreferences: { nodeIntegration: true, contextIsolation: false, webSecurity: false, backgroundThrottling: false }
   });
-  Menu.setApplicationMenu(null);
+  // 맥은 메뉴가 없으면 Cmd+Q·입력칸 Cmd+C/V 가 안 됨 → 기본 앱·편집 메뉴만
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]) : null);
   // Ctrl+PrintScreen = 미리보기 화면 저장 (PrintScreen 은 페이지에 keydown 이 안 오는 경우가 있어 여기서도 잡음)
   win.webContents.on('before-input-event', (_e, input) => { if (input.key === 'PrintScreen' && input.control) win.webContents.send('snapshot'); });
   win.loadFile(path.join(__dirname, 'src', 'index.html'));

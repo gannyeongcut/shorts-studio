@@ -505,3 +505,13 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 #exDone .exd-btns button { display: inline-flex; align-items: center; gap: 6px; }
 #exDone .exd-btns .ic { width: 15px; height: 15px; }
 #exDone #exdClose { margin-left: auto; }
+
+/* 속도 손잡이 (속도 탭이 열렸을 때 고른 컷 양 끝): 하얀 괄호 */
+.clip.spd .h { width: 10px; background: transparent !important; cursor: ew-resize; }
+.clip.spd .h::before { content: ''; position: absolute; top: 3px; height: calc(50% - 5px); width: 5px; border: 2.5px solid #fff; border-radius: 2px; }
+.clip.spd .h.l::before { left: 2px; border-right: none; }
+.clip.spd .h.r::before { right: 2px; border-left: none; }
+.clip.spd .h:hover::before { border-color: var(--accent); }
+.clip.spd .h::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; bottom: 0; }
+.clip.spd .h:hover::after { background: rgba(255,255,255,.35); }
+.speed-tip { position: fixed; z-index: 999; transform: translateX(-50%); background: rgba(20,20,22,.92); color: #fff; font-size: 12px; padding: 4px 9px; border-radius: 6px; pointer-events: none; white-space: nowrap; border: 1px solid #3a3a3e; }

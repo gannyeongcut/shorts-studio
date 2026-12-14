@@ -891,7 +891,7 @@ const player = {
     const ap = vp ? null : readyProxy(m);
     const key = p + '|' + (vp || '') + '|' + (ap || '');
     if (e && e.key !== key) { this.drop(clip.id); e = null; }
-    if (!e) { const list = this.pool.get(key); if (list && list.length) { e = list.pop(); this.poolN--; e.wait = true; this.els.set(clip.id, e); return e; } }
+    if (!e) { const list = this.pool.get(key); if (list && list.length) { e = list.pop(); this.poolN--; e.wait = true; e.still = null; e.stillAt = null; this.els.set(clip.id, e); return e; } }
     if (!e) {
       const route = (el) => { try { const ac = this.ctx(); const src = ac.createMediaElementSource(el); const g = ac.createGain(); src.connect(g).connect(ac.destination); return g; } catch (err) { console.warn(err); return null; } };
       const el = document.createElement(m.type === 'audio' ? 'audio' : 'video');
@@ -902,7 +902,8 @@ const player = {
         el.addEventListener('error', () => { if (el.error && (el.error.code === 3 || el.error.code === 4)) ensureVideoProxy(m); });
         el.addEventListener('loadedmetadata', () => { if (!el.videoWidth) ensureVideoProxy(m); });
       }
-      el.addEventListener('seeked', requestDraw);
+      // 찾기가 끝난 그 순간의 장면을 복사해 둠 — 끄는 중엔 그리기 전에 다음 찾기가 시작돼서, 안 해 두면 새 장면이 한 번도 안 보임
+      el.addEventListener('seeked', () => { const me = [...this.els.values()].find(x => x.el === el); if (me && !this.playing && el.readyState >= 2 && el.videoWidth) { me.wait = false; keepStill(me, el.videoWidth, el.videoHeight); } requestDraw(); });
       el.addEventListener('loadeddata', requestDraw);
       let gain = null, aud = null;
       if (m.type === 'video' && ap) {
@@ -978,9 +979,29 @@ function sourceFor(clip) {
   if (!m) return null;
   if (m.type === 'image') { const im = imageNow(resolveMediaPath(m)); return im ? { src: im, w: im.naturalWidth, h: im.naturalHeight } : null; }
   const e = player.els.get(clip.id);
-  if (!e || e.el.readyState < 2) return null;
-  if (e.wait) { if (e.el.seeking) return null; e.wait = false; }   // 다시 쓴 창: 새 자리로 옮겨지기 전 옛 장면은 안 그림
-  return { src: e.el, w: e.el.videoWidth || m.w, h: e.el.videoHeight || m.h };
+  if (!e) return null;
+  const el = e.el, w = el.videoWidth || m.w, h = el.videoHeight || m.h;
+  const busy = el.seeking || el.readyState < 2;
+  if (e.wait && !busy) e.wait = false;   // 다시 쓴 창: 새 자리로 옮겨지기 전 옛 장면은 안 그림
+  // 자리를 옮기는 동안(재생선 끌기)은 영상이 「준비 안 됨」이 되어 안 그려짐 → 마지막으로 찾아 둔 장면을 대신 보여 줌
+  if (busy || e.wait) {
+    if (e.still && !e.wait && !player.playing) { lastStill.set(clip.track, { src: e.still, w, h }); return { src: e.still, w, h }; }
+    // 새 컷으로 막 넘어와 아직 한 장면도 없으면 같은 트랙에서 마지막으로 보인 장면 (멈춰 있을 때만)
+    const fb = !player.playing && lastStill.get(clip.track);
+    return fb ? { src: fb.src, w: fb.w, h: fb.h } : null;
+  }
+  if (!player.playing && e.stillAt !== el.currentTime) keepStill(e, w, h);
+  if (e.still) lastStill.set(clip.track, { src: e.still, w, h });
+  return { src: el, w, h };
+}
+const lastStill = new Map();   // 트랙 → 마지막으로 보인 장면
+// 멈춰 있을 때 그린 장면을 작게 복사해 둠 (끄는 중 빈 화면 대신 씀)
+function keepStill(e, w, h) {
+  const k = Math.min(1, 960 / Math.max(w, h));
+  const cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
+  let c = e.still;
+  if (!c || c.width !== cw || c.height !== ch) { c = document.createElement('canvas'); c.width = cw; c.height = ch; }
+  try { c.getContext('2d').drawImage(e.el, 0, 0, cw, ch); e.still = c; e.stillAt = e.el.currentTime; } catch (err) { }
 }
 
 function clipBox(c, tf) {
@@ -1042,15 +1063,22 @@ function selGeom(c) {
   const rotH = [bottom[0] - sin * off, bottom[1] + cos * off];
   return { c, tf, b, sr, corners, center, rotH };
 }
-// 영상을 아직 못 불러왔으면 「불러오는 중」 (0.25초 넘게 걸릴 때만 — 탐색 중 깜빡임 방지)
+// 「불러오는 중」은 보여 줄 장면이 하나도 없어 화면이 빌 때만 (앞 장면이라도 보이면 안 띄움 — 가려서 더 느려 보임), 1초 넘게 걸릴 때만
 let loadingSince = 0;
 function drawLoading() {
-  const waiting = R.leafClips(project).some(c => c.type === 'video' && R.isActive(c, time) && !c._hidden && !(trackById(c.track) || {}).hidden && (() => { const e = player.els.get(c.id); return !e || e.el.readyState < 2; })());
+  const blank = (c) => {
+    const e = player.els.get(c.id);
+    if (!e) return true;
+    if (e.el.readyState >= 2 && !e.el.seeking && !e.wait) return false;
+    if (!player.playing && ((e.still && !e.wait) || lastStill.get(c.track))) return false;
+    return e.el.readyState < 2;
+  };
+  const waiting = R.leafClips(project).some(c => c.type === 'video' && R.isActive(c, time) && !c._hidden && !(trackById(c.track) || {}).hidden && blank(c));
   if (!waiting) { loadingSince = 0; return; }
   const now = performance.now();
   if (!loadingSince) loadingSince = now;
   setTimeout(requestDraw, 120);
-  if (now - loadingSince < 250) return;
+  if (now - loadingSince < 1000) return;
   const sr = stageRectIn(), cx = sr.ox + sr.w / 2, cy = sr.oy + sr.h / 2;
   octx.save();
   octx.font = '600 13px "Malgun Gothic", sans-serif'; octx.textAlign = 'center'; octx.textBaseline = 'middle';

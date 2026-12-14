@@ -544,3 +544,20 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 #tlAddTrack button { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; gap: 4px; background: #262629; border: 1px dashed #3a3a40; border-radius: 4px; color: #a8a8ae; font-size: 11px; padding: 0; }
 #tlAddTrack button:hover { color: #fff; border-color: #55555c; background: #2c2c30; }
 #tlAddTrack .ic { width: 12px; height: 12px; }
+
+/* 글꼴 고르기 (검색 목록) */
+.fontpick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; text-align: left; height: 28px; padding: 0 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; color: inherit; }
+.fontpick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fontpick .ic { width: 14px; height: 14px; flex: none; opacity: .7; }
+#fontPop { position: fixed; z-index: 60; display: flex; flex-direction: column; background: #242427; border: 1px solid #3a3a40; border-radius: 7px; padding: 5px; box-shadow: 0 8px 24px rgba(0,0,0,.45); box-sizing: border-box; }
+#fontPop .fp-s { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border: 1px solid var(--accent); border-radius: 5px; background: #1b1b1e; margin-bottom: 4px; flex: none; }
+#fontPop .fp-s .ic { width: 14px; height: 14px; opacity: .6; }
+#fontPop .fp-s input { flex: 1; min-width: 0; background: none; border: none; outline: none; color: #e6e6e6; font: inherit; height: 100%; padding: 0; }
+#fontPop .fp-l { overflow-y: auto; flex: 1; min-height: 0; }
+#fontPop .fp-i { padding: 5px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#fontPop .fp-i.cur { color: var(--accent); }
+#fontPop .fp-i.hi { background: #1d5fbf; color: #fff; }
+#fontPop .fp-i mark { background: none; color: var(--accent); font-weight: 600; }
+#fontPop .fp-i.hi mark { color: #fff; text-decoration: underline; }
+#fontPop .fp-none { padding: 10px 8px; color: #8a8a90; }
+#fontPop .fp-h { font-size: 10px; color: #77777d; padding: 4px 6px 0; flex: none; }

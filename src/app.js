@@ -259,6 +259,60 @@ function scanFonts() {
   if (changed) try { fs.writeFileSync(cacheFile, JSON.stringify(fontNameCache)); } catch { }
 }
 const fontLabel = (k) => fontLabels.get(k) || k;
+// ── 글꼴 검색 목록 (초성 · 띄어쓰기 무시) ──
+const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+const isJamo = (ch) => CHO.includes(ch);
+function choOf(ch) { const k = ch.charCodeAt(0) - 0xAC00; return k >= 0 && k < 11172 ? CHO[Math.floor(k / 588)] : null; }
+// 이름에서 q 찾기 → [시작, 끝) (원래 글자 위치) 또는 null. 띄어쓰기는 무시, 자음만 친 글자는 그 초성의 글자와 맞음
+function fontMatch(name, q) {
+  q = q.toLowerCase().replace(/\s+/g, ''); if (!q) return [0, 0];
+  const idx = [], ch = [];
+  for (let i = 0; i < name.length; i++) if (!/\s/.test(name[i])) { idx.push(i); ch.push(name[i].toLowerCase()); }
+  const qs = [...q];
+  for (let i = 0; i + qs.length <= ch.length; i++) {
+    let ok = true;
+    for (let j = 0; j < qs.length && ok; j++) { const a = ch[i + j], b = qs[j]; ok = a === b || (isJamo(b) && choOf(a) === b); }
+    if (ok) return [idx[i], idx[i + qs.length - 1] + 1];
+  }
+  return null;
+}
+function openFontPicker(anchor, fonts, cur, onPick) {
+  document.getElementById('fontPop')?.remove();
+  const pop = document.createElement('div'); pop.id = 'fontPop';
+  pop.innerHTML = `<div class="fp-s"><svg class="ic"><use href="#i-search"/></svg><input type="text" placeholder="글꼴 이름 · 초성 검색 (예: 나눔, ㄱㅁ)" spellcheck="false"></div><div class="fp-l"></div><div class="fp-h">↑↓ 고르기 · Enter 적용 · Esc 닫기</div>`;
+  document.body.appendChild(pop);
+  const r = anchor.getBoundingClientRect();
+  pop.style.left = r.left + 'px'; pop.style.width = Math.max(r.width, 260) + 'px';
+  const below = innerHeight - r.bottom - 10, above = r.top - 10;
+  if (below >= 260 || below >= above) { pop.style.top = r.bottom + 2 + 'px'; pop.style.maxHeight = Math.max(160, below) + 'px'; }
+  else { pop.style.bottom = (innerHeight - r.top + 2) + 'px'; pop.style.maxHeight = above + 'px'; }
+  const inp = pop.querySelector('input'), list = pop.querySelector('.fp-l');
+  let shown = [], hi = 0;
+  const label = (f) => fontLabel(f) + (fontFiles.has(f) ? '' : ' (이 PC에 없음)');
+  const draw = () => {
+    const q = inp.value;
+    shown = [];
+    for (const f of fonts) { const nm = label(f); const m = fontMatch(nm, q) || (q.trim() && fontMatch(f, q) ? [0, 0] : null); if (m) shown.push([f, nm, m]); }
+    if (!q.trim()) hi = Math.max(0, shown.findIndex(x => x[0] === cur)); else hi = 0;
+    list.innerHTML = shown.length ? shown.map(([f, nm, [a, b]], i) => `<div class="fp-i${i === hi ? ' hi' : ''}${f === cur ? ' cur' : ''}" data-i="${i}">${escapeHtml(nm.slice(0, a))}${b > a ? `<mark>${escapeHtml(nm.slice(a, b))}</mark>` : ''}${escapeHtml(nm.slice(b))}</div>`).join('') : '<div class="fp-none">맞는 글꼴이 없어요</div>';
+    const el = list.children[hi]; if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+  };
+  const move = (d) => { if (!shown.length) return; list.children[hi]?.classList.remove('hi'); hi = (hi + d + shown.length) % shown.length; const el = list.children[hi]; el.classList.add('hi'); el.scrollIntoView({ block: 'nearest' }); };
+  const close = () => { pop.remove(); window.removeEventListener('mousedown', outside, true); };
+  const pick = (i) => { const x = shown[i]; close(); if (x && x[0] !== cur) onPick(x[0]); };
+  const outside = (e) => { if (!pop.contains(e.target) && e.target !== anchor && !anchor.contains(e.target)) close(); };
+  inp.addEventListener('input', draw);
+  inp.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (!e.isComposing) pick(hi); }
+    else if (e.key === 'Escape') { e.preventDefault(); close(); }
+  });
+  list.addEventListener('mousedown', (e) => { const it = e.target.closest('.fp-i'); if (it) { e.preventDefault(); pick(+it.dataset.i); } });
+  window.addEventListener('mousedown', outside, true);
+  draw(); inp.focus();
+}
 // .ttc 묶음에서 글꼴 하나만 떼어 낸 단독 글꼴 파일(버퍼) 만들기 — 브라우저는 묶음을 바로 못 읽음
 function ttcFace(buf, idx) {
   const o = buf.readUInt32BE(12 + 4 * idx), nt = buf.readUInt16BE(o + 4);
@@ -2574,7 +2628,7 @@ function renderInspector() {
     if (!fonts.includes(c.font)) fonts.unshift(c.font);
     panes.push(['text', '텍스트', seg(['기본']) +
       sec('txt', '텍스트', `<textarea class="txt" id="iText">${escapeHtml(c.text || '')}</textarea>
-        <div class="prow inline"><div class="pl">글꼴</div><div class="pc"><select id="iFont">${fonts.map(f => `<option value="${escapeHtml(f)}" ${f === c.font ? 'selected' : ''} title="${escapeHtml(path.basename(fontFiles.get(f) || f))}">${escapeHtml(fontLabel(f))}${fontFiles.has(f) ? '' : ' (이 PC에 없음)'}</option>`).join('')}</select><button id="iFontAdd" class="kf-btn" title="ttf·otf 글꼴 파일을 골라 추가 (창에 끌어다 놓아도 됨)">+ 추가</button></div></div>
+        <div class="prow inline"><div class="pl">글꼴</div><div class="pc"><button id="iFont" class="fontpick" data-fonts="${escapeHtml(JSON.stringify(fonts))}" title="${escapeHtml(path.basename(fontFiles.get(c.font) || c.font || ''))}"><span>${escapeHtml(fontLabel(c.font))}${fontFiles.has(c.font) ? '' : ' (이 PC에 없음)'}</span><svg class="ic"><use href="#i-chevdown"/></svg></button><button id="iFontAdd" class="kf-btn" title="ttf·otf 글꼴 파일을 골라 추가 (창에 끌어다 놓아도 됨)">+ 추가</button></div></div>
         ${prop('글자 크기', 'size', c.size)}
         <div class="prow inline"><div class="pl">패턴</div><div class="pc"><button id="iBold" class="tgl ${c.bold > 0 ? 'on' : ''}" title="굵게"><b>B</b></button><button id="iItalic" class="tgl ${c.italic ? 'on' : ''}" title="기울임"><i>I</i></button>
           <span class="spacer"></span><button data-al="left" class="tgl ${c.align === 'left' ? 'on' : ''}">왼쪽</button><button data-al="center" class="tgl ${!c.align || c.align === 'center' ? 'on' : ''}">가운데</button><button data-al="right" class="tgl ${c.align === 'right' ? 'on' : ''}">오른쪽</button></div></div>
@@ -2755,7 +2809,7 @@ function bindInspector(c) {
     ta.addEventListener('keydown', (e) => e.stopPropagation());
     insp.querySelectorAll('.sw').forEach(sw => sw.onclick = () => applyColor(c, ta, sw.dataset.c));
     q('#iColor').addEventListener('change', (e) => applyColor(c, ta, e.target.value));
-    q('#iFont').onchange = async (e) => { const b = snapshot(); c.font = e.target.value; await ensureFont(c.font); commit(b); requestDraw(); };
+    q('#iFont').onclick = (e) => { const btn = e.currentTarget; openFontPicker(btn, JSON.parse(btn.dataset.fonts), c.font, async (f) => { const b = snapshot(); c.font = f; await ensureFont(f); commit(b); renderInspector(); requestDraw(); }); };
     q('#iFontAdd').onclick = async () => { const got = await pickFonts(); if (!got.length) return; const b = snapshot(); for (const x of selClips().filter(x => x.type === 'text')) x.font = got[0]; commit(b); renderInspector(); requestDraw(); };
     act('#iItalic', () => c.italic = !c.italic);
     act('#iBold', () => { c.bold = c.bold > 0 ? 0 : 0.008; });

@@ -3820,6 +3820,7 @@ $('#btnExport').onclick = () => {
   $('#exWarn').textContent = missing.length ? `찾을 수 없는 파일이 ${missing.length}개 있어요. 그 부분은 검게 나와요.` : (d < 45 || d > 60) ? `지금 길이는 ${d.toFixed(1)}초예요 (45~60초 권장).` : '';
   $('#exProg').classList.add('hidden'); $('#exGo').disabled = false; $('#exCancel').textContent = '닫기';
   $('#exEnc').value = localStorage.getItem('exEnc') || 'auto';
+  $('#exRes').value = localStorage.getItem('exRes') || '1'; if (!$('#exRes').value) $('#exRes').value = '1';   // 지난번 내보낸 해상도
   $('#exLoud').checked = localStorage.getItem('exLoud') !== '0';
   $('#exFps').value = localStorage.getItem('exFps') || 'auto'; if (!$('#exFps').value) $('#exFps').value = 'auto'; fillFpsAuto();
   $('#exName').value = root.exportName || safeName(root.name) || '쇼츠'; fillExportPlace();
@@ -3881,6 +3882,7 @@ $('#exGo').onclick = async () => {
   const setP = (r, msg) => { $('#exBar').style.width = (r * 100).toFixed(1) + '%'; $('#exMsg').textContent = msg; };
   try {
     localStorage.setItem('exEnc', $('#exEnc').value);
+    localStorage.setItem('exRes', $('#exRes').value);
     localStorage.setItem('exLoud', $('#exLoud').checked ? '1' : '0');
     localStorage.setItem('exFps', $('#exFps').value);
     const exRate = $('#exFps').value === 'auto' ? await fillFpsAuto() : $('#exFps').value;

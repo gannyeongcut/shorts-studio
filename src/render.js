@@ -181,6 +181,13 @@ function vfxAt(clip, lt) {
 function drawText(ctx, clip, tf, W, H, lt) {
   const text = clip.text == null ? '' : String(clip.text);
   if (!text.trim()) return;
+  const sy = clip.scaleY == null ? 1 : +clip.scaleY;
+  if (sy !== 1 && sy > 0) {   // 세로만 늘리기: 글자 가운데 기준, 글자 회전 방향을 따라 세로로만 (가로 폭·줄바꿈 폭은 그대로)
+    const [cx, cy] = clipCenter(W, H, tf), a = (tf.rot || 0) * Math.PI / 180;
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(a); ctx.scale(1, sy); ctx.rotate(-a); ctx.translate(-cx, -cy);
+    drawText(ctx, Object.assign({}, clip, { scaleY: 1 }), tf, W, H, lt);
+    ctx.restore(); return;
+  }
   const fx = vfxAt(clip, lt);
   if (fx.length) {
     const frame = Math.floor((lt || 0) * 30);
@@ -409,7 +416,7 @@ function textBounds(ctx, clip, tf, W, H) {
   let w = 0; for (const l of lines) w = Math.max(w, ctx.measureText(l.text).width);
   ctx.restore();
   const h = px * (1 + (clip.lineSpacing || 0)) * lines.length;
-  return { w: w + px * 0.3, h };
+  return { w: w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
 if (typeof module !== 'undefined') module.exports = { cropOf, splitGeom, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

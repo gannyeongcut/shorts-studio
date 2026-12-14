@@ -2283,6 +2283,7 @@ const P = {
   fadeOut: { min: 0, max: 3, step: 0.1, unit: 's', dec: 1, v: m => m, m: v => v },
   size: { min: 2, max: 40, step: 0.1, dec: 1, v: m => m, m: v => v },
   letterSpacing: { min: -0.3, max: 0.5, step: 0.01, dec: 2, v: m => m, m: v => v },
+  scaleY: { min: 0.5, max: 2, step: 0.01, dec: 2, v: m => m, m: v => v },
   lineSpacing: { min: -0.3, max: 1, step: 0.01, dec: 2, v: m => m, m: v => v },
   strokeW: { min: 0, max: 0.3, step: 0.005, dec: 3, v: m => m, m: v => v },
   cropL: { min: 0, max: 90, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
@@ -2394,6 +2395,7 @@ function renderInspector() {
         <div class="prow inline"><div class="pl">패턴</div><div class="pc"><button id="iBold" class="tgl ${c.bold > 0 ? 'on' : ''}" title="굵게"><b>B</b></button><button id="iItalic" class="tgl ${c.italic ? 'on' : ''}" title="기울임"><i>I</i></button>
           <span class="spacer"></span><button data-al="left" class="tgl ${c.align === 'left' ? 'on' : ''}">왼쪽</button><button data-al="center" class="tgl ${!c.align || c.align === 'center' ? 'on' : ''}">가운데</button><button data-al="right" class="tgl ${c.align === 'right' ? 'on' : ''}">오른쪽</button></div></div>
         <div class="prow"><div class="pl">색상 <span class="mini">— 글자 일부를 드래그로 고르면 그 부분만</span></div><div class="swatches" id="iSw">${COLORS.map(([col, nm]) => `<div class="sw" title="${nm}" data-c="${col}" style="background:${col}"></div>`).join('')}<input type="color" id="iColor" value="${c.color || '#ffffff'}" title="다른 색"></div></div>
+        ${prop('세로 늘리기', 'scaleY', c.scaleY == null ? 1 : c.scaleY)}
         ${prop('자간', 'letterSpacing', c.letterSpacing || 0)}
         ${prop('줄 간격', 'lineSpacing', c.lineSpacing || 0)}`) +
       sec('fx', '자막 효과', `<div class="row-btns"><button id="iFxPop">등장 효과</button><button id="iFxBang">등장 + 「!」 떨림</button><button id="iFxOff">효과 빼기</button></div>

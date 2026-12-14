@@ -26,7 +26,7 @@ function parseCli(argv) {
     else if (s === '--export') { a.exportIn = argv[++i]; a.exportOut = argv[++i]; }
     else if (s === '--encoder') a.encoder = argv[++i];
     else if (s === '--no-loudnorm') a.noLoud = true;
-    else if (s === '--fps') a.fps = +argv[++i];
+    else if (s === '--fps') { const v = argv[++i]; a.fps = v === 'auto' ? 'auto' : +v; }
     else if (s === '--res') a.res = +argv[++i];
     else if (s === '--crf') a.crf = +argv[++i];
     else if (/\.ssp$/i.test(s) && !s.startsWith('-')) rest.push(s);

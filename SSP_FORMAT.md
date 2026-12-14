@@ -106,7 +106,7 @@
 ```
 ShortsStudio.exe "x.ssp"  (또는 --open "x.ssp")  켜져 있는 앱(없으면 새로 켜서)에서 엶. 같은 .ssp 를 다시 넘기면 그 프로젝트를 새 내용으로 바꿈(전 내용은 백업)
 ShortsStudio.exe --new="이름"                  새 프로젝트 (--new "이름" 도 됨)
-ShortsStudio.exe --export "x.ssp" "y.mp4" [--encoder auto|cpu] [--no-loudnorm] [--fps 30] [--res 1|0.6667] [--crf 18]
+ShortsStudio.exe --export "x.ssp" "y.mp4" [--encoder auto|cpu] [--no-loudnorm] [--fps 30|auto] [--res 1|0.6667] [--crf 18]
                                                창 없이 내보내기만. 끝 코드 0=성공 1=실패, 결과는 "y.mp4.result.json"
 ```
 - 내보내기는 소리를 유튜브 기준(−14 LUFS, 최고 −1 dBTP)에 맞춘다(`--no-loudnorm`으로 끔).

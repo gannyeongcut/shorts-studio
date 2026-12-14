@@ -1768,7 +1768,8 @@ function startMarquee(e, onClick) {
     if (!box) { box = document.createElement('div'); box.className = 'marquee'; tlInner.appendChild(box); }
     const ir = tlInner.getBoundingClientRect(), sx = ir.left + ax0, sy = ir.top + ay0;
     const rb = tlRows.getBoundingClientRect(), ey = Math.max(rb.top, Math.min(rb.bottom - 1, ev.clientY));   // 상자는 트랙 위·아래 끝 밖으로 안 늘어남
-    const L = Math.min(sx, ev.clientX), R2 = Math.max(sx, ev.clientX), T = Math.min(sy, ey), B = Math.max(sy, ey);
+    const sy2 = Math.max(rb.top, Math.min(rb.bottom - 1, sy));   // 트랙 아래 빈 칸에서 시작했으면 맨 아래 트랙에서 시작한 것으로
+    const L = Math.min(sx, ev.clientX), R2 = Math.max(sx, ev.clientX), T = Math.min(sy2, ey), B = Math.max(sy2, ey);
     Object.assign(box.style, { left: (L - ir.left) + 'px', top: (T - ir.top) + 'px', width: (R2 - L) + 'px', height: (B - T) + 'px' });
     const hit = [];
     tlRows.querySelectorAll('.clip').forEach(el => { const r = el.getBoundingClientRect(); if (r.right > L && r.left < R2 && r.bottom > T && r.top < B) hit.push(el.dataset.id); });
@@ -1790,8 +1791,9 @@ function startMarquee(e, onClick) {
   window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
 }
 // 빈 곳: 클릭 = 선택 해제 + 재생 위치 이동 / 끌기 = 사각형 안 클립 고르기
-tlRows.addEventListener('mousedown', (e) => {
-  if (e.target.closest('.clip') || e.button !== 0) return;
+// 트랙 아래 남는 빈 칸(효과음 줄 밑)에서 시작해도 됨
+tlInner.addEventListener('mousedown', (e) => {
+  if (e.button !== 0 || e.target.closest('.clip, #tlRuler, #tlPlayhead')) return;
   startMarquee(e);
 });
 tlScroll.addEventListener('scroll', () => {
@@ -3280,7 +3282,8 @@ async function runHeadlessExport(a) {
     const missing = [...new Set(R.leafClips(root).map(c => mediaById(c.mediaId)).filter(m => m && !m.builtin && !fs.existsSync(resolveMediaPath(m))).map(m => m.path))];
     if (missing.length) log('없는 파일(검게 나옴): ' + missing.join(', '));
     let lastLog = 0;
-    const r = await exportVideo(a.exportOut, { scale: a.res || 1, fps: a.fps || root.fps || 30, crf: a.crf || 18, encoder: a.encoder || 'auto', loudness: !a.noLoud },
+    const cliRate = a.fps === 'auto' ? (await sourceRate()).rate : (a.fps || root.fps || 30);
+    const r = await exportVideo(a.exportOut, { scale: a.res || 1, fps: cliRate, crf: a.crf || 18, encoder: a.encoder || 'auto', loudness: !a.noLoud },
       (p, msg) => { if (Date.now() - lastLog > 1000) { lastLog = Date.now(); log(Math.round(p * 100) + '% ' + msg); } });
     if (r === 'ok') recordExport(root.name, a.exportOut);
     log(r === 'ok' ? '완료: ' + a.exportOut : '취소됨');
@@ -3610,6 +3613,7 @@ $('#btnExport').onclick = () => {
   $('#exProg').classList.add('hidden'); $('#exGo').disabled = false; $('#exCancel').textContent = '닫기';
   $('#exEnc').value = localStorage.getItem('exEnc') || 'auto';
   $('#exLoud').checked = localStorage.getItem('exLoud') !== '0';
+  $('#exFps').value = localStorage.getItem('exFps') || 'auto'; if (!$('#exFps').value) $('#exFps').value = 'auto'; fillFpsAuto();
   $('#exName').value = root.exportName || safeName(root.name) || '쇼츠'; fillExportPlace();
   $('#exportModal').classList.remove('hidden');
   hwEncoder().then(e => { $('#exEncInfo').textContent = e ? `이 PC: ${({ h264_nvenc: 'NVIDIA', h264_qsv: '인텔', h264_amf: 'AMD' })[e]} 그래픽카드 인코더 사용 가능` : '그래픽카드 인코더 없음 — CPU로 만들어요'; });
@@ -3665,22 +3669,73 @@ $('#exGo').onclick = async () => {
   player.pause();
   exporting = true; $('#exGo').disabled = true; $('#exCancel').textContent = '취소';
   $('#exProg').classList.remove('hidden');
+  const exT0 = performance.now();
   const setP = (r, msg) => { $('#exBar').style.width = (r * 100).toFixed(1) + '%'; $('#exMsg').textContent = msg; };
   try {
     localStorage.setItem('exEnc', $('#exEnc').value);
     localStorage.setItem('exLoud', $('#exLoud').checked ? '1' : '0');
-    const res = await exportVideo(out, { scale: +$('#exRes').value, fps: +$('#exFps').value, crf: +$('#exQ').value, encoder: $('#exEnc').value, loudness: $('#exLoud').checked }, setP);
+    localStorage.setItem('exFps', $('#exFps').value);
+    const exRate = $('#exFps').value === 'auto' ? await fillFpsAuto() : $('#exFps').value;
+    const res = await exportVideo(out, { scale: +$('#exRes').value, fps: exRate, crf: +$('#exQ').value, encoder: $('#exEnc').value, loudness: $('#exLoud').checked }, setP);
     if (res === 'cancel') { setP(0, '취소했어요'); }
     else {
       setP(1, '완료! ' + out); recordExport(root.name, out);
-      const r = await ipcRenderer.invoke('confirm', { type: 'info', buttons: ['폴더 열기', '닫기'], message: '내보내기 완료', detail: out });
-      if (r === 0) ipcRenderer.send('show-item', out);
       $('#exportModal').classList.add('hidden');
+      showExportDone(out, { took: (performance.now() - exT0) / 1000, w: Math.round(project.width * +$('#exRes').value), h: Math.round(project.height * +$('#exRes').value), fps: exRate, dur: R.projectDuration(root) });
     }
   } catch (e) {
     console.error(e); setP(0, '실패: ' + (e.message || e));
   } finally { exporting = false; exportCancel = null; $('#exGo').disabled = false; $('#exCancel').textContent = '닫기'; }
 };
+
+// 프레임 속도 「원본에 맞춤」: 쓰인 영상이 모두 같은 속도면 그 속도(23.976이면 정확히 24000/1001), 섞였거나 30보다 빠르면 30
+// 드라마(23.976)를 30으로 내보내면 원본 4장을 5장에 채우느라 4장마다 1장이 두 번 나와 옆으로 훑는 장면이 살짝 끊겨 보임
+function rateOf(fps) {
+  const f = +fps || 0;
+  if (Math.abs(f - 23.976) < 0.02) return '24000/1001';
+  if (Math.abs(f - 24) < 0.01) return '24';
+  if (Math.abs(f - 25) < 0.05) return '25';
+  if (Math.abs(f - 29.97) < 0.02) return '30000/1001';
+  if (Math.abs(f - 30) < 0.05) return '30';
+  return null;
+}
+const rateNum = (r) => { const [a, b] = String(r).split('/'); return b ? +a / +b : +a; };
+const rateLabel = (r) => { const n = rateNum(r); return (Math.abs(n - Math.round(n)) < 1e-6 ? String(Math.round(n)) : n.toFixed(3)) + 'fps'; };
+async function sourceRate() {
+  const rates = new Set();
+  for (const c of R.leafClips(root)) {
+    if (c.type !== 'video' || c._hidden) continue;
+    const m = mediaById(c.mediaId); if (!m) continue;
+    if (m.fps == null && fs.existsSync(resolveMediaPath(m))) { try { const pr = await probe(resolveMediaPath(m)); m.fps = pr.fps; } catch { } }
+    rates.add(rateOf(m.fps));
+  }
+  if (rates.size === 1) { const r = [...rates][0]; if (r) return { rate: r, why: '' }; }
+  return { rate: '30', why: rates.size ? '원본 속도가 섞여 있음' : '영상 없음' };
+}
+async function fillFpsAuto() {
+  const { rate, why } = await sourceRate();
+  const o = $('#exFps').querySelector('option[value="auto"]'); if (o) o.textContent = `원본에 맞춤 (${rateLabel(rate)}${why ? ' — ' + why : ''})`;
+  return rate;
+}
+
+// 내보내기 완료 카드: 결과 영상 미리보기 + 파일 정보 + 폴더 열기 / 바로 재생 / 닫기
+function showExportDone(out, info) {
+  const v = $('#exdVideo');
+  $('#exdName').textContent = path.basename(out);
+  $('#exdDir').textContent = path.dirname(out); $('#exdDir').title = path.dirname(out);
+  let size = ''; try { const b = fs.statSync(out).size; size = b >= 1e9 ? (b / 1e9).toFixed(2) + 'GB' : (b / 1e6).toFixed(1) + 'MB'; } catch { }
+  const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, '0')}`;
+  $('#exdMeta').innerHTML = [`길이 ${mmss(info.dur)}`, `${info.w}×${info.h}`, rateLabel(info.fps), size, `${mmss(info.took)} 걸림`].filter(Boolean).map(x => `<span>${x}</span>`).join('');
+  v.src = fileUrl(out); v.currentTime = 0; v.play().catch(() => { });
+  const close = () => { v.pause(); v.removeAttribute('src'); v.load(); $('#exDone').classList.add('hidden'); window.removeEventListener('keydown', key, true); };
+  const key = (e) => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (e.key === 'Enter') ipcRenderer.send('show-item', out); close(); } };
+  $('#exdFolder').onclick = () => { ipcRenderer.send('show-item', out); close(); };
+  $('#exdPlay').onclick = () => { ipcRenderer.send('open-path', out); close(); };
+  $('#exdClose').onclick = close;
+  $('#exDone').onclick = (e) => { if (e.target.id === 'exDone') close(); };
+  window.addEventListener('keydown', key, true);
+  $('#exDone').classList.remove('hidden');
+}
 
 // 그래픽카드 인코더 찾기 (NVIDIA → 인텔 → AMD). 실제로 짧게 인코딩해 보고 되는 것만
 let hwEncCache;
@@ -3720,15 +3775,26 @@ class ClipDecoder {
     this.canvas = document.createElement('canvas'); this.canvas.width = this.w; this.canvas.height = this.h;
     this.cctx = this.canvas.getContext('2d');
     const sp = clip.speed || 1;
-    const srcLen = clip.dur * sp + 1;
-    const args = ['-hide_banner', '-loglevel', 'error', ...(EXPORT_HWDEC ? ['-hwaccel', 'auto'] : []), '-ss', clip.in.toFixed(4), '-i', resolveMediaPath(media), '-t', srcLen.toFixed(4), '-an',
-      '-vf', `setpts=(PTS-STARTPTS)/${sp},fps=${fpsOut},${region ? `crop=${region.w}:${region.h}:${region.x}:${region.y},` : ''}scale=${this.w}:${this.h}:flags=bicubic,format=rgba`, '-f', 'rawvideo', 'pipe:1'];
+    this.sp = sp;
+    // 원본 프레임을 실제 시각(pts)과 함께 받아, 「그 시각에 화면에 떠 있는 프레임」(pts ≤ 시각 중 마지막)을 직접 고름 — 미리보기(브라우저)와 같은 규칙.
+    // 전에는 fps 필터가 「가장 가까운 프레임」을 골라 1~2프레임 앞선 장면이 나왔음(컷 끝에 다음 장면 쪼가리가 끼던 원인)
+    const pre = Math.min(clip.in, 0.5);                 // 첫 프레임 직전 장면까지 받으려고 조금 앞에서부터
+    const srcLen = clip.dur * sp + 1 + pre;
+    const args = ['-hide_banner', '-nostats', '-loglevel', 'info', ...(EXPORT_HWDEC ? ['-hwaccel', 'auto'] : []), '-ss', (clip.in - pre).toFixed(4), '-t', srcLen.toFixed(4), '-copyts', '-start_at_zero', '-i', resolveMediaPath(media), '-an', '-sn', '-dn',
+      '-vf', `${region ? `crop=${region.w}:${region.h}:${region.x}:${region.y},` : ''}scale=${this.w}:${this.h}:flags=bicubic,format=rgba,showinfo=checksum=0`, '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'];
     this.p = spawn(FFMPEG, args, { windowsHide: true });
+    this.pts = []; this.errBuf = ''; this.cur = null; this.next = null;
     // 한 프레임(fsize)씩 통째로 꺼냄 — 작은 조각을 매번 이어 붙이던 방식이 내보내기 시간의 40%를 먹었음
     this.p.stdout.on('readable', () => this.wake());
     this.p.stdout.on('end', () => { this.ended = true; this.wake(); });
     this.p.on('error', () => { this.ended = true; this.wake(); });
-    this.p.stderr.on('data', () => { });
+    this.p.on('close', () => { this.closed = true; this.wake(); });
+    this.p.stderr.on('data', (d) => {
+      this.errBuf += d.toString();
+      const lines = this.errBuf.split(/\r?\n/); this.errBuf = lines.pop();
+      for (const l of lines) { const m = / n:\s*\d+ .*?pts_time:(-?[\d.]+)/.exec(l); if (m) this.pts.push(+m[1]); }
+      this.wake();
+    });
   }
   wake() { if (this.waiter) { const w = this.waiter; this.waiter = null; w(); } }
   async take() {
@@ -3739,18 +3805,27 @@ class ClipDecoder {
       await new Promise(r => this.waiter = r);
     }
   }
-  async frameAt(k) {
-    let last = null;
-    while (this.idx < k) {
-      const fr = await this.take();
-      if (!fr) break;
-      this.idx++; last = fr;
+  // 다음 프레임 + 그 프레임의 실제 시각
+  async takeFrame() {
+    const buf = await this.take(); if (!buf) return null;
+    const i = ++this.idx;
+    while (this.pts.length <= i && !this.closed) await new Promise(r => this.waiter = r);
+    return { buf, pts: this.pts.length > i ? this.pts[i] : (this.cur ? this.cur.pts + 1 / 24 : this.clip.in) };
+  }
+  async frameAt(lt) {   // lt = 클립 안 시각(초) — 미리보기와 같은 식: 원본 시각 = in + lt × 속도
+    const target = this.clip.in + Math.max(0, lt) * this.sp + 1e-4;
+    let changed = false;
+    for (;;) {
+      if (!this.next) { this.next = await this.takeFrame(); if (!this.next) break; }
+      if (this.next.pts <= target || !this.cur) { this.cur = this.next; this.next = null; changed = true; if (this.cur.pts > target) break; }
+      else break;
     }
-    if (last) {
-      const id = new ImageData(new Uint8ClampedArray(last.buffer, last.byteOffset, last.length), this.w, this.h);
-      this.cctx.putImageData(id, 0, 0);
+    if (!this.cur) return null;
+    if (changed) {
+      const b = this.cur.buf;
+      this.cctx.putImageData(new ImageData(new Uint8ClampedArray(b.buffer, b.byteOffset, b.length), this.w, this.h), 0, 0);
     }
-    return this.idx >= 0 ? { src: this.canvas, w: this.srcW, h: this.srcH, sub: this.region } : null;
+    return { src: this.canvas, w: this.srcW, h: this.srcH, sub: this.region };
   }
   kill() { try { this.p.kill(); } catch { } }
 }
@@ -3783,7 +3858,7 @@ function atempoChain(s) {
 async function exportVideo(out, opt, setP) {
   exitAllCompounds();
   const W = Math.round(project.width * opt.scale / 2) * 2, H = Math.round(project.height * opt.scale / 2) * 2;
-  const F = opt.fps;
+  const RATE = String(opt.fps || 30), F = rateNum(RATE);   // RATE = ffmpeg에 줄 정확한 값(예: 24000/1001), F = 계산용 숫자
   const total = R.projectDuration(project);
   const nFrames = Math.max(1, Math.round(total * F));
   let cancelled = false; const procs = new Set();
@@ -3858,8 +3933,8 @@ async function exportVideo(out, opt, setP) {
     : useHw === 'h264_amf' ? ['-c:v', 'h264_amf', '-quality', 'quality', '-rc', 'cqp', '-qp_i', String(opt.crf), '-qp_p', String(opt.crf + 2)]
     : ['-c:v', 'libx264', '-preset', 'medium', '-crf', String(opt.crf)];
   if (process.env.SHORTS_TEST) console.log('ENCODER ' + (useHw || 'libx264'));
-  const enc = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', String(F), '-i', 'pipe:0', '-i', audioFile,
-    ...vcodec, '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-r', String(F),
+  const enc = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', RATE, '-i', 'pipe:0', '-i', audioFile,
+    ...vcodec, '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-r', RATE,
     '-c:a', 'aac', '-b:a', '384k', '-ar', '48000', '-ac', '2', '-shortest', '-movflags', '+faststart', out], { windowsHide: true });
   procs.add(enc);
   let encErr = ''; enc.stderr.on('data', d => encErr += d);
@@ -3883,7 +3958,7 @@ async function exportVideo(out, opt, setP) {
           let d = decoders.get(c.id);
           const m = mediaById(c.mediaId);
           if (!d && m && m.w && fs.existsSync(resolveMediaPath(m))) { d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height)); decoders.set(c.id, d); procs.add(d.p); }
-          if (d) sources.set(c.id, await d.frameAt(Math.max(0, Math.round((t - c.start) * F))));
+          if (d) sources.set(c.id, await d.frameAt(t - c.start));
         } else if (decoders.has(c.id) && t >= clipEnd(c)) { decoders.get(c.id).kill(); decoders.delete(c.id); }
         else if (!decoders.has(c.id) && c.start > t && c.start - t < PREFETCH_SEC) {   // 곧 시작할 컷은 미리 열어 앞부분을 읽어 둠
           const m = mediaById(c.mediaId);

@@ -246,7 +246,7 @@
     <div class="row"><label>저장 위치</label><div class="ex-line"><span id="exDir" class="ex-dir"></span><button id="exDirPick">바꾸기</button><button id="exDirOpen">열기</button></div></div>
     <div class="row"><label></label><span class="mini" id="exDirWhy"></span></div>
     <div class="row"><label>해상도</label><select id="exRes"><option value="1">1080P (1080 × 1920)</option><option value="0.6667">720P (720 × 1280)</option></select></div>
-    <div class="row"><label>프레임 속도</label><select id="exFps"><option value="30">30fps</option><option value="60">60fps</option></select></div>
+    <div class="row"><label>프레임 속도</label><select id="exFps"><option value="auto">원본에 맞춤</option><option value="30">30fps</option><option value="60">60fps</option></select></div>
     <div class="row"><label>화질</label><select id="exQ"><option value="18">높음</option><option value="21">보통</option><option value="15">최고</option></select></div>
     <div class="row"><label>인코더</label><select id="exEnc"><option value="auto">자동 (그래픽카드 있으면 그걸로 — 빠름)</option><option value="cpu">CPU (느리지만 어디서나)</option></select></div>
     <div class="row"><label></label><span class="mini" id="exEncInfo"></span></div>
@@ -255,6 +255,24 @@
     <div id="exWarn" class="warn"></div>
     <div class="progress hidden" id="exProg"><div class="bar"><div id="exBar"></div></div><div id="exMsg"></div></div>
     <div class="btns"><button id="exCancel">닫기</button><button id="exGo" class="accent">내보내기</button></div>
+  </div>
+</div>
+
+<!-- 내보내기 완료 -->
+<div id="exDone" class="modal hidden">
+  <div class="modal-box exd-box">
+    <div class="exd-vid"><video id="exdVideo" muted loop playsinline preload="metadata"></video></div>
+    <div class="exd-info">
+      <div class="exd-head"><span class="exd-ok"><svg class="ic" viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9" stroke-width="2.4"/></svg></span>내보내기 완료</div>
+      <div class="exd-name" id="exdName"></div>
+      <div class="exd-dir mini" id="exdDir"></div>
+      <div class="exd-meta" id="exdMeta"></div>
+      <div class="exd-btns">
+        <button id="exdFolder" class="accent"><svg class="ic"><use href="#i-folder"/></svg>폴더 열기</button>
+        <button id="exdPlay"><svg class="ic"><use href="#i-play"/></svg>바로 재생</button>
+        <button id="exdClose">닫기</button>
+      </div>
+    </div>
   </div>
 </div>
 

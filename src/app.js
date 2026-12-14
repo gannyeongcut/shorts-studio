@@ -3971,11 +3971,11 @@ function visibleRegion(c, m, W, H) {
 let EXPORT_HWDEC = localStorage.getItem('exHwDec') === '1';   // 그래픽카드로 원본 읽기 — 실측(1080p H.264)에서 CPU보다 느려서 기본 끔
 const PREFETCH_SEC = 2;           // 다음 컷 디코더를 이만큼 미리 열어 둠 (컷마다 기다리던 시간을 없앰)
 class ClipDecoder {
-  constructor(clip, media, fpsOut, region) {
+  constructor(clip, media, fpsOut, region, outScale = 1) {
     this.clip = clip; this.fps = fpsOut;
     // region = 화면에 실제로 보이는 원본 부분(원본 px). 있으면 그 부분만 잘라 받아 옮기는 양을 줄임
     this.region = region || null;
-    let w = region ? region.w : media.w, h = region ? region.h : media.h; const k = Math.min(1, 1920 / Math.max(media.w, media.h));
+    let w = region ? region.w : media.w, h = region ? region.h : media.h; const k = Math.min(1, 1920 * Math.max(1, outScale) / Math.max(media.w, media.h));   // 4K로 내보낼 땐 원본을 3840까지 읽음
     this.w = Math.max(2, Math.round(w * k / 2) * 2); this.h = Math.max(2, Math.round(h * k / 2) * 2);
     this.srcW = media.w; this.srcH = media.h;
     this.fsize = this.w * this.h * 4;
@@ -4166,12 +4166,12 @@ async function exportVideo(out, opt, setP) {
         if (R.isActive(c, t)) {
           let d = decoders.get(c.id);
           const m = mediaById(c.mediaId);
-          if (!d && m && m.w && fs.existsSync(resolveMediaPath(m))) { d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height)); decoders.set(c.id, d); procs.add(d.p); }
+          if (!d && m && m.w && fs.existsSync(resolveMediaPath(m))) { d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height), opt.scale); decoders.set(c.id, d); procs.add(d.p); }
           if (d) sources.set(c.id, await d.frameAt(t - c.start));
         } else if (decoders.has(c.id) && t >= clipEnd(c)) { decoders.get(c.id).kill(); decoders.delete(c.id); }
         else if (!decoders.has(c.id) && c.start > t && c.start - t < PREFETCH_SEC) {   // 곧 시작할 컷은 미리 열어 앞부분을 읽어 둠
           const m = mediaById(c.mediaId);
-          if (m && m.w && fs.existsSync(resolveMediaPath(m))) { const d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height)); decoders.set(c.id, d); procs.add(d.p); }
+          if (m && m.w && fs.existsSync(resolveMediaPath(m))) { const d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height), opt.scale); decoders.set(c.id, d); procs.add(d.p); }
         }
       }
       let q1 = pnow(); prof.decode += q1 - q0;

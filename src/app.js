@@ -2208,19 +2208,21 @@ async function normalizeClips(list) {
   commit(before); renderTimeline(); renderInspector(); requestDraw();
   toast(`${res.length}개 클립 음량을 맞췄어요 (−14 LUFS 기준)${clipped ? ` · ${clipped}개는 너무 작아 최대(+6dB)까지만` : ''}${silent ? ` · ${silent}개는 소리가 없어 건너뜀` : ''}`, 5000);
 }
-// ── Ctrl+PrintScreen: 지금 미리보기 화면을 원본 해상도 PNG 로 바탕화면에 저장 ──
+// ── Ctrl+PrintScreen: 지금 미리보기 화면을 원본 해상도 PNG 로 — 썸네일용, 이 프로젝트 내보내기 폴더에 저장 ──
 let lastSnap = 0;
 async function saveSnapshot() {
   if (homeOpen || Date.now() - lastSnap < 700) return; lastSnap = Date.now();
   const W = project.width, H = project.height, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   R.renderFrame(cv.getContext('2d'), project, time, sourceFor, { scale: 1 });
   const tc = fmtTC(time).replace(/:/g, '-');
-  const base = `강냉컷 ${(root.name || '화면').replace(/[\\/:*?"<>|]/g, ' ')} ${tc}`;
-  let f = path.join(PATHS.desktop, base + '.png');
-  for (let i = 2; fs.existsSync(f); i++) f = path.join(PATHS.desktop, `${base} (${i}).png`);
+  const dir = exportDirFor().dir;
+  const base = `${safeName(root.exportName || root.name) || '화면'} 썸네일 ${tc}`;
+  let f = path.join(dir, base + '.png');
+  for (let i = 2; fs.existsSync(f); i++) f = path.join(dir, `${base} (${i}).png`);
   try {
+    fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(f, Buffer.from(cv.toDataURL('image/png').split(',')[1], 'base64'));
-    toast('바탕화면에 저장했어요: ' + path.basename(f), 3500);
+    toast('썸네일을 저장했어요: ' + f, 4000);
     return f;
   } catch (e) { toast('화면을 저장하지 못했어요: ' + e.message, 5000); }
 }
@@ -3252,6 +3254,7 @@ async function runHeadlessExport(a) {
     let lastLog = 0;
     const r = await exportVideo(a.exportOut, { scale: a.res || 1, fps: a.fps || root.fps || 30, crf: a.crf || 18, encoder: a.encoder || 'auto', loudness: !a.noLoud },
       (p, msg) => { if (Date.now() - lastLog > 1000) { lastLog = Date.now(); log(Math.round(p * 100) + '% ' + msg); } });
+    if (r === 'ok') recordExport(root.name, a.exportOut);
     log(r === 'ok' ? '완료: ' + a.exportOut : '취소됨');
     done(r === 'ok', { missing, duration: R.projectDuration(root) });
   } catch (e) { log('실패: ' + (e.message || e)); done(false, { error: String(e.message || e) }); }
@@ -3424,9 +3427,19 @@ async function deleteFolder(id) {
 }
 function openFolderMenu(id, x, y) {
   const menu = $('#projMenu');
-  menu.innerHTML = `<button data-m="rename">이름 바꾸기</button><hr><button data-m="del" class="danger">폴더 지우기 (프로젝트는 그대로)</button>`;
-  menu.style.left = Math.min(x, innerWidth - 220) + 'px'; menu.style.top = Math.min(y, innerHeight - 120) + 'px'; menu.classList.remove('hidden');
-  menu.querySelectorAll('button').forEach(b => b.onclick = () => { menu.classList.add('hidden'); if (b.dataset.m === 'rename') renameFolder(id); else deleteFolder(id); });
+  const f0 = loadFolders().folders.find(x => x.id === id) || {};
+  menu.innerHTML = `<button data-m="rename">이름 바꾸기</button><button data-m="out">내보내기 위치 지정…</button>${f0.exportDir ? `<div class="mini" style="padding:2px 10px 6px;max-width:260px;overflow-wrap:anywhere">지금: ${escapeHtml(f0.exportDir)}</div><button data-m="outclr">내보내기 위치 지우기</button>` : ''}<hr><button data-m="del" class="danger">폴더 지우기 (프로젝트는 그대로)</button>`;
+  menu.style.left = Math.min(x, innerWidth - 280) + 'px'; menu.style.top = Math.min(y, innerHeight - 190) + 'px'; menu.classList.remove('hidden');
+  menu.querySelectorAll('button').forEach(b => b.onclick = async () => {
+    menu.classList.add('hidden');
+    if (b.dataset.m === 'rename') return renameFolder(id);
+    if (b.dataset.m === 'del') return deleteFolder(id);
+    const d = loadFolders(), f = d.folders.find(x => x.id === id); if (!f) return;
+    if (b.dataset.m === 'outclr') { delete f.exportDir; saveFolders(d); renderHome(); toast(`「${f.name}」 내보내기 위치를 지웠어요`); return; }
+    const [dir] = await ipcRenderer.invoke('open-files', { title: `「${f.name}」 프로젝트를 내보낼 폴더`, properties: ['openDirectory', 'createDirectory'], defaultPath: f.exportDir || PATHS.videos });
+    if (!dir) return;
+    f.exportDir = dir; saveFolders(d); renderHome(); toast(`「${f.name}」 프로젝트는 이제 여기로 내보내요: ${dir}`, 3500);
+  });
 }
 let dragProj = null;
 // 프로젝트 카드를 끌어 놓을 수 있는 자리 (폴더 = 넣기, 홈 = 폴더에서 빼기)
@@ -3448,7 +3461,7 @@ function renderHomeSide(all, map) {
   for (const f of d.folders) {
     const n = all.filter(p => map[p.id] === f.id).length;
     const b = document.createElement('button'); b.className = 'hs-item hs-folder' + (homeFolder === f.id ? ' on' : ''); b.title = '누르면 열기 · 두 번 누르면 이름 바꾸기 · 오른쪽 클릭 = 메뉴 · 프로젝트를 끌어다 놓으면 넣기';
-    b.innerHTML = `${icon('folder')}<span class="hf-name">${escapeHtml(f.name)}</span><span class="hf-n">${n}</span>`;
+    b.innerHTML = `${icon('folder')}<span class="hf-name">${escapeHtml(f.name)}</span>${f.exportDir ? `<span class="hf-out" title="내보내기 위치: ${escapeHtml(f.exportDir)}">↗</span>` : ''}<span class="hf-n">${n}</span>`;
     b.onclick = () => { homeFolder = f.id; renderHome(); };
     b.ondblclick = () => renameFolder(f.id);
     b.oncontextmenu = (e) => { e.preventDefault(); openFolderMenu(f.id, e.clientX, e.clientY); };
@@ -3569,13 +3582,52 @@ $('#btnExport').onclick = () => {
   $('#exProg').classList.add('hidden'); $('#exGo').disabled = false; $('#exCancel').textContent = '닫기';
   $('#exEnc').value = localStorage.getItem('exEnc') || 'auto';
   $('#exLoud').checked = localStorage.getItem('exLoud') !== '0';
+  $('#exName').value = root.exportName || safeName(root.name) || '쇼츠'; fillExportPlace();
   $('#exportModal').classList.remove('hidden');
   hwEncoder().then(e => { $('#exEncInfo').textContent = e ? `이 PC: ${({ h264_nvenc: 'NVIDIA', h264_qsv: '인텔', h264_amf: 'AMD' })[e]} 그래픽카드 인코더 사용 가능` : '그래픽카드 인코더 없음 — CPU로 만들어요'; });
 };
 $('#exCancel').onclick = () => { if (exporting) { exportCancel && exportCancel(); } else $('#exportModal').classList.add('hidden'); };
+// 프로젝트 이름별 마지막 내보낸 폴더 — 창 없이 내보내기(--export, 설정 폴더가 임시)도 진짜 설정 폴더에 남김
+const exportsFile = () => path.join(PATHS.cli && PATHS.cli.exportIn ? path.join(process.env.APPDATA || os.homedir(), 'ShortsStudio') : PATHS.userData, 'exports.json');
+function loadExports() { try { return JSON.parse(fs.readFileSync(exportsFile(), 'utf8')); } catch { return {}; } }
+function recordExport(name, out) {
+  if (!name || !out) return;
+  try { const d = loadExports(); d[name] = path.dirname(path.resolve(out)); fs.mkdirSync(path.dirname(exportsFile()), { recursive: true }); fs.writeFileSync(exportsFile(), JSON.stringify(d, null, 1)); } catch { }
+}
+// 내보내기 위치: ① 이 프로젝트에서 고른 곳 ② 작품 폴더에 지정해 둔 곳 ③ 이 프로젝트를 마지막으로 내보낸 곳 ④ 지난번 내보낸 곳 ⑤ 동영상 폴더
+function exportDirFor() {
+  const ok = (d) => d && fs.existsSync(d);
+  if (ok(root.exportDir)) return { dir: root.exportDir, why: '이 프로젝트에서 고른 위치' };
+  const fd = loadFolders(), fid = projFolder && fd.map[path.basename(projFolder)], f = fid && fd.folders.find(x => x.id === fid);
+  if (f && ok(f.exportDir)) return { dir: f.exportDir, why: `「${f.name}」 폴더 기본 위치` };
+  const mine = loadExports()[root.name];
+  if (ok(mine)) return { dir: mine, why: '이 프로젝트를 마지막으로 내보낸 곳' };
+  const last = localStorage.getItem('lastExportDir');
+  if (ok(last)) return { dir: last, why: '지난번에 내보낸 위치' };
+  return { dir: PATHS.videos, why: '동영상 폴더 (기본)' };
+}
+const safeName = (n) => String(n || '').replace(/[\\/:*?"<>|]/g, ' ').trim();
+function fillExportPlace() {
+  const { dir, why } = exportDirFor();
+  $('#exDir').textContent = dir; $('#exDir').title = dir; $('#exDirWhy').textContent = '└ ' + why;
+}
+$('#exDirPick').onclick = async () => {
+  const [d] = await ipcRenderer.invoke('open-files', { title: '이 프로젝트를 내보낼 폴더', properties: ['openDirectory', 'createDirectory'], defaultPath: exportDirFor().dir });
+  if (!d) return;
+  root.exportDir = d; writeProjectFiles(); fillExportPlace();
+};
+$('#exDirOpen').onclick = () => { const d = exportDirFor().dir; fs.mkdirSync(d, { recursive: true }); ipcRenderer.send('open-path', d); };
 $('#exGo').onclick = async () => {
-  const out = await ipcRenderer.invoke('save-file', { title: '영상 저장', defaultPath: path.join(PATHS.videos, (project.name || '쇼츠') + '.mp4'), filters: [{ name: 'MP4 영상', extensions: ['mp4'] }] });
-  if (!out) return;
+  const name = safeName($('#exName').value) || safeName(root.name) || '쇼츠', dir = exportDirFor().dir;
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { toast('저장 위치를 만들 수 없어요: ' + e.message, 5000); return; }
+  let out = path.join(dir, name + '.mp4');
+  if (fs.existsSync(out)) {
+    const r = await ipcRenderer.invoke('confirm', { type: 'question', buttons: ['번호 붙이기', '덮어쓰기', '취소'], defaultId: 0, cancelId: 2, message: '같은 이름 파일이 있어요', detail: out });
+    if (r === 2) return;
+    if (r === 0) for (let i = 2; fs.existsSync(out); i++) out = path.join(dir, `${name} (${i}).mp4`);
+  }
+  if (name !== safeName(root.name)) { root.exportName = name; writeProjectFiles(); } else if (root.exportName) { delete root.exportName; writeProjectFiles(); }
+  localStorage.setItem('lastExportDir', dir);
   const outN = path.resolve(out).toLowerCase();
   if (R.leafClips(root).some(c => { const m = mediaById(c.mediaId); return m && path.resolve(resolveMediaPath(m)).toLowerCase() === outN; })) { toast('그 파일은 이 프로젝트에 쓰고 있는 원본이에요 — 다른 이름으로 저장해 주세요', 5000); return; }
   const need = R.projectDuration(root) * (48000 * 4 * 4 + 1.5e6) + 300e6;          // 소리 임시 파일 + 영상 + 여유
@@ -3592,7 +3644,7 @@ $('#exGo').onclick = async () => {
     const res = await exportVideo(out, { scale: +$('#exRes').value, fps: +$('#exFps').value, crf: +$('#exQ').value, encoder: $('#exEnc').value, loudness: $('#exLoud').checked }, setP);
     if (res === 'cancel') { setP(0, '취소했어요'); }
     else {
-      setP(1, '완료! ' + out);
+      setP(1, '완료! ' + out); recordExport(root.name, out);
       const r = await ipcRenderer.invoke('confirm', { type: 'info', buttons: ['폴더 열기', '닫기'], message: '내보내기 완료', detail: out });
       if (r === 0) ipcRenderer.send('show-item', out);
       $('#exportModal').classList.add('hidden');

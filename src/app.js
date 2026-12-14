@@ -92,6 +92,7 @@ function applyLinkage(beforeJson) {
   const prevMain = prev.clips.filter(c => c.track === mp.id), prevById = new Map(prev.clips.map(c => [c.id, c])), curById = new Map(root.clips.map(c => [c.id, c]));
   for (const c of root.clips) {
     if (c.track === mn.id) continue;
+    if ((root.tracks.find(t => t.id === c.track) || {}).locked) continue;   // 잠긴 줄은 안 따라감
     const p = prevById.get(c.id); if (!p || p.track === mp.id) continue;
     if (Math.abs(p.start - c.start) > 1e-6) continue;                 // 이번에 이미 따로 움직인 클립은 그대로
     const anchor = prevMain.find(a => p.start >= a.start - 1e-6 && p.start < a.start + a.dur - 1e-6); if (!anchor) continue;
@@ -138,7 +139,9 @@ function afterLoad() {
 const clipById = (id) => project.clips.find(c => c.id === id);
 const mediaById = (id) => project.media.find(m => m.id === id);
 const trackById = (id) => project.tracks.find(t => t.id === id);
-const selClips = () => selection.map(clipById).filter(Boolean);
+const lockedTrack = (tid) => !!(trackById(tid) || {}).locked;
+const isLocked = (c) => !!c && lockedTrack(c.track);   // 잠긴 줄의 클립 — 고르기·끌기·당기기에서 빠짐
+const selClips = () => selection.map(clipById).filter(c => c && !isLocked(c));
 const clipEnd = (c) => c.start + c.dur;
 const clipsOn = (tid) => project.clips.filter(c => c.track === tid).sort((a, b) => a.start - b.start);
 function overlaps(clip, tid, start = clip.start, dur = clip.dur, ignore = []) {
@@ -158,7 +161,7 @@ function maxDur(clip) {
 // 메인 트랙 자석: 빈틈 없이 0초부터 붙임
 function compactMain() {
   for (const tr of project.tracks) {
-    if (!tr.main || !tr.magnet) continue;
+    if (!tr.main || !tr.magnet || tr.locked) continue;
     let t = 0;
     for (const c of clipsOn(tr.id)) { c.start = t; t += c.dur; }
   }
@@ -173,7 +176,7 @@ function resolveOverlap(clip, preferIndex) {
   for (let d = 1; d < trs.length; d++) { if (start + d < trs.length) order.push(start + d); if (start - d >= 0) order.push(start - d); }
   for (const i of order) {
     const tr = trs[i];
-    if (tr.main) continue;
+    if (tr.main || tr.locked) continue;
     if (!overlaps(clip, tr.id)) { clip.track = tr.id; return; }
   }
   const nt = { id: 'tr' + uid(), name: clip.type === 'audio' ? '오디오' : clip.type === 'text' ? '글자' : '영상' };
@@ -185,7 +188,7 @@ function freeTrackFor(type, start, dur) {
   const prefer = type === 'audio' ? project.tracks.filter(t => /^aud|오디오|나레이션|효과음/.test(t.id + t.name))
     : type === 'text' ? project.tracks.filter(t => /^txt|글자/.test(t.id + t.name))
     : project.tracks.filter(t => !t.main && /^ov|영상/.test(t.id + t.name));
-  for (const tr of prefer) if (!overlaps({}, tr.id, start, dur)) return tr.id;
+  for (const tr of prefer) if (!tr.locked && !overlaps({}, tr.id, start, dur)) return tr.id;
   const nt = { id: 'tr' + uid(), name: type === 'audio' ? '오디오' : type === 'text' ? '글자' : '영상' };
   if (type === 'audio') project.tracks.push(nt); else project.tracks.unshift(nt);
   return nt.id;
@@ -947,7 +950,7 @@ const player = {
       const gn = e.aud ? e.aud.gain : e.gain;
       if (e.aud && e.gain) e.gain.gain.value = 0;
       if (gn) {
-        let g = (c.muted || c.noAudio || tr.muted || c._muted) ? 0 : R.volumeAt(c, time);
+        let g = (c.muted || c.noAudio || tr.muted || c._muted) ? 0 : R.volumeAt(c, time) * (tr.volume ?? 1);
         const lt = time - c.start;
         if (c.fadeIn && lt < c.fadeIn) g *= lt / c.fadeIn;
         if (c.fadeOut && c.dur - lt < c.fadeOut) g *= Math.max(0, (c.dur - lt) / c.fadeOut);
@@ -1226,14 +1229,15 @@ overlay.addEventListener('mousedown', (e) => {
   const hd = handleAt(e);
   const [px, py] = stagePoint(e);
   let c = hd ? hd.g.c : hitTest(px, py);   // 맨 위에 보이는 것을 잡음 (자막이 영상보다 위)
+  if (isLocked(c)) c = null;                // 잠긴 줄은 미리보기에서도 못 잡음
   if (!c) { selection = []; renderTimeline(); renderInspector(); requestDraw(); return; }
   if (!selection.includes(c.id)) { selection = [c.id]; revealClip(c); }
   const before = snapshot();
   const tf0 = R.transformAt(c, time), b0 = clipBox(c, tf0);
   const pos0 = c.kfs && c.kfs.pos ? clone(c.kfs.pos) : null, base0 = { x: c.x || 0, y: c.y || 0 };
-  let moved = false;
+  let moved = false, axis = null;   // Shift 누른 채 끌면 처음 움직인 축(x/y)으로만
   const mm = (ev) => {
-    const [qx, qy] = stagePoint(ev);
+    let [qx, qy] = stagePoint(ev);
     if (hd && hd.h === 'rot') {
       const a0 = Math.atan2(py - b0.cy, px - b0.cx), a1 = Math.atan2(qy - b0.cy, qx - b0.cx);
       let r = tf0.rot + (a1 - a0) * 180 / Math.PI;
@@ -1245,6 +1249,9 @@ overlay.addEventListener('mousedown', (e) => {
       const d0 = Math.hypot(px - b0.cx, py - b0.cy), d1 = Math.hypot(qx - b0.cx, qy - b0.cy);
       if (d0 > 1) setTf(c, { scale: clamp(tf0.scale * d1 / d0, 0.02, 30) });
     } else {
+      if (!ev.shiftKey) axis = null;
+      else if (!axis && Math.hypot(qx - px, qy - py) > 6) axis = Math.abs(qx - px) >= Math.abs(qy - py) ? 'x' : 'y';
+      if (axis === 'x') qy = py; else if (axis === 'y') qx = px;
       let nx = tf0.x + (qx - px) / (project.width / 2), ny = tf0.y - (qy - py) / (project.height / 2);
       if (!ev.ctrlKey) { if (Math.abs(nx) < 0.015) nx = 0; if (Math.abs(ny) < 0.01) ny = 0; } // 가운데 붙기 (Ctrl 누르면 안 붙음)
       const moveAll = pos0 && (ev.altKey !== (localStorage.getItem('moveAllKf') === '1'));
@@ -1455,20 +1462,28 @@ function renderTimeline() {
   tlHeads.innerHTML = '';
   for (const tr of project.tracks) {
     const kind = trackKind(tr), H = ROW_HS[kind];
-    const h = document.createElement('div'); h.className = 'thead' + (tr.main ? ' main' : '') + (H < 30 ? ' short' : '');
+    const h = document.createElement('div'); h.className = 'thead' + (tr.main ? ' main' : '') + (tr.locked ? ' locked' : '') + (H < 30 ? ' short' : '');
     h.style.height = H + 'px';
     const ty = kind === 'text' ? 'text' : kind === 'audio' ? 'music' : 'film';
     h.title = tr.name + (tr.main ? ' (메인 트랙)' : '');
     h.innerHTML = `<span class="nm">${escapeHtml(tr.name)}</span>${icon(ty, 'ty')}
+      <button class="lk${tr.locked ? ' on' : ''}" data-a="lock" title="${tr.locked ? '잠금 풀기' : '이 줄 잠그기 — 고르기·끌기·당기기에서 빠짐'}">${icon(tr.locked ? 'lock' : 'unlock')}</button>
       <button class="${tr.hidden ? 'off' : ''}" data-a="eye" title="${tr.hidden ? '보이기' : '숨기기'}">${icon(tr.hidden ? 'eyeoff' : 'eye')}</button>
-      ${kind !== 'text' ? `<button class="${tr.muted ? 'off' : ''}" data-a="mute" title="${tr.muted ? '소리 켜기' : '소리 끄기'}">${icon(tr.muted ? 'volx' : 'vol')}</button>` : ''}
+      ${kind !== 'text' ? `<button class="${tr.muted ? 'off' : ''}${(tr.volume ?? 1) !== 1 ? ' adj' : ''}" data-a="mute" title="${tr.muted ? '소리 켜기' : '이 줄 소리 끄기'} · 우클릭 = 줄 볼륨 (지금 ${Math.round((tr.volume ?? 1) * 100)}%)">${icon(tr.muted ? 'volx' : 'vol')}</button>` : ''}
       <button data-a="more" title="트랙 메뉴">${icon('more')}</button>`;
+    const mb = h.querySelector('[data-a="mute"]');
+    if (mb) mb.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); openTrackVol(tr, mb); };
     h.querySelectorAll('button').forEach(b => b.onclick = (ev) => {
       const a = b.dataset.a;
       if (a === 'more') { ev.stopPropagation(); openTrackMenu(tr, b); return; }
       const before = snapshot();
       if (a === 'eye') tr.hidden = !tr.hidden;
       if (a === 'mute') tr.muted = !tr.muted;
+      if (a === 'lock') {
+        tr.locked = !tr.locked; if (!tr.locked) delete tr.locked;
+        if (tr.locked) selection = selection.filter(id => (clipById(id) || {}).track !== tr.id);
+        toast(tr.locked ? '줄을 잠갔어요' : '잠금을 풀었어요', 1500); renderInspector();
+      }
       commit(before); renderTimeline(); requestDraw();
     });
     tlHeads.appendChild(h);
@@ -1477,7 +1492,7 @@ function renderTimeline() {
   // 트랙 줄과 클립
   tlRows.innerHTML = '';
   project.tracks.forEach((tr, ti) => {
-    const row = document.createElement('div'); row.className = 'trow' + (tr.main ? ' main' : ''); row.dataset.track = tr.id;
+    const row = document.createElement('div'); row.className = 'trow' + (tr.main ? ' main' : '') + (tr.locked ? ' locked' : ''); row.dataset.track = tr.id;
     row.style.height = rowH(tr) + 'px';
     row.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/media')) { e.preventDefault(); row.classList.add('drop'); } });
     row.addEventListener('dragleave', () => row.classList.remove('drop'));
@@ -1485,10 +1500,12 @@ function renderTimeline() {
       row.classList.remove('drop');
       const id = e.dataTransfer.getData('text/media'); const m = mediaById(id); if (!m) return;
       e.preventDefault();
+      if (tr.locked) { toast('잠긴 줄에는 못 넣어요'); return; }
       const t = (e.clientX - tlRows.getBoundingClientRect().left) / pps;
       addMediaClip(m, tr.id, Math.max(0, t));
     });
     for (const c of visClipsOn(tr.id)) row.appendChild(clipEl(c));
+    if (tr.locked) { const lk = document.createElement('div'); lk.className = 'lockveil'; row.appendChild(lk); }   // 빗금 (클릭은 빈 칸처럼)
     row.dataset.ids = visClipsOn(tr.id).map(c => c.id).join();
     tlRows.appendChild(row);
   });
@@ -1535,6 +1552,7 @@ function clipEl(c) {
   }
   d.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
+    if (isLocked(c)) return;   // 잠긴 줄: 빈 칸처럼 (클릭 = 재생 위치, 끌기 = 사각형)
     e.stopPropagation();
     let mode = e.target.classList.contains('l') ? 'l' : e.target.classList.contains('r') ? 'r' : 'move';
     // 속도 탭이면 끝 손잡이 위쪽 절반 = 속도 손잡이(하얀 괄호), 아래쪽 절반 = 보통 자르기
@@ -1555,6 +1573,7 @@ function clipEl(c) {
   });
   d.addEventListener('contextmenu', (e) => {
     e.preventDefault(); e.stopPropagation();
+    if (isLocked(c)) { toast('잠긴 줄이에요 — 줄 머리의 자물쇠를 눌러 풀어요'); return; }
     if (!selection.includes(c.id)) { selection = [c.id]; renderTimeline(); renderInspector(); requestDraw(); }
     openClipMenu(e.clientX, e.clientY);
   });
@@ -1615,13 +1634,16 @@ function startClipDrag(e, c, mode) {
   let moving = mode === 'move' ? selClips() : [c];
   if (mode === 'move' && linkOn()) {   // 묶인 클립(영상 ↔ 분리한 소리)도 같이 옮김
     const ids0 = new Set(moving.map(m => m.linkId).filter(Boolean));
-    if (ids0.size) moving = [...new Set([...moving, ...project.clips.filter(x => x.linkId && ids0.has(x.linkId))])];
+    if (ids0.size) moving = [...new Set([...moving, ...project.clips.filter(x => x.linkId && ids0.has(x.linkId) && !isLocked(x))])];
   }
   const orig = new Map(moving.map(m => [m.id, { start: m.start, dur: m.dur, in: m.in, sp: m.speed || 1, track: m.track, kfs: m.kfs ? clone(m.kfs) : null }]));
   const ids = moving.map(m => m.id);
   const pts = snapPoints(ids);
   const snapOn = $('#tSnap').checked;
   const rowRects = [...tlRows.children].map(r => r.getBoundingClientRect());
+  const rowsTop0 = tlRows.getBoundingClientRect().top;
+  const sameRow = mode === 'move' && moving.every(m => m.track === c.track);
+  let insAt = null;
   let changed = false;
   const snap = (t) => {
     if (!snapOn) return [t, null];
@@ -1645,12 +1667,23 @@ function startClipDrag(e, c, mode) {
       delta = Math.max(delta, -minStart);
       for (const m of moving) m.start = orig.get(m.id).start + delta;
       showSnap(line);
-      // 트랙 이동 (하나만 끌 때)
-      if (moving.length === 1) {
+      // 트랙 이동 (끄는 클립이 전부 한 줄에 있을 때) — 줄과 줄 사이·맨 위·맨 아래로 가면 새 줄 자리(파란 막대)
+      if (sameRow && rowRects.length) {
         const vy = ev.clientY + (tlScroll.scrollTop - st0);   // 세로로 넘어간 만큼 (줄 위치는 시작 때 잰 값)
-        let idx = rowRects.findIndex(r => vy < r.bottom);
-        if (idx < 0) idx = rowRects.length - 1;
-        c.track = project.tracks[clamp(idx, 0, project.tracks.length - 1)].id;
+        const E = 5, last = rowRects[rowRects.length - 1];
+        insAt = null;
+        if (Math.abs(vy - y0) < 6) { /* 거의 가로로만 끄는 중: 줄 그대로 (줄 끝을 잡고 끌어도 새 줄이 안 생기게) */ }
+        else if (vy < rowRects[0].top + E) insAt = 0;
+        else if (vy >= last.bottom - E) insAt = rowRects.length;
+        else for (let i = 1; i < rowRects.length; i++) if (Math.abs(vy - rowRects[i].top) < E) { insAt = i; break; }
+        if (insAt != null) for (const m of moving) m.track = orig.get(m.id).track;
+        else {
+          let idx = rowRects.findIndex(r => vy < r.bottom);
+          if (idx < 0) idx = rowRects.length - 1;
+          const tr2 = project.tracks[clamp(idx, 0, project.tracks.length - 1)];
+          for (const m of moving) m.track = tr2.locked ? orig.get(m.id).track : tr2.id;   // 잠긴 줄로는 안 들어감
+        }
+        showInsBar(insAt == null ? null : (insAt < rowRects.length ? rowRects[insAt].top : last.bottom) - rowsTop0);
       }
     } else if (mode === 'sl' || mode === 'sr') {
       // 속도 손잡이: 원본 구간(dur×speed)은 그대로 두고 길이에 맞춰 속도를 바꿈
@@ -1695,7 +1728,12 @@ function startClipDrag(e, c, mode) {
   const mu = () => {
     stopAuto();
     window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
-    showSnap(null); speedTip(null);
+    showSnap(null); speedTip(null); showInsBar(null);
+    if (mode === 'move' && changed && insAt != null) {   // 새 줄을 만들어 거기로
+      const nt = { id: 'tr' + uid(), name: c.type === 'audio' ? '오디오' : c.type === 'text' ? '글자' : '영상' };
+      project.tracks.splice(insAt, 0, nt);
+      for (const m of moving) m.track = nt.id;
+    }
     if (!changed) { if (mode === 'move' && !e.shiftKey && !e.ctrlKey) { selection = [c.id]; renderTimeline(); renderInspector(); } return; }
     if (mode === 'r' && isSfxClip(c) && c.dur < orig.get(c.id).dur - 1e-3 && !c.fadeOut) c.fadeOut = +Math.min(0.2, c.dur / 2).toFixed(3);   // 효과음 꼬리는 뚝 자르지 않고 0.2초 페이드
     if (mode === 'move') {
@@ -1716,6 +1754,13 @@ function startClipDrag(e, c, mode) {
     commit(before); renderTimeline(); renderInspector(); requestDraw();
   };
   window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
+}
+// 끌어서 새 줄을 만들 자리 표시 (y = 줄 영역 맨 위에서부터 px)
+let insBarEl = null;
+function showInsBar(y) {
+  if (y == null) { if (insBarEl) insBarEl.remove(); insBarEl = null; return; }
+  if (!insBarEl) { insBarEl = document.createElement('div'); insBarEl.className = 'insbar'; tlInner.appendChild(insBarEl); }
+  insBarEl.style.top = (tlRows.offsetTop + y - 1) + 'px';
 }
 // 속도 손잡이를 끄는 동안 마우스 옆에 「속도 0.66x」
 let speedTipEl = null;
@@ -1806,7 +1851,7 @@ function startMarquee(e, onClick) {
     const L = Math.min(sx, ev.clientX), R2 = Math.max(sx, ev.clientX), T = Math.min(sy2, ey), B = Math.max(sy2, ey);
     Object.assign(box.style, { left: (L - ir.left) + 'px', top: (T - ir.top) + 'px', width: (R2 - L) + 'px', height: (B - T) + 'px' });
     const hit = [];
-    tlRows.querySelectorAll('.clip').forEach(el => { const r = el.getBoundingClientRect(); if (r.right > L && r.left < R2 && r.bottom > T && r.top < B) hit.push(el.dataset.id); });
+    tlRows.querySelectorAll('.clip').forEach(el => { const r = el.getBoundingClientRect(); if (r.right > L && r.left < R2 && r.bottom > T && r.top < B && !isLocked(clipById(el.dataset.id))) hit.push(el.dataset.id); });
     const sub = mode === 'auto' && hit.length > 0 && hit.every(id => base.includes(id));   // 상자 안이 전부 이미 골라진 것 → 빼기
     box.classList.toggle('sub', sub);
     selection = sub ? base.filter(id => !hit.includes(id)) : [...new Set([...base, ...hit])];
@@ -1830,6 +1875,48 @@ tlInner.addEventListener('mousedown', (e) => {
   if (e.button !== 0 || e.target.closest('.clip, #tlRuler, #tlPlayhead')) return;
   startMarquee(e);
 });
+// 빈 칸 우클릭: 그 줄만 빈틈 메우기 (다른 줄은 그대로)
+tlInner.addEventListener('contextmenu', (e) => {
+  if (e.target.closest('.clip, #tlRuler, #tlPlayhead')) return;
+  e.preventDefault();
+  const row = [...tlRows.children].find(r => { const b = r.getBoundingClientRect(); return e.clientY >= b.top && e.clientY < b.bottom; });
+  if (!row) return;
+  const t = (e.clientX - tlRows.getBoundingClientRect().left) / pps;
+  const g = lockedTrack(row.dataset.track) ? null : gapAt(row.dataset.track, t);
+  popMenu([
+    ['간격 삭제', '', !!g, () => closeGap(row.dataset.track, g.end, g.end - g.start)],
+    ['재생선까지 당기기', '', !!(g && time >= g.start - 1e-6 && time < g.end - 1e-6), () => closeGap(row.dataset.track, g.end, g.end - time)],
+    '-',
+    ['붙여넣기', 'Ctrl+V', !!(clipboard && clipboard.length), pasteClips]
+  ], e.clientX, e.clientY);
+});
+// t가 들어 있는 빈틈 {start, end} — 뒤에 클립이 없으면 null
+function gapAt(tid, t) {
+  const cs = clipsOn(tid).slice().sort((a, b) => a.start - b.start);
+  let s = 0;
+  for (const c of cs) {
+    if (t < c.start) return c.start - s > 1e-3 ? { start: s, end: c.start } : null;
+    s = Math.max(s, clipEnd(c));
+  }
+  return null;
+}
+// tid 줄에서 from 이후 클립을 전부 by만큼 앞으로
+function closeGap(tid, from, by) {
+  if (!(by > 1e-6)) return;
+  const b = snapshot();
+  for (const c of clipsOn(tid)) if (c.start >= from - 1e-6) c.start = Math.max(0, c.start - by);
+  commit(b); renderTimeline(); renderInspector(); requestDraw();
+  toast(`이 줄만 ${by.toFixed(2)}초 당겼어요`);
+}
+function popMenu(items, x, y) {
+  const menu = $('#clipMenu');
+  menu.innerHTML = items.map((it, i) => it === '-' ? '<hr>' : `<button data-i="${i}" ${it[2] ? '' : 'disabled'}>${it[0]}${it[1] ? `<kbd>${it[1]}</kbd>` : ''}</button>`).join('');
+  menu.classList.remove('hidden');
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.min(x, innerWidth - r.width - 6) + 'px';
+  menu.style.top = Math.min(y, innerHeight - r.height - 6) + 'px';
+  menu.querySelectorAll('button').forEach(b => b.onclick = () => { menu.classList.add('hidden'); items[+b.dataset.i][3](); });
+}
 tlScroll.addEventListener('scroll', () => {
   tlHeads.scrollTop = tlScroll.scrollTop;
   // 옆으로 많이 움직였으면 새로 보이는 클립·눈금을 그림
@@ -1855,7 +1942,7 @@ $('#tZoom').value = ppsToZ(pps);
 // ───────────────────────── 편집 동작 ─────────────────────────
 function splitAt() {
   let targets = selClips().filter(c => time > c.start + 1e-3 && time < clipEnd(c) - 1e-3);
-  if (!selection.length) targets = project.clips.filter(c => { const tr = trackById(c.track); return tr && tr.main && time > c.start + 1e-3 && time < clipEnd(c) - 1e-3; });
+  if (!selection.length) targets = project.clips.filter(c => { const tr = trackById(c.track); return tr && tr.main && !tr.locked && time > c.start + 1e-3 && time < clipEnd(c) - 1e-3; });
   if (!targets.length) { toast('재생 위치에 자를 클립이 없어요 (클립을 선택하거나 메인 영상 위에서)'); return; }
   const before = snapshot();
   const newSel = [];
@@ -2063,11 +2150,11 @@ function fitSel(mode) {
 const rippleOn = () => localStorage.getItem('ripple') !== '0';
 function changeLenWithRipple(c, fn, quiet) {
   const tr = trackById(c.track) || {}, oldEnd = clipEnd(c);
-  const later = (tr.main && rippleOn()) ? project.clips.filter(x => x !== c && x.start >= oldEnd - 1e-4 && !(trackById(x.track) || {}).main).map(x => [x, x.start]) : [];
+  const later = (tr.main && rippleOn()) ? project.clips.filter(x => x !== c && x.start >= oldEnd - 1e-4 && !(trackById(x.track) || {}).main && !isLocked(x)).map(x => [x, x.start]) : [];
   const laterMain = (tr.main && rippleOn() && !tr.magnet) ? clipsOn(tr.id).filter(x => x !== c && x.start >= oldEnd - 1e-4).map(x => [x, x.start]) : [];
   // 클립 「안쪽」에서 시작하는 자막은 빨라진/느려진 비율대로 시작·길이를 맞춤 (소리 클립은 그대로)
   const c0 = c.start, oldDur = c.dur;
-  const inside = (tr.main && rippleOn()) ? project.clips.filter(x => x !== c && x.type === 'text' && !(trackById(x.track) || {}).main && x.start >= c0 - 1e-4 && x.start < oldEnd - 1e-4).map(x => [x, x.start, x.dur]) : [];
+  const inside = (tr.main && rippleOn()) ? project.clips.filter(x => x !== c && x.type === 'text' && !(trackById(x.track) || {}).main && !isLocked(x) && x.start >= c0 - 1e-4 && x.start < oldEnd - 1e-4).map(x => [x, x.start, x.dur]) : [];
   fn();
   const ratio = c.dur / oldDur, delta = clipEnd(c) - oldEnd;
   for (const [x, s0, d0] of inside) {
@@ -3949,6 +4036,7 @@ async function exportVideo(out, opt, setP) {
     if (!inputIdx.has(p)) { inputIdx.set(p, inputs.length); inputs.push(p); }
     const i = inputIdx.get(p), sp = c.speed || 1, srcLen = c.dur * sp;
     const f = [`atrim=start=${c.in.toFixed(4)}:end=${(c.in + srcLen).toFixed(4)}`, 'asetpts=PTS-STARTPTS', ...atempoChain(sp), volumeFilter(c)];
+    if ((tr.volume ?? 1) !== 1) f.push(`volume=${(+tr.volume).toFixed(3)}`);   // 줄 볼륨
     if (c.fadeIn) f.push(`afade=t=in:st=0:d=${c.fadeIn}`);
     if (c.fadeOut) f.push(`afade=t=out:st=${Math.max(0, c.dur - c.fadeOut).toFixed(3)}:d=${c.fadeOut}`);
     f.push('aformat=sample_rates=48000:channel_layouts=stereo');
@@ -4107,15 +4195,39 @@ $('#btnDevtools').onclick = () => ipcRenderer.send('toggle-devtools');
 window.addEventListener('mousedown', (e) => {
   if (!e.target.closest('#menuPop') && !e.target.closest('#btnMenu')) menuPop.classList.add('hidden');
   if (!e.target.closest('#trackMenu')) trackMenu.classList.add('hidden');
+  if (!e.target.closest('#trackVol')) { const p = $('#trackVol'); if (p) p.remove(); }
 });
+// 줄 볼륨: 그 줄의 소리 전부에 곱함 (0~200%). 음소거는 따로 — 볼륨을 기억한 채 끄고 켬
+function openTrackVol(tr, anchor) {
+  const old = $('#trackVol'); if (old) old.remove();
+  const pop = document.createElement('div'); pop.id = 'trackVol';
+  const pct = () => Math.round((tr.volume ?? 1) * 100);
+  pop.innerHTML = `<div class="tv-h"><span>${escapeHtml(tr.name)} · 줄 볼륨</span><b>${pct()}%</b></div>
+    <input type="range" min="0" max="200" step="1" value="${pct()}">
+    <div class="tv-b"><button data-v="mute">${tr.muted ? '소리 켜기' : '음소거'}</button><button data-v="reset">100%로</button></div>`;
+  document.body.appendChild(pop);
+  const r = anchor.getBoundingClientRect();
+  pop.style.left = Math.min(r.right + 6, innerWidth - 230) + 'px';
+  pop.style.top = Math.max(6, Math.min(r.top - 8, innerHeight - pop.offsetHeight - 6)) + 'px';
+  const rg = pop.querySelector('input'), lb = pop.querySelector('b');
+  let before = null;
+  const set = (v) => { if (!before) before = snapshot(); if (v === 100) delete tr.volume; else tr.volume = v / 100; lb.textContent = v + '%'; rg.value = v; requestDraw(); };
+  const done = () => { if (before) { commit(before); before = null; renderTimeline(); } };
+  rg.addEventListener('keydown', (e) => e.stopPropagation());
+  rg.oninput = () => set(+rg.value);
+  rg.onchange = done;
+  pop.querySelector('[data-v="reset"]').onclick = () => { set(100); done(); };
+  pop.querySelector('[data-v="mute"]').onclick = (e) => { const s = snapshot(); tr.muted = !tr.muted; commit(s); e.target.textContent = tr.muted ? '소리 켜기' : '음소거'; renderTimeline(); requestDraw(); };
+}
 function openTrackMenu(tr, anchor) {
   const r = anchor.getBoundingClientRect();
-  trackMenu.innerHTML = `<button data-m="rename">이름 바꾸기</button>${tr.main ? '' : '<button data-m="del">트랙 지우기</button>'}`;
+  trackMenu.innerHTML = `<button data-m="rename">이름 바꾸기</button>${trackKind(tr) !== 'text' ? '<button data-m="vol">줄 볼륨…</button>' : ''}${tr.main ? '' : '<button data-m="del">트랙 지우기</button>'}`;
   trackMenu.style.left = r.right + 4 + 'px'; trackMenu.style.top = Math.min(r.top, innerHeight - 90) + 'px';
   trackMenu.classList.remove('hidden');
   trackMenu.querySelectorAll('button').forEach(b => b.onclick = async () => {
     trackMenu.classList.add('hidden');
     if (b.dataset.m === 'rename') { const n = await prompt2('트랙 이름', tr.name); if (n) { const s = snapshot(); tr.name = n; commit(s); renderTimeline(); } }
+    if (b.dataset.m === 'vol') openTrackVol(tr, anchor);
     if (b.dataset.m === 'del') {
       if (clipsOn(tr.id).length && !confirm('이 트랙의 클립도 함께 지워요. 계속할까요?')) return;
       const s = snapshot();
@@ -4135,6 +4247,25 @@ $('#tSnapBtn').onclick = () => { const cb = $('#tSnap'); cb.checked = !cb.checke
 // 확대
 const zoomBy = (f) => { const z = $('#tZoom'); const r = tlScroll.getBoundingClientRect(); const mid = (tlScroll.scrollLeft + r.width / 2) / pps; pps = clamp(pps * f, ZMIN, ZMAX); z.value = ppsToZ(pps); renderTimeline(); tlScroll.scrollLeft = mid * pps - r.width / 2; };
 $('#tZoomIn').onclick = () => zoomBy(zoomStep()); $('#tZoomOut').onclick = () => zoomBy(1 / zoomStep());
+// 한 화면에 다 들어오게 (Shift+Z) — 맨 끝 클립까지 화면 너비에 맞추고 스크롤은 맨 왼쪽으로
+function zoomFit() {
+  const d = R.projectDuration(project); if (!(d > 0)) return;
+  const w = tlScroll.clientWidth - 40;                 // 오른쪽 끝에 조금 여유
+  pps = clamp(w / d, ZMIN, ZMAX); $('#tZoom').value = ppsToZ(pps); renderTimeline();
+  tlScroll.scrollLeft = 0;
+}
+// 아래 스크롤바를 맨 왼쪽(PageUp) / 맨 오른쪽(PageDown)으로 — 맨 오른쪽 = 영상 끝이 화면 오른쪽에 오게 (재생선은 그대로)
+function scrollTlEdge(right) {
+  tlScroll.scrollLeft = right ? Math.max(0, R.projectDuration(project) * pps - tlScroll.clientWidth + 80) : 0;
+}
+// 재생선을 처음 / 끝으로 보내고 화면도 거기로 (Ctrl+PageUp / Ctrl+PageDown)
+function seekEdge(end) {
+  if (player.playing) player.pause();
+  const t = end ? R.projectDuration(project) : 0; seek(t);
+  const x = t * pps, w = tlScroll.clientWidth;
+  if (x < tlScroll.scrollLeft + 20 || x > tlScroll.scrollLeft + w - 20) scrollTlEdge(end);
+}
+$('#tZoomFit').onclick = zoomFit;
 // 전체 화면 미리보기
 $('#btnSnap').onclick = saveSnapshot;
 $('#btnFull').onclick = () => { const w = $('#stageWrap'); document.fullscreenElement ? document.exitFullscreen() : w.requestFullscreen(); };
@@ -4170,6 +4301,13 @@ window.addEventListener('keydown', (e) => {
   if (runShortcut(e)) return;                       // 바꿀 수 있는 단축키 (keys.js — 자판 위치로 판단)
   const k = e.key.toLowerCase();
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat && !spaceDown) { spaceDown = true; spaceDragged = false; document.body.classList.add('space-pan'); } }
+  else if (e.altKey && !e.ctrlKey && (k === 'arrowleft' || k === 'arrowright') && selClips().length) {   // Alt+← → = 고른 클립의 맨 앞·맨 끝으로 재생선
+    e.preventDefault(); if (player.playing) player.pause();
+    const cs = selClips(), t = k === 'arrowleft' ? Math.min(...cs.map(c => c.start)) : Math.max(...cs.map(clipEnd));
+    seek(t);
+    const x = t * pps, w = tlScroll.clientWidth;
+    if (x < tlScroll.scrollLeft + 20 || x > tlScroll.scrollLeft + w - 20) tlScroll.scrollLeft = Math.max(0, x - w / 2);
+  }
   else if (k.startsWith('arrow') && nudgeTargets().length) { e.preventDefault(); nudgeSel(k, setting(e.shiftKey ? 'nudge10' : e.ctrlKey ? 'nudge5' : 'nudge1')); }
   else if (k === 'arrowleft') { e.preventDefault(); seek(time - (e.shiftKey ? 1 : frame())); }
   else if (k === 'arrowright') { e.preventDefault(); seek(time + (e.shiftKey ? 1 : frame())); }

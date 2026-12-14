@@ -429,14 +429,14 @@ function pullToPlayhead() {
   if (homeOpen || !project) return;
   const F = 1 / fps(), t = time, total = R.projectDuration(project);
   const tplClip = (c) => isTemplateClip(c, total) || (trackById(c.track) || {}).name === '템플릿';
-  const right = project.clips.filter(c => c.start >= t - 1e-4 && !tplClip(c));
+  const right = project.clips.filter(c => c.start >= t - 1e-4 && !tplClip(c) && !isLocked(c));
   if (!right.length) { toast('흰 막대 오른쪽에 요소가 없어요'); return; }
   let d = Math.min(...right.map(c => c.start)) - t;
   if (d < 1e-4) { toast('가장 가까운 요소가 이미 흰 막대에 붙어 있어요'); return; }
   // 막대를 가로지르는 클립과 겹치지 않게
   let limit = Infinity, blocker = null, blockClip = null;
   for (const tr of project.tracks) {
-    const across = project.clips.filter(c => c.track === tr.id && !tplClip(c) && c.start < t - 1e-4 && c.start + c.dur > t + 1e-4);
+    const across = project.clips.filter(c => c.track === tr.id && !tplClip(c) && !isLocked(c) && c.start < t - 1e-4 && c.start + c.dur > t + 1e-4);
     const after = right.filter(c => c.track === tr.id);
     if (!across.length || !after.length) continue;
     const room = Math.min(...after.map(c => c.start)) - Math.max(...across.map(c => c.start + c.dur));
@@ -455,3 +455,17 @@ function pullToPlayhead() {
   if (limit >= d) toast(`오른쪽 요소 ${right.length}개를 ${d.toFixed(2)}초 당겼어요`, 2500);
 }
 // G 키는 keys.js 단축키 표에서 처리
+
+// 흰 막대 오른쪽(막대에서 시작하는 것 포함) 요소를 전부 1초 뒤로 — H 키
+function pushFromPlayhead(by = 1) {
+  if (homeOpen || !project) return;
+  const t = time, total = R.projectDuration(project);
+  const tplClip = (c) => isTemplateClip(c, total) || (trackById(c.track) || {}).name === '템플릿';
+  const right = project.clips.filter(c => c.start >= t - 1e-4 && !tplClip(c) && !isLocked(c));
+  if (!right.length) { toast('흰 막대 오른쪽에 요소가 없어요'); return; }
+  const before = snapshot();
+  for (const c of right) c.start = +(c.start + by).toFixed(6);
+  ctlSource = null; commit(before);
+  renderTimeline(); renderInspector(); requestDraw();
+  toast(`오른쪽 요소 ${right.length}개를 ${by}초 밀었어요`, 2000);
+}

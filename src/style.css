@@ -163,11 +163,12 @@ textarea.txt { width: 100%; height: 76px; resize: vertical; font-size: 14px; bac
 #timeline { display: flex; flex-direction: column; background: #1a1a1c; }
 #tlTools { height: 38px; flex: none; display: flex; align-items: center; gap: 3px; padding: 0 10px; border-bottom: 1px solid var(--line); }
 #tZoom { width: 110px; }
-#tlBody { flex: 1; display: flex; min-height: 0; }
-#tlHeads { width: 112px; flex: none; border-right: 1px solid var(--line); padding-top: 26px; overflow: hidden; }
+#tlBody { flex: 1; display: flex; min-height: 0; position: relative; }
+#tlHeads { width: 126px; flex: none; border-right: 1px solid var(--line); padding-top: 26px; overflow: hidden; }
 .thead { border-bottom: 1px solid transparent; display: flex; align-items: center; gap: 1px; padding: 0 6px; color: #9b9ba1; position: relative; }
 .thead .ty { width: 16px; height: 16px; margin-right: 4px; color: #77777d; }
-.thead .nm { position: absolute; left: 0; right: 0; top: 1px; padding-left: 8px; font-size: 9px; color: #6a6a70; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.thead:not(.short) { padding-top: 15px; }   /* 위쪽 한 줄 = 이름, 아래 = 아이콘 */
+.thead .nm { position: absolute; left: 0; right: 0; top: 6px; padding-left: 9px; font-size: 11px; line-height: 14px; color: #a8a8ae; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .thead.short .nm { display: none; }
 .thead button { padding: 3px; background: none; color: #9b9ba1; border-radius: 3px; }
 .thead button .ic { width: 15px; height: 15px; }
@@ -537,3 +538,9 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .thead.locked { background: rgba(255,255,255,.06); }
 .thead button.lk:not(.on) { opacity: .55; }
 .thead button.lk:not(.on):hover { opacity: 1; }
+
+/* 줄 머리 맨 위 모서리: + 줄 추가 */
+#tlAddTrack { position: absolute; left: 0; top: 0; width: 126px; height: 26px; box-sizing: border-box; padding: 3px 6px; z-index: 6; background: #1a1a1c; border-right: 1px solid var(--line); }
+#tlAddTrack button { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; gap: 4px; background: #262629; border: 1px dashed #3a3a40; border-radius: 4px; color: #a8a8ae; font-size: 11px; padding: 0; }
+#tlAddTrack button:hover { color: #fff; border-color: #55555c; background: #2c2c30; }
+#tlAddTrack .ic { width: 12px; height: 12px; }

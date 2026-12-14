@@ -4237,6 +4237,29 @@ function openTrackMenu(tr, anchor) {
     }
   });
 }
+// 맨 위 모서리 「+ 줄 추가」: 글자 = 템플릿 바로 아래 · 영상 = 메인 영상 바로 위 · 오디오 = 맨 아래
+function addTrack(kind) {
+  const b = snapshot(), trs = project.tracks;
+  const name = kind === 'audio' ? '오디오' : kind === 'text' ? '글자' : '영상';
+  const nt = { id: 'tr' + uid(), name };
+  let at;
+  if (kind === 'audio') at = trs.length;
+  else if (kind === 'video') { at = trs.findIndex(t => t.main); if (at < 0) at = 0; }
+  else {   // 맨 위 템플릿 줄들 바로 아래
+    const total = R.projectDuration(project);
+    const isTpl = (t) => { if (t.main) return false; const cs = clipsOn(t.id); return t.name === '템플릿' || (cs.length > 0 && cs.every(c => isTemplateClip(c, total))); };
+    at = 0; while (at < trs.length && isTpl(trs[at])) at++;
+  }
+  trs.splice(at, 0, nt);
+  commit(b); renderTimeline();
+  const row = tlRows.querySelector(`.trow[data-track="${nt.id}"]`);
+  if (row) { const r = row.getBoundingClientRect(), sr = tlScroll.getBoundingClientRect(); if (r.top < sr.top + 26 || r.bottom > sr.bottom) { tlScroll.scrollTop += r.top - sr.top - 60; tlHeads.scrollTop = tlScroll.scrollTop; } }
+  toast(`「${name}」 줄을 만들었어요`, 1500);
+}
+$('#tlAddTrack button').onclick = (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  popMenu([['글자 줄', '', true, () => addTrack('text')], ['영상 줄', '', true, () => addTrack('video')], ['오디오 줄', '', true, () => addTrack('audio')]], r.left, r.bottom + 2);
+};
 // 메인 트랙 자석 · 스냅
 function updateMagnetBtn() { const mt = project.tracks.find(t => t.main); $('#tMagnet').classList.toggle('on', !!(mt && mt.magnet)); }
 $('#tMagnet').onclick = () => { const mt = project.tracks.find(t => t.main); if (!mt) return; const b = snapshot(); mt.magnet = !mt.magnet; compactMain(); commit(b); renderTimeline(); requestDraw(); toast(mt.magnet ? '메인 트랙 자석 켬' : '메인 트랙 자석 끔'); };

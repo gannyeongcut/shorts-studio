@@ -114,9 +114,9 @@ body { display: grid; grid-template-rows: 34px minmax(0,1fr) 5px var(--tl-h); gr
 .tp-mid { display: flex; gap: 6px; align-items: center; }
 .tp-mid .play .ic { width: 22px; height: 22px; }
 .tp-right { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
-.rate { font-size: 10px; color: #cfcfd3; background: none; border: 1px solid #4a4a4f; border-radius: 3px; padding: 0 5px; height: 16px; line-height: 14px; cursor: pointer; }
+.rate { font: inherit; font-size: 10px; color: #cfcfd3; background: none; border: 1px solid #4a4a4f; border-radius: 3px; padding: 0 4px; min-width: 34px; text-align: center; cursor: pointer; }
 .rate:hover { border-color: #7a7a80; }
-.rate.on { border-color: #3a8dff; color: #7fb6ff; }
+.rate.on { color: #7fb6ff; }
 .ratio { font-size: 10px; color: #cfcfd3; border: 1px solid #4a4a4f; border-radius: 3px; padding: 0 4px; }
 .badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; }
 .badge.ok { background: var(--accent-dk); color: var(--accent); }

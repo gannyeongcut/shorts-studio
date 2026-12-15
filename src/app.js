@@ -3509,11 +3509,11 @@ async function runHeadlessExport(a) {
     if (missing.length) log('없는 파일(검게 나옴): ' + missing.join(', '));
     let lastLog = 0;
     const cliRate = a.fps === 'auto' ? (await sourceRate()).rate : (a.fps || root.fps || 30);
-    const r = await exportVideo(a.exportOut, { scale: a.res || 1, fps: cliRate, crf: a.crf || 18, encoder: a.encoder || 'auto', loudness: !a.noLoud },
+    const r = await exportVideo(a.exportOut, { scale: a.res || 1, fps: cliRate, crf: a.crf || 18, encoder: a.encoder || 'auto', loudness: !a.noLoud, speed: a.speed || 1 },
       (p, msg) => { if (Date.now() - lastLog > 1000) { lastLog = Date.now(); log(Math.round(p * 100) + '% ' + msg); } });
     if (r === 'ok') recordExport(root.name, a.exportOut);
     log(r === 'ok' ? '완료: ' + a.exportOut : '취소됨');
-    done(r === 'ok', { missing, duration: R.projectDuration(root) });
+    done(r === 'ok', { missing, duration: R.projectDuration(root) / (a.speed || 1) });
   } catch (e) { log('실패: ' + (e.message || e)); done(false, { error: String(e.message || e) }); }
 }
 
@@ -3835,7 +3835,8 @@ $('#btnExport').onclick = () => {
   if (!project.clips.length) { toast('타임라인이 비어 있어요'); return; }
   const d = R.projectDuration(project);
   const missing = project.media.filter(m => project.clips.some(c => c.mediaId === m.id) && !fs.existsSync(resolveMediaPath(m)));
-  $('#exWarn').textContent = missing.length ? `찾을 수 없는 파일이 ${missing.length}개 있어요. 그 부분은 검게 나와요.` : (d < 45 || d > 60) ? `지금 길이는 ${d.toFixed(1)}초예요 (45~60초 권장).` : '';
+  exMissing = missing.length;
+  setExSpeed(+localStorage.getItem('exSpeed') || 1);   // 지난번 내보낸 배속
   $('#exProg').classList.add('hidden'); $('#exGo').disabled = false; $('#exCancel').textContent = '닫기';
   $('#exEnc').value = localStorage.getItem('exEnc') || 'auto';
   $('#exRes').value = localStorage.getItem('exRes') || '1'; if (!$('#exRes').value) $('#exRes').value = '1';   // 지난번 내보낸 해상도
@@ -3845,6 +3846,27 @@ $('#btnExport').onclick = () => {
   $('#exportModal').classList.remove('hidden');
   hwEncoder().then(e => { $('#exEncInfo').textContent = e ? `이 PC: ${({ h264_nvenc: 'NVIDIA', h264_qsv: '인텔', h264_amf: 'AMD' })[e]} 그래픽카드 인코더 사용 가능` : '그래픽카드 인코더 없음 — CPU로 만들어요'; });
 };
+// 내보내기 배속: 1~3배. 목록·직접 입력·원하는 길이(초) 셋 중 무엇을 바꿔도 나머지가 따라옴
+let exMissing = 0;
+const EX_SPEED_MIN = 1, EX_SPEED_MAX = 3;
+const exSpeed = () => clamp(+$('#exSpeedN').value || 1, EX_SPEED_MIN, EX_SPEED_MAX);
+function setExSpeed(s, from) {
+  s = clamp(Math.round((+s || 1) * 1000) / 1000, EX_SPEED_MIN, EX_SPEED_MAX);
+  const d = R.projectDuration(project), out = d / s;
+  const opt = [...$('#exSpeed').options].find(o => o.value !== 'custom' && Math.abs(+o.value - s) < 1e-6);
+  $('#exSpeed').value = opt ? opt.value : 'custom';
+  if (from !== 'n') $('#exSpeedN').value = String(+s.toFixed(3));
+  if (from !== 'len') $('#exLenN').value = out.toFixed(1);
+  const cut = d - out;
+  $('#exLen').innerHTML = s === 1 ? `영상 길이 ${d.toFixed(1)}초` : `${d.toFixed(1)}초 → <span class="${out > 60 ? 'over' : 'hl'}">${out.toFixed(1)}초</span> (${cut.toFixed(1)}초 짧아짐)`;
+  $('#exWarn').textContent = exMissing ? `찾을 수 없는 파일이 ${exMissing}개 있어요. 그 부분은 검게 나와요.` : (out < 45 || out > 60) ? `${s === 1 ? '지금' : '배속한 뒤'} 길이는 ${out.toFixed(1)}초예요 (45~60초 권장).` : '';
+}
+$('#exSpeed').onchange = () => { if ($('#exSpeed').value === 'custom') { $('#exSpeedN').focus(); $('#exSpeedN').select(); } else setExSpeed(+$('#exSpeed').value); };
+$('#exSpeedN').oninput = () => { const v = +$('#exSpeedN').value; if (v >= EX_SPEED_MIN && v <= EX_SPEED_MAX) setExSpeed(v, 'n'); };
+$('#exSpeedN').onchange = () => setExSpeed(+$('#exSpeedN').value || 1);
+$('#exLenN').oninput = () => { const v = +$('#exLenN').value, d = R.projectDuration(project); if (v > 0) setExSpeed(d / v, 'len'); };
+$('#exLenN').onchange = () => setExSpeed(exSpeed());
+for (const id of ['#exSpeedN', '#exLenN']) $(id).addEventListener('keydown', (e) => e.stopPropagation());
 $('#exCancel').onclick = () => { if (exporting) { exportCancel && exportCancel(); } else $('#exportModal').classList.add('hidden'); };
 // 프로젝트 이름별 마지막 내보낸 폴더 — 창 없이 내보내기(--export, 설정 폴더가 임시)도 진짜 설정 폴더에 남김
 const exportsFile = () => path.join(PATHS.cli && PATHS.cli.exportIn ? path.join(process.env.APPDATA || os.homedir(), 'ShortsStudio') : PATHS.userData, 'exports.json');
@@ -3903,13 +3925,14 @@ $('#exGo').onclick = async () => {
     localStorage.setItem('exRes', $('#exRes').value);
     localStorage.setItem('exLoud', $('#exLoud').checked ? '1' : '0');
     localStorage.setItem('exFps', $('#exFps').value);
+    const exSp = exSpeed(); localStorage.setItem('exSpeed', String(exSp));
     const exRate = $('#exFps').value === 'auto' ? await fillFpsAuto() : $('#exFps').value;
-    const res = await exportVideo(out, { scale: +$('#exRes').value, fps: exRate, crf: +$('#exQ').value, encoder: $('#exEnc').value, loudness: $('#exLoud').checked }, setP);
+    const res = await exportVideo(out, { scale: +$('#exRes').value, fps: exRate, crf: +$('#exQ').value, encoder: $('#exEnc').value, loudness: $('#exLoud').checked, speed: exSp }, setP);
     if (res === 'cancel') { setP(0, '취소했어요'); }
     else {
       setP(1, '완료! ' + out); recordExport(root.name, out);
       $('#exportModal').classList.add('hidden');
-      showExportDone(out, { took: (performance.now() - exT0) / 1000, w: Math.round(project.width * +$('#exRes').value), h: Math.round(project.height * +$('#exRes').value), fps: exRate, dur: R.projectDuration(root) });
+      showExportDone(out, { took: (performance.now() - exT0) / 1000, w: Math.round(project.width * +$('#exRes').value), h: Math.round(project.height * +$('#exRes').value), fps: exRate, dur: R.projectDuration(root) / exSp });
     }
   } catch (e) {
     console.error(e); setP(0, '실패: ' + (e.message || e));
@@ -4088,7 +4111,8 @@ async function exportVideo(out, opt, setP) {
   const W = Math.round(project.width * opt.scale / 2) * 2, H = Math.round(project.height * opt.scale / 2) * 2;
   const RATE = String(opt.fps || 30), F = rateNum(RATE);   // RATE = ffmpeg에 줄 정확한 값(예: 24000/1001), F = 계산용 숫자
   const total = R.projectDuration(project);
-  const nFrames = Math.max(1, Math.round(total * F));
+  const SP = clamp(+opt.speed || 1, 0.25, 4), outTotal = total / SP;   // 배속해서 내보내기: 화면은 SP배 간격으로 뽑고, 소리는 음 높이 그대로 빠르게
+  const nFrames = Math.max(1, Math.round(outTotal * F));
   let cancelled = false; const procs = new Set();
   exportCancel = () => { cancelled = true; for (const p of procs) try { p.kill(); } catch { } };
   await ensureAllFonts();
@@ -4121,15 +4145,15 @@ async function exportVideo(out, opt, setP) {
   }
   let args;
   if (labels.length) {
-    const script = parts.join(';\n') + `;\n${labels.join('')}amix=inputs=${labels.length}:normalize=0:dropout_transition=0,apad,atrim=end=${total.toFixed(4)}[aout]`;
+    const script = parts.join(';\n') + `;\n${labels.join('')}amix=inputs=${labels.length}:normalize=0:dropout_transition=0,apad,atrim=end=${total.toFixed(4)}${atempoChain(SP).map(x => ',' + x).join('')}[aout]`;
     const sf = path.join(tmpDir, 'filter.txt'); fs.writeFileSync(sf, script);
     args = ['-hide_banner', '-loglevel', 'error', '-y'];
     for (const p of inputs) args.push('-i', p);
     // ffmpeg 7.1+ 은 -/filter_complex(파일에서 읽기), 옛 판은 -filter_complex_script. 9.0 에서 옛 옵션이 없어져 내보내기 실패(2026-12-16)
-    args.push('-/filter_complex', sf, '-map', '[aout]', '-t', total.toFixed(4), '-ar', '48000', '-ac', '2', wav);
+    args.push('-/filter_complex', sf, '-map', '[aout]', '-t', outTotal.toFixed(4), '-ar', '48000', '-ac', '2', wav);
     if (process.env.SHORTS_TEST) console.log('AUDIO_SCRIPT ' + script.replace(/\n/g, ' '));
   } else {
-    args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo`, '-t', total.toFixed(4), wav];
+    args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo`, '-t', outTotal.toFixed(4), wav];
   }
   let ra = await run(args, { onProc: p => procs.add(p) });
   if (ra.code !== 0 && !cancelled && args.includes('-/filter_complex') && /Unrecognized option|Option not found/i.test(ra.stderr)) {
@@ -4181,7 +4205,7 @@ async function exportVideo(out, opt, setP) {
     const pnow = () => performance.now();
     for (let n = 0; n < nFrames; n++) {
       if (cancelled) break;
-      const t = n / F;
+      const t = n / F * SP;
       let q0 = pnow();
       // 필요한 디코더 열고 끝난 것 닫기
       const sources = new Map();

@@ -12,7 +12,7 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 //   ShortsStudio.exe "x.ssp"                 = 그 프로젝트 열기 (켜져 있으면 켜진 창에서)
 //   ShortsStudio.exe --open "x.ssp"          = 같음. 같은 .ssp 를 다시 넘기면 그 프로젝트를 새 내용으로 바꿔서 엶
 //   ShortsStudio.exe --new ["이름"]          = 새 프로젝트
-//   ShortsStudio.exe --export "x.ssp" "y.mp4" [--encoder auto|cpu] [--no-loudnorm] [--fps 30] [--res 1|0.6667] [--crf 18]
+//   ShortsStudio.exe --export "x.ssp" "y.mp4" [--encoder auto|cpu] [--no-loudnorm] [--fps 30] [--res 1|0.6667] [--speed 1.25] [--crf 18]
 //                                            = 창 없이 내보내기만 하고 끝 (결과: y.mp4.result.json, 끝 코드 0/1)
 function parseCli(argv) {
   const a = {}, rest = [];
@@ -28,6 +28,7 @@ function parseCli(argv) {
     else if (s === '--no-loudnorm') a.noLoud = true;
     else if (s === '--fps') { const v = argv[++i]; a.fps = v === 'auto' ? 'auto' : +v; }
     else if (s === '--res') a.res = +argv[++i];
+    else if (s === '--speed') a.speed = +argv[++i];
     else if (s === '--crf') a.crf = +argv[++i];
     else if (/\.ssp$/i.test(s) && !s.startsWith('-')) rest.push(s);
     else if (!s.startsWith('-') && s !== '.' && !fs.existsSync(s)) a._plain = s;   // 순서가 바뀌어 떨어진 「새 이름」

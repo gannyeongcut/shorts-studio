@@ -577,3 +577,22 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 #fontPop .fp-i.hi mark { color: #fff; text-decoration: underline; }
 #fontPop .fp-none { padding: 10px 8px; color: #8a8a90; }
 #fontPop .fp-h { font-size: 10px; color: #77777d; padding: 4px 6px 0; flex: none; }
+/* ── 마스크 칸 (캡컷식) ── */
+.mk-head { margin: 10px 0 6px; }
+.mk-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; }
+.mk-chip { display: inline-flex; align-items: center; gap: 6px; background: #303035; border: 1px solid transparent; border-radius: 13px; padding: 4px 11px; color: #cfcfd3; font: inherit; font-size: 12px; cursor: pointer; }
+.mk-chip.on { background: #3d3d44; color: #fff; border-color: #55555d; }
+.mk-x { color: #999; font-size: 13px; line-height: 1; padding: 0 1px; }
+.mk-x:hover { color: #ff7a85; }
+.mk-add { width: 22px; height: 22px; border-radius: 50%; background: #2c2c30; color: #bbb; border: 0; font-size: 15px; line-height: 1; cursor: pointer; }
+.mk-add:hover { background: #3a3a40; color: #fff; }
+.mk-shapes { display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 8px; margin-bottom: 6px; }
+.mk-sh { display: flex; flex-direction: column; align-items: center; gap: 5px; background: none; border: 0; padding: 0; color: #9a9aa0; font: inherit; font-size: 11px; cursor: pointer; }
+.mk-ib { width: 100%; aspect-ratio: 1; max-width: 58px; border-radius: 8px; background: #2c2c30; border: 2px solid transparent; display: flex; align-items: center; justify-content: center; }
+.mk-ib svg { width: 62%; height: 62%; fill: none; stroke: #ddd; stroke-width: 1.5; }
+.mk-sh:hover .mk-ib { background: #36363b; }
+.mk-sh.on .mk-ib { border-color: var(--accent); }
+.mk-sh.on { color: #fff; }
+.mk-n { white-space: nowrap; }
+.mk-link { background: none; border: 0; color: #777; cursor: pointer; padding: 0 2px; font-size: 12px; }
+.mk-link.on { color: var(--accent); }

@@ -4122,12 +4122,17 @@ async function exportVideo(out, opt, setP) {
     const sf = path.join(tmpDir, 'filter.txt'); fs.writeFileSync(sf, script);
     args = ['-hide_banner', '-loglevel', 'error', '-y'];
     for (const p of inputs) args.push('-i', p);
-    args.push('-filter_complex_script', sf, '-map', '[aout]', '-t', total.toFixed(4), '-ar', '48000', '-ac', '2', wav);
+    // ffmpeg 7.1+ 은 -/filter_complex(파일에서 읽기), 옛 판은 -filter_complex_script. 9.0 에서 옛 옵션이 없어져 내보내기 실패(2026-12-16)
+    args.push('-/filter_complex', sf, '-map', '[aout]', '-t', total.toFixed(4), '-ar', '48000', '-ac', '2', wav);
     if (process.env.SHORTS_TEST) console.log('AUDIO_SCRIPT ' + script.replace(/\n/g, ' '));
   } else {
     args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo`, '-t', total.toFixed(4), wav];
   }
-  const ra = await run(args, { onProc: p => procs.add(p) });
+  let ra = await run(args, { onProc: p => procs.add(p) });
+  if (ra.code !== 0 && !cancelled && args.includes('-/filter_complex') && /Unrecognized option|Option not found/i.test(ra.stderr)) {
+    args[args.indexOf('-/filter_complex')] = '-filter_complex_script';   // 옛 ffmpeg
+    ra = await run(args, { onProc: p => procs.add(p) });
+  }
   const rmTmp = () => { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { } };
   if (cancelled) { rmTmp(); return 'cancel'; }
   if (ra.code !== 0) { rmTmp(); throw new Error('소리 합치기 실패: ' + ra.stderr.slice(-300)); }

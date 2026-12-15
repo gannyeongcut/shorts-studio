@@ -51,6 +51,18 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const fps = () => project.fps || 30;
 const frame = () => 1 / fps();
+// 멈춰 있고 재생선이 「고른 클립의 끝」에 딱 붙어 있으면 그 클립의 마지막 보이는 프레임을 기준으로 보여 주고 키프레임도 거기 넣음
+// (클립은 끝 시각 바로 앞 프레임까지만 보이므로, 끝에 대면 아무것도 안 보이던 불편)
+function T() {
+  if (typeof player === 'undefined' || player.playing || !selection.length) return time;
+  const f = frame();
+  for (const id of selection) {
+    const c = clipById(id); if (!c || c.type === 'audio' || (trackById(c.track) || {}).locked) continue;
+    const e = c.start + c.dur;
+    if (Math.abs(time - e) < f / 2) return Math.max(c.start, e - f);
+  }
+  return time;
+}
 
 function newProject() {
   return {
@@ -998,14 +1010,14 @@ const player = {
       if (!near) continue;
       keep.add(c.id);
       const e = this.get(c); if (!e) continue;
-      const active = R.isActive(c, time);
+      const active = R.isActive(c, T());
       const tr = trackById(c.track) || {};
-      const want = c.in + (time - c.start) * (c.speed || 1);
+      const want = c.in + (T() - c.start) * (c.speed || 1);
       const gn = e.aud ? e.aud.gain : e.gain;
       if (e.aud && e.gain) e.gain.gain.value = 0;
       if (gn) {
-        let g = (c.muted || c.noAudio || tr.muted || c._muted) ? 0 : R.volumeAt(c, time) * (tr.volume ?? 1);
-        const lt = time - c.start;
+        let g = (c.muted || c.noAudio || tr.muted || c._muted) ? 0 : R.volumeAt(c, T()) * (tr.volume ?? 1);
+        const lt = T() - c.start;
         if (c.fadeIn && lt < c.fadeIn) g *= lt / c.fadeIn;
         if (c.fadeOut && c.dur - lt < c.fadeOut) g *= Math.max(0, (c.dur - lt) / c.fadeOut);
         gn.gain.value = g;
@@ -1083,7 +1095,7 @@ function loop() {
   if (needDraw) {
     needDraw = false;
     player.sync(false);
-    R.renderFrame(sctx, project, time, sourceFor, { scale: PREVIEW_SCALE });
+    R.renderFrame(sctx, project, T(), sourceFor, { scale: PREVIEW_SCALE });
     drawOverlay();
     if (time !== lastUiTime) { updatePlayheadUI(); lastUiTime = time; }
   }
@@ -1108,8 +1120,8 @@ function stageRectIn() {
 const toView = (sr, px, py) => [sr.ox + px / project.width * sr.w, sr.oy + py / project.height * sr.h];
 // 선택한 클립 상자의 꼭짓점·손잡이 (화면 좌표)
 function selGeom(c) {
-  if (!c || !R.isActive(c, time) || c.type === 'audio') return null;
-  const tf = R.transformAt(c, time), b = clipBox(c, tf); if (!b) return null;
+  if (!c || !R.isActive(c, T()) || c.type === 'audio') return null;
+  const tf = R.transformAt(c, T()), b = clipBox(c, tf); if (!b) return null;
   const sr = stageRectIn(), a = tf.rot * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
   const pt = (lx, ly) => toView(sr, b.cx + lx * cos - ly * sin, b.cy + lx * sin + ly * cos);
   const hw = b.w / 2, hh = b.h / 2;
@@ -1130,7 +1142,7 @@ function drawLoading() {
     if (!player.playing && ((e.still && !e.wait) || lastStill.get(c.track))) return false;
     return e.el.readyState < 2;
   };
-  const waiting = R.leafClips(project).some(c => c.type === 'video' && R.isActive(c, time) && !c._hidden && !(trackById(c.track) || {}).hidden && blank(c));
+  const waiting = R.leafClips(project).some(c => c.type === 'video' && R.isActive(c, T()) && !c._hidden && !(trackById(c.track) || {}).hidden && blank(c));
   if (!waiting) { loadingSince = 0; return; }
   const now = performance.now();
   if (!loadingSince) loadingSince = now;
@@ -1231,7 +1243,7 @@ function stagePoint(e) {
   return [(e.clientX - sr.wr.left - sr.ox) / sr.w * project.width, (e.clientY - sr.wr.top - sr.oy) / sr.h * project.height];
 }
 function insideBox(c, px, py) {
-  const tf = R.transformAt(c, time), b = clipBox(c, tf); if (!b) return false;
+  const tf = R.transformAt(c, T()), b = clipBox(c, tf); if (!b) return false;
   const a = -tf.rot * Math.PI / 180, dx = px - b.cx, dy = py - b.cy;
   const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
   return Math.abs(lx) <= b.w / 2 && Math.abs(ly) <= b.h / 2;
@@ -1240,7 +1252,7 @@ function insideBox(c, px, py) {
 const alphaCanvases = new Map();
 function opaqueAt(c, px, py) {
   if (c.type !== 'compound' && c.type !== 'image') return true;
-  const tf = R.transformAt(c, time), b = clipBox(c, tf); if (!b) return true;
+  const tf = R.transformAt(c, T()), b = clipBox(c, tf); if (!b) return true;
   const a = -tf.rot * Math.PI / 180, dx = px - b.cx, dy = py - b.cy;
   let lx = (dx * Math.cos(a) - dy * Math.sin(a)) / b.w + 0.5, ly = (dx * Math.sin(a) + dy * Math.cos(a)) / b.h + 0.5;
   if (c.flipX) lx = 1 - lx;
@@ -1258,7 +1270,7 @@ function opaqueAt(c, px, py) {
 function hitTest(px, py) {
   for (const tr of project.tracks) {
     if (tr.hidden) continue;
-    for (const c of project.clips.filter(c => c.track === tr.id && R.isActive(c, time) && c.type !== 'audio')) if (insideBox(c, px, py) && opaqueAt(c, px, py)) return c;
+    for (const c of project.clips.filter(c => c.track === tr.id && R.isActive(c, T()) && c.type !== 'audio')) if (insideBox(c, px, py) && opaqueAt(c, px, py)) return c;
   }
   return null;
 }
@@ -1287,7 +1299,7 @@ overlay.addEventListener('mousedown', (e) => {
   if (!c) { selection = []; renderTimeline(); renderInspector(); requestDraw(); return; }
   if (!selection.includes(c.id)) { selection = [c.id]; revealClip(c); }
   const before = snapshot();
-  const tf0 = R.transformAt(c, time), b0 = clipBox(c, tf0);
+  const tf0 = R.transformAt(c, T()), b0 = clipBox(c, tf0);
   const pos0 = c.kfs && c.kfs.pos ? clone(c.kfs.pos) : null, base0 = { x: c.x || 0, y: c.y || 0 };
   let moved = false, axis = null;   // Shift 누른 채 끌면 처음 움직인 축(x/y)으로만
   const mm = (ev) => {
@@ -1340,7 +1352,7 @@ overlay.addEventListener('dblclick', (e) => {
   if (!c) return;
   if (c.type === 'text') { selection = [c.id]; revealClip(c); setTimeout(() => { const ta = $('#inspector textarea.txt'); if (ta) { ta.focus(); ta.select(); } }, 30); return; }
   if (c.type !== 'compound') return;
-  const tf = R.transformAt(c, time), b = clipBox(c, tf), W = project.width, H = project.height;
+  const tf = R.transformAt(c, T()), b = clipBox(c, tf), W = project.width, H = project.height;
   const a = -tf.rot * Math.PI / 180, dx = px - b.cx, dy = py - b.cy;
   let lx = (dx * Math.cos(a) - dy * Math.sin(a)) / tf.scale, ly = (dx * Math.sin(a) + dy * Math.cos(a)) / tf.scale;
   if (c.flipX) lx = -lx;
@@ -1350,11 +1362,11 @@ overlay.addEventListener('dblclick', (e) => {
 });
 let wheelCommitT = null, wheelBefore = null;
 overlay.addEventListener('wheel', (e) => {
-  const c = selClips().find(c => R.isActive(c, time) && c.type !== 'audio');
+  const c = selClips().find(c => R.isActive(c, T()) && c.type !== 'audio');
   if (!c) return;
   e.preventDefault();
   if (!wheelBefore) wheelBefore = snapshot();
-  const tf = R.transformAt(c, time);
+  const tf = R.transformAt(c, T());
   if (e.shiftKey) setTf(c, { rot: tf.rot + (e.deltaY > 0 ? 1 : -1) });
   else setTf(c, { scale: clamp(tf.scale * (e.deltaY > 0 ? 0.97 : 1.03), 0.02, 30) });
   requestDraw(); refreshInspectorKf();
@@ -1368,14 +1380,14 @@ const GROUP_OF = { scale: 'scale', x: 'pos', y: 'pos', rot: 'rot', opacity: 'opa
 const BASE_OF = { scale: 'scale', rot: 'rot', opacity: 'opacity', volume: 'volume' };
 const kfList = (c, g) => (c.kfs && c.kfs[g]) || [];
 const atKey = (list, lt) => list.find(k => Math.abs(k.t - lt) < frame() / 2);
-const hasKfAt = (c, g) => !!atKey(kfList(c, g), time - c.start);
+const hasKfAt = (c, g) => !!atKey(kfList(c, g), T() - c.start);
 function kfTimes(c, groups) {
   const gs = groups || Object.keys(c.kfs || {});
   return [...new Set(gs.flatMap(g => kfList(c, g).map(k => +k.t.toFixed(4))))].sort((a, b) => a - b);
 }
 function curGroupVal(c, g) {
-  if (g === 'volume') return { v: R.volumeAt(c, time) };
-  const tf = R.transformAt(c, time);
+  if (g === 'volume') return { v: R.volumeAt(c, T()) };
+  const tf = R.transformAt(c, T());
   return g === 'pos' ? { x: tf.x, y: tf.y } : { v: tf[BASE_OF[g]] };
 }
 // 값 바꾸기: 그 값에 키프레임이 있으면 재생 위치의 키프레임을 만들거나 고침, 없으면 기본값을 고침
@@ -1407,7 +1419,7 @@ function setProp(c, props) {
   for (const [g, vals] of Object.entries(groups)) {
     const list = kfList(c, g);
     if (!list.length) { Object.assign(c, vals); continue; }
-    const lt = clamp(time - c.start, 0, c.dur);
+    const lt = clamp(T() - c.start, 0, c.dur);
     let k = atKey(list, lt);
     if (!k) { k = { t: lt, ...curGroupVal(c, g) }; list.push(k); list.sort((a, b) => a.t - b.t); }
     if (g === 'pos') { if ('x' in vals) k.x = vals.x; if ('y' in vals) k.y = vals.y; }
@@ -1416,7 +1428,7 @@ function setProp(c, props) {
 }
 const setTf = setProp;
 function toggleGroupKf(c, g, on) {
-  const lt = time - c.start;
+  const lt = T() - c.start;
   c.kfs = c.kfs || {};
   const list = c.kfs[g] = c.kfs[g] || [];
   const i = list.findIndex(k => Math.abs(k.t - lt) < frame() / 2);
@@ -1432,7 +1444,7 @@ function toggleGroupKf(c, g, on) {
 function toggleKeyframe(c, groups) {
   c = c || selClips()[0];
   if (!c) return;
-  if (!R.isActive(c, time)) { toast('재생 위치를 클립 위로 옮겨 주세요'); return; }
+  if (!R.isActive(c, T())) { toast('재생 위치를 클립 위로 옮겨 주세요'); return; }
   groups = groups || (c.type === 'audio' ? ['volume'] : TF_GROUPS);
   const before = snapshot();
   const allOn = groups.every(g => hasKfAt(c, g));
@@ -2322,7 +2334,7 @@ function compoundCount() {
 function enterCompound(c) {
   if (!c || c.type !== 'compound') return;
   player.pause(); player.resetAll();
-  const t = clamp(time - c.start + (c.in || 0), 0, R.innerDuration(c));
+  const t = clamp(T() - c.start + (c.in || 0), 0, R.innerDuration(c));
   scopePath.push(c.id); applyScope();
   selection = []; time = t;
   renderTimeline(); renderInspector(); requestDraw(); updatePlayheadUI();
@@ -2491,7 +2503,7 @@ function openClipMenu(x, y) {
     '-',
     [cs.every(c => c.muted) ? '소리 켜기' : '소리 끄기', '', cs.some(c => (c.type === 'video' && !c.noAudio) || c.type === 'audio' || c.type === 'compound'), () => { const b = snapshot(); const v = !cs.every(c => c.muted); cs.forEach(c => { if (c.type !== 'text' && c.type !== 'image' && !c.noAudio) c.muted = v; }); commit(b); renderTimeline(); renderInspector(); requestDraw(); }],
     ['화면 꽉 채우기', 'F', has('video') || has('image'), () => fitSel('cover')],
-    ['키프레임 넣기/빼기', 'K', !!(one && one.type !== 'audio' && R.isActive(one, time)) || !!(one && one.type === 'audio'), () => toggleKeyframe(one)],
+    ['키프레임 넣기/빼기', 'K', !!(one && one.type !== 'audio' && R.isActive(one, T())) || !!(one && one.type === 'audio'), () => toggleKeyframe(one)],
     ['영상 속도를 나레이션 길이에 맞추기', '', has('video') && (has('audio') || has('text')) && cs.length >= 2, matchLength]
   ];
   for (const it of items) { const mk = menuKey(it[0]); if (mk !== null) it[1] = mk; }   // 지금 단축키로 표시
@@ -2549,7 +2561,7 @@ function kfNav(c, groups) {
   return `<span class="kfn" data-g="${gs.join(',')}">${kfNavInner(c, gs)}</span>`;
 }
 function kfNavInner(c, gs) {
-  const lt = time - c.start, ts = kfTimes(c, gs);
+  const lt = T() - c.start, ts = kfTimes(c, gs);
   const on = gs.every(g => hasKfAt(c, g)), some = gs.some(g => hasKfAt(c, g));
   const prev = ts.some(t => t < lt - 1e-3), next = ts.some(t => t > lt + 1e-3);
   return `<button class="kfp" title="이전 키프레임" ${prev ? '' : 'disabled'}>‹</button><button class="kfd ${on ? 'on' : some ? 'part' : ''}" title="${on ? '키프레임 빼기' : '키프레임 넣기'} (재생 위치)">${icon('key')}</button><button class="kfx" title="다음 키프레임" ${next ? '' : 'disabled'}>›</button>`;
@@ -2606,7 +2618,7 @@ function renderInspector() {
   }
   const c = cs[0];
   const panes = [];
-  const tf = R.transformAt(c, time);
+  const tf = R.transformAt(c, T());
   const hasKf = TF_GROUPS.some(g => kfList(c, g).length);
   const KN = (g) => kfNav(c, g);
   const transformSec = () => sec('tf', '변형', `
@@ -2664,7 +2676,7 @@ function renderInspector() {
       `</div><div class="segpane ${segIdx === 1 ? '' : 'hidden'}" data-segpane="1">${cropPane}</div><div class="segpane ${segIdx === 2 ? '' : 'hidden'}" data-segpane="2">${maskPane}</div>`]);
   }
   if (c.type === 'compound') {
-    panes.push(['audio', '오디오', seg(['기본']) + sec('aud', '기본', prop('볼륨', 'volume', R.volumeAt(c, time), KN('volume')), { reset: true, kf: KN('volume') }) +
+    panes.push(['audio', '오디오', seg(['기본']) + sec('aud', '기본', prop('볼륨', 'volume', R.volumeAt(c, T()), KN('volume')), { reset: true, kf: KN('volume') }) +
       sec('audact', '작업', `<div class="row-btns"><button id="iMute">${c.muted ? '소리 켜기' : '소리 끄기'}</button></div>`)]);
   }
   if (c.type === 'video' && c.noAudio) {
@@ -2673,7 +2685,7 @@ function renderInspector() {
   if ((c.type === 'video' && !c.noAudio) || c.type === 'audio') {
     const fmax = Math.max(0.1, +(c.dur / 2).toFixed(1));
     panes.push(['audio', '오디오', seg(['기본']) +
-      sec('aud', '기본', `${prop('볼륨', 'volume', R.volumeAt(c, time), KN('volume'))}
+      sec('aud', '기본', `${prop('볼륨', 'volume', R.volumeAt(c, T()), KN('volume'))}
         ${prop('페이드 인', 'fadeIn', c.fadeIn || 0).replace('max="3"', `max="${fmax}"`)}
         ${prop('페이드 아웃', 'fadeOut', c.fadeOut || 0).replace('max="3"', `max="${fmax}"`)}
         <div class="row-btns"><button id="iNorm" title="이 클립 소리 크기를 재서 −14 LUFS 로 볼륨을 맞춰요. 여러 클립을 함께 고르면 서로 같은 크기가 돼요.">음량 맞추기</button>${c.type === 'audio' ? '<button id="iSfx" title="효과음 최대 순간 음량을 대사 평균 음량 −3dB 로 맞춰요 (쇼츠 add_sfx 규칙)">효과음으로 맞추기</button>' : ''}</div>`, { reset: true, kf: KN('volume') }) +
@@ -2715,7 +2727,7 @@ function alignIcon(k) {
 }
 // 화면 맞춤: 클립의 가장자리를 화면 가장자리에 붙임
 function alignClip(c, how) {
-  const tf = R.transformAt(c, time), b = clipBox(c, tf); if (!b) return;
+  const tf = R.transformAt(c, T()), b = clipBox(c, tf); if (!b) return;
   const a = Math.abs(tf.rot * Math.PI / 180), bw = b.w * Math.abs(Math.cos(a)) + b.h * Math.abs(Math.sin(a)), bh = b.w * Math.abs(Math.sin(a)) + b.h * Math.abs(Math.cos(a));
   const W = project.width, H = project.height;
   let cx = b.cx, cy = b.cy;
@@ -2783,7 +2795,7 @@ function bindInspector(c) {
     commit(b); renderInspector(); requestDraw();
   });
   // 키프레임 (변형 값 넷을 한 묶음으로 저장)
-  const nav = (gs, dir) => { const lt = time - c.start; const ks = kfTimes(c, gs); const t = dir > 0 ? ks.find(k => k > lt + 1e-3) : ks.reverse().find(k => k < lt - 1e-3); if (t != null) seek(c.start + t + 1e-4); };
+  const nav = (gs, dir) => { const lt = T() - c.start; const ks = kfTimes(c, gs); const t = dir > 0 ? ks.find(k => k > lt + 1e-3) : ks.reverse().find(k => k < lt - 1e-3); if (t != null) seek(c.start + t + 1e-4); };
   insp.querySelectorAll('.kfn[data-g]').forEach(n => {
     const gs = n.dataset.g.split(',');
     n.addEventListener('click', (e) => {
@@ -2865,7 +2877,7 @@ function refreshInspectorKf() {
   if (!c || selection.length !== 1) return;
   const ae = document.activeElement;
   if (ae && insp.contains(ae) && (ae.type === 'range' || ae.classList.contains('num'))) return;
-  const tf = R.transformAt(c, time), cur = { ...tf, volume: R.volumeAt(c, time) };
+  const tf = R.transformAt(c, T()), cur = { ...tf, volume: R.volumeAt(c, T()) };
   for (const k of ['scale', 'x', 'y', 'rot', 'opacity', 'volume']) insp.querySelectorAll(`[data-k="${k}"]`).forEach(i => { i.value = i.type === 'range' ? +P[k].v(cur[k]) : fmtV(k, cur[k]); });
   insp.querySelectorAll('.kfn[data-g]').forEach(n => { n.innerHTML = kfNavInner(c, n.dataset.g.split(',')); });
   paintRanges(insp);

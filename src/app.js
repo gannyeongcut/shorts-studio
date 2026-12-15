@@ -2670,6 +2670,7 @@ function renderInspector() {
   const transformSec = () => sec('tf', '변형', `
       ${prop('확대', 'scale', tf.scale, KN('scale'))}
       <div class="prow inline"><div class="pl">위치</div><div class="pc">${nbox('x', tf.x, { pre: 'X', cls: 'half' })}${nbox('y', tf.y, { pre: 'Y', cls: 'half' })}<span class="spacer"></span>${KN('pos')}</div></div>
+      ${kfList(c, 'pos').length ? `<button class="kswrow" id="iMoveAll" title="미리보기에서 끌 때 위치 키프레임을 전부 같은 만큼 옮겨요 (흔들림 모양은 그대로, 자리만). 꺼져 있으면 재생 위치의 키프레임 하나만 바뀌어요. Alt를 누르고 끌면 그때만 반대로. 설정 창의 같은 항목과 같아요."><span class="ksw ${localStorage.getItem('moveAllKf') === '1' ? 'on' : ''}"></span>끌 때 모두 함께 옮기기 <span class="mini">(Alt = 반대)</span></button>` : ''}
       <div class="prow inline"><div class="pl">회전</div><div class="pc">${nbox('rot', tf.rot, { cls: 'half' })}<span class="spacer"></span>${KN('rot')}</div></div>
       <div class="align">
         <button data-al2="left" title="왼쪽 맞춤">${alignIcon('left')}</button><button data-al2="hc" title="가로 가운데">${alignIcon('hc')}</button><button data-al2="right" title="오른쪽 맞춤">${alignIcon('right')}</button>
@@ -2783,6 +2784,7 @@ function alignClip(c, how) {
 function defaultScale(c) { const m = mediaById(c.mediaId); return c.type === 'video' && m && m.w ? coverScale(m) : 1; }
 
 function bindInspector(c) {
+  { const mv = document.querySelector('#iMoveAll'); if (mv) mv.onclick = () => { const on = localStorage.getItem('moveAllKf') !== '1'; localStorage.setItem('moveAllKf', on ? '1' : '0'); mv.querySelector('.ksw').classList.toggle('on', on); toast(on ? '끌면 위치 키프레임이 모두 함께 옮겨져요' : '끌면 재생 위치의 키프레임만 바뀌어요'); }; }
   let before = null;
   const begin = () => { if (!before) before = snapshot(); };
   const end = () => { if (before) { commit(before); before = null; renderTimelineFast(); } };

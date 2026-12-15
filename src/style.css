@@ -489,6 +489,10 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 /* 내보내기: 이름·저장 위치 */
 #exportModal .ex-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 #exportModal .ex-name { flex: 1; min-width: 0; }
+#exportModal #exSpeed { flex: 1; min-width: 0; }
+#exportModal .ex-num { width: 52px; flex: none; text-align: right; }
+#exportModal #exLen .hl { color: #7fb6ff; }
+#exportModal #exLen .over { color: #ff7a7a; }
 #exportModal .ex-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 #exportModal .ex-line button { flex: none; padding: 4px 10px; }
 .hs-folder .hf-out { font-size: 10px; opacity: .6; margin-left: 4px; }

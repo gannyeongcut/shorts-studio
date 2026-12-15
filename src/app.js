@@ -1615,7 +1615,13 @@ function clipEl(c) {
   }
   if (selection.includes(c.id)) {   // 캡컷처럼 고른 클립에만, 너무 촘촘하면 건너뜀
     let lastX = -1e9;
-    for (const t of kfTimes(c)) { const x = t * pps; if (x - lastX < 8) continue; lastX = x; const dot = document.createElement('div'); dot.className = 'kfd'; dot.style.left = x + 'px'; d.appendChild(dot); }
+    for (const t of kfTimes(c)) {
+      const x = t * pps; if (x - lastX < 8) continue; lastX = x;
+      const dot = document.createElement('div'); dot.className = 'kfd'; dot.style.left = x + 'px'; dot.dataset.t = t; if (Math.abs(T() - (c.start + t)) < frame() / 2) dot.classList.add('on'); dot.title = '이 키프레임으로 가기 — 가서 미리보기나 오른쪽 칸에서 값을 고치면 이 키프레임이 바뀌어요';
+      // 누르면 재생선을 그 키프레임에 맞춤 → 그 자리에서 끌거나 값을 바꾸면 이 키프레임이 고쳐짐 (캡컷처럼)
+      dot.addEventListener('mousedown', (e) => { if (e.button !== 0) return; e.stopPropagation(); e.preventDefault(); if (player.playing) player.pause(); seek(c.start + t); renderInspector(); });
+      d.appendChild(dot);
+    }
   }
   d.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
@@ -1846,7 +1852,16 @@ function renderTimelineFast() {
     [...row.children].forEach((el, i) => { const c = cs[i]; if (!c) return; el.style.left = c.start * pps + 'px'; el.style.width = Math.max(4, c.dur * pps) + 'px'; const s = el.querySelector('.sub'); if (s) s.textContent = clipSub(c) + fmt(c.dur); });
   }
 }
+// 재생선이 올라간 키프레임 마름모만 채워 보이기
+function markKfDots() {
+  const f = frame() / 2, now = T();
+  for (const dot of tlRows.querySelectorAll('.clip .kfd')) {
+    const c = clipById(dot.parentElement.dataset.id); if (!c) continue;
+    dot.classList.toggle('on', Math.abs(now - (c.start + +dot.dataset.t)) < f);
+  }
+}
 function updatePlayheadUI() {
+  markKfDots();
   $('#tlPlayhead').style.left = time * pps + 'px';
   $('#timeNow').textContent = fmtTC(time);
   $('#timeTotal').textContent = fmtTC(R.projectDuration(project));

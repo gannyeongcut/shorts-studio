@@ -1713,12 +1713,14 @@ function clipEl(c) {
     let lastX = -1e9;
     for (const t of kfTimes(c)) {
       const x = t * pps; if (x - lastX < 8) continue; lastX = x;
-      const dot = document.createElement('div'); dot.className = 'kfd'; dot.style.left = x + 'px'; dot.dataset.t = t; if (Math.abs(T() - (c.start + t)) < frame() / 2) dot.classList.add('on'); dot.title = '누르면 이 키프레임으로 가기 (가서 미리보기나 오른쪽 칸에서 값을 고치면 이 키프레임이 바뀌어요) · 좌우로 끌면 시각 옮기기 (재생선은 그대로)';
+      const dot = document.createElement('div'); dot.className = 'kfd'; dot.style.left = x + 'px'; dot.dataset.t = t; if (Math.abs(T() - (c.start + t)) < frame() / 2) dot.classList.add('on'); if (selKf && selKf.id === c.id && Math.abs(selKf.t - t) < frame() / 2) dot.classList.add('grab'); dot.title = '누르면 이 키프레임으로 가기 (가서 미리보기나 오른쪽 칸에서 값을 고치면 이 키프레임이 바뀌어요) · 좌우로 끌면 시각 옮기기 (재생선은 그대로)';
       // 누르면 재생선을 그 키프레임에 맞춤 → 그 자리에서 끌거나 값을 바꾸면 이 키프레임이 고쳐짐 (캡컷처럼)
       // 끌면 그 시각의 키프레임(확대·위치·회전 등 그 자리 전부)을 옮김. 한 프레임 단위, 컷 안에서만
       dot.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return; e.stopPropagation(); e.preventDefault();
         if (player.playing) player.pause();
+        if (!selection.includes(c.id)) selection = [c.id];
+        selKf = { id: c.id, t };
         const x0 = e.clientX, f = frame(), before = snapshot();
         const orig = clone(c.kfs || {});
         let dragging = false, nt = t;
@@ -1737,7 +1739,7 @@ function clipEl(c) {
         };
         const mu = () => {
           window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
-          if (dragging && Math.abs(nt - t) >= f / 2) { commit(before); renderTimeline(); renderInspector(); requestDraw(); }
+          if (dragging && Math.abs(nt - t) >= f / 2) { selKf = { id: c.id, t: nt }; commit(before); renderTimeline(); renderInspector(); requestDraw(); }
           else if (dragging) { c.kfs = orig; renderTimeline(); requestDraw(); }   // 제자리로 돌아오면 아무것도 안 바뀜
           else { seek(c.start + t); renderTimeline(); renderInspector(); }       // 그냥 누르기 = 그 키프레임으로 가기
         };
@@ -2277,7 +2279,29 @@ async function sceneSplit(c) {
   commit(before); renderTimeline(); renderInspector(); requestDraw();
   toast(`장면 ${cuts.length}곳에서 나눴어요 (${pieces.length}조각)`);
 }
+// 타임라인 마름모를 누르면 그 키프레임을 「잡음」 — Delete 로 그 시각의 키프레임(모든 값·마스크 포함)을 지움
+let selKf = null;   // { id: 클립 id, t: 클립 안 시각 }
+window.addEventListener('mousedown', (e) => { if (selKf && !e.target.closest('.clip .kfd')) { selKf = null; tlRows.querySelectorAll('.clip .kfd.grab').forEach(d => d.classList.remove('grab')); } }, true);
+function deleteGrabbedKf() {
+  const c = selKf && clipById(selKf.id); if (!c || !c.kfs) { selKf = null; return false; }
+  const f = frame() / 2, before = snapshot();
+  let n = 0;
+  for (const g of Object.keys(c.kfs)) {
+    const list = c.kfs[g], i = list.findIndex(k => Math.abs(k.t - selKf.t) < f);
+    if (i < 0) continue;
+    const val = curGroupVal(c, g);
+    list.splice(i, 1); n++;
+    if (!list.length) { delete c.kfs[g]; setGroupBase(c, g, val); }
+  }
+  if (!Object.keys(c.kfs).length) delete c.kfs;
+  selKf = null;
+  if (!n) return false;
+  commit(before); renderTimeline(); renderInspector(); requestDraw();
+  toast('키프레임을 지웠어요 (Ctrl+Z로 되돌리기)');
+  return true;
+}
 function deleteSel() {
+  if (selKf && deleteGrabbedKf()) return;
   if (!selection.length) return;
   const before = snapshot();
   project.clips = project.clips.filter(c => !selection.includes(c.id));

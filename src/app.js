@@ -2634,7 +2634,6 @@ function renderInspector() {
         <button data-al2="top" title="위 맞춤">${alignIcon('top')}</button><button data-al2="vc" title="세로 가운데">${alignIcon('vc')}</button><button data-al2="bottom" title="아래 맞춤">${alignIcon('bottom')}</button>
       </div>
       ${c.type === 'video' || c.type === 'image' ? `<div class="row-btns"><button id="iCover">꽉 채우기</button><button id="iContain">맞추기</button><button id="iFlip">좌우 반전</button></div>` : ''}
-      ${kfList(c, 'pos').length ? `<label class="chkrow"><input type="checkbox" id="iMoveAll" ${localStorage.getItem('moveAllKf') === '1' ? 'checked' : ''}> 미리보기에서 끌 때 위치 키프레임 모두 함께 옮기기 <span class="mini">(Alt를 누르고 끌면 반대로)</span></label>` : ''}
       ${hasKf ? `<div class="mini">키프레임 ${kfTimes(c, TF_GROUPS).length}곳 · 키프레임이 있는 값은 바꾸면 재생 위치에 키프레임이 생겨요 <button class="kf-btn" id="iKfClear">모두 지우기</button></div>` : ''}`,
     { reset: true, kf: kfNav(c, TF_GROUPS) });
   const blendSec = () => sec('blend', '혼합', prop('불투명도', 'opacity', tf.opacity, KN('opacity')), { reset: true, kf: KN('opacity') });
@@ -2813,7 +2812,6 @@ function bindInspector(c) {
   act('[data-al2]', (el) => alignClip(c, el.dataset.al2));
   if (q('#iRipple')) q('#iRipple').onchange = (e) => localStorage.setItem('ripple', e.target.checked ? '1' : '0');
   if (q('#iStretch')) q('#iStretch').onchange = (e) => localStorage.setItem('stretchSubs', e.target.checked ? '1' : '0');
-  if (q('#iMoveAll')) q('#iMoveAll').onchange = (e) => localStorage.setItem('moveAllKf', e.target.checked ? '1' : '0');
   act('#iCover', () => { const m = mediaById(c.mediaId); if (m && m.w) setTf(c, { scale: coverScale(m, c), x: 0, y: 0 }); });
   act('#iContain', () => setTf(c, { scale: 1, x: 0, y: 0 }));
   act('#iFlip', () => c.flipX = !c.flipX);
@@ -4477,6 +4475,8 @@ document.querySelector('#timeline').addEventListener('mousedown', (e) => {
   window.addEventListener('mousemove', mm, true); window.addEventListener('mouseup', mu, true);
 }, true);
 // ── 설정 창 ──
+// 오른쪽 칸 체크 칸으로 「키프레임 모두 함께 옮기기」가 모르는 새 켜져, 끌어도 키프레임이 한꺼번에 움직여 영상이 안 움직였음(2026-12-16) — 한 번 꺼 둠. 설정 창에서 다시 켤 수 있음
+if (!localStorage.getItem('kfMoveAllReset1216')) { localStorage.removeItem('moveAllKf'); localStorage.setItem('kfMoveAllReset1216', '1'); }
 function showSettings() {
   const toggles = [
     ['linkage', '연동 — 메인 컷을 옮기면 위 자막·소리도 같이', true],

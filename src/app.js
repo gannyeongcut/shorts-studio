@@ -922,7 +922,7 @@ let needDraw = true;
 function requestDraw() { needDraw = true; }
 
 const player = {
-  playing: false, t0: 0, time0: 0, els: new Map(), actx: null,
+  playing: false, t0: 0, time0: 0, rate: 1, els: new Map(), actx: null,
   ctx() { if (!this.actx) this.actx = new AudioContext(); return this.actx; },
   // 다 쓴 영상 창은 버리지 않고 잠깐 맡아 둠 — 같은 영상의 다른 컷이 다시 쓰면 파일을 새로 열지 않아 빨리 나옴
   pool: new Map(), poolN: 0,
@@ -1012,7 +1012,7 @@ const player = {
       }
       for (const el of e.aud ? [e.el, e.aud.el] : [e.el]) {
         if (active && this.playing) {
-          const rate = clamp(c.speed || 1, 0.0625, 16);
+          const rate = clamp((c.speed || 1) * this.rate, 0.0625, 16);
           if (el.playbackRate !== rate) el.playbackRate = rate;
           // 미리 맞춰 둔 자리(컷 시작)와 가까우면 다시 찾지 말고 바로 틂 — 다시 찾으면 그만큼 또 기다림
           if (el.paused) { if (Math.abs(el.currentTime - want) > 0.15 && !el.seeking) el.currentTime = want; el.play().catch(() => { }); }
@@ -1075,7 +1075,7 @@ function clipBox(c, tf) {
 let lastUiTime = -1;
 function loop() {
   if (player.playing) {
-    time = player.time0 + (performance.now() - player.t0) / 1000;
+    time = player.time0 + (performance.now() - player.t0) / 1000 * player.rate;
     const end = R.projectDuration(project);
     if (time >= end) { time = Math.max(0, Math.round(end * fps()) / fps() - frame()); player.pause(); }   // 끝나면 처음으로 안 돌아가고 마지막 프레임에서 멈춤
     needDraw = true;
@@ -4222,6 +4222,19 @@ $('#btnOpen').onclick = () => openProject();
 $('#btnSave').onclick = () => saveProject();
 $('#btnUndo').onclick = undo; $('#btnRedo').onclick = redo;
 $('#btnPlay').onclick = () => player.toggle();
+// 재생 배속 (미리보기에만, 내보내기와 무관)
+function setPlayRate(r) {
+  if (player.playing) { player.t0 = performance.now(); player.time0 = time; }
+  player.rate = r;
+  const b = $('#btnRate'); b.textContent = (r === 1 ? '1' : String(r)) + '×'; b.classList.toggle('on', r !== 1);
+  player.sync(true);
+}
+$('#btnRate').onclick = () => {
+  const r = $('#btnRate').getBoundingClientRect();
+  const items = [2, 1.5, 1.25, 1, 0.75, 0.5, 0.25, 0.1].map(v => [(v === player.rate ? '✓ ' : '') + v + '×', '', true, () => setPlayRate(v)]);
+  popMenu(items, r.left, r.top - 4);
+  const m = $('#clipMenu'); m.style.top = Math.max(6, r.top - m.getBoundingClientRect().height - 4) + 'px';
+};
 $('#btnBack').onclick = () => seek(time - frame());
 $('#btnFwd').onclick = () => seek(time + frame());
 $('#tCompound').onclick = makeCompound; $('#tScene').onclick = () => sceneSplit(); $('#scopeBack').onclick = exitCompound;

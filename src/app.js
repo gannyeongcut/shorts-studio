@@ -1617,9 +1617,35 @@ function clipEl(c) {
     let lastX = -1e9;
     for (const t of kfTimes(c)) {
       const x = t * pps; if (x - lastX < 8) continue; lastX = x;
-      const dot = document.createElement('div'); dot.className = 'kfd'; dot.style.left = x + 'px'; dot.dataset.t = t; if (Math.abs(T() - (c.start + t)) < frame() / 2) dot.classList.add('on'); dot.title = '이 키프레임으로 가기 — 가서 미리보기나 오른쪽 칸에서 값을 고치면 이 키프레임이 바뀌어요';
+      const dot = document.createElement('div'); dot.className = 'kfd'; dot.style.left = x + 'px'; dot.dataset.t = t; if (Math.abs(T() - (c.start + t)) < frame() / 2) dot.classList.add('on'); dot.title = '누르면 이 키프레임으로 가기 (가서 미리보기나 오른쪽 칸에서 값을 고치면 이 키프레임이 바뀌어요) · 좌우로 끌면 시각 옮기기';
       // 누르면 재생선을 그 키프레임에 맞춤 → 그 자리에서 끌거나 값을 바꾸면 이 키프레임이 고쳐짐 (캡컷처럼)
-      dot.addEventListener('mousedown', (e) => { if (e.button !== 0) return; e.stopPropagation(); e.preventDefault(); if (player.playing) player.pause(); seek(c.start + t); renderInspector(); });
+      // 끌면 그 시각의 키프레임(확대·위치·회전 등 그 자리 전부)을 옮김. 한 프레임 단위, 컷 안에서만
+      dot.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return; e.stopPropagation(); e.preventDefault();
+        if (player.playing) player.pause();
+        const x0 = e.clientX, f = frame(), before = snapshot();
+        const orig = clone(c.kfs || {});
+        let dragging = false, nt = t;
+        const mm = (ev) => {
+          if (!dragging && Math.abs(ev.clientX - x0) < 4) return;
+          dragging = true;
+          nt = clamp(Math.round((t + (ev.clientX - x0) / pps) / f) * f, 0, Math.max(0, c.dur - f));
+          const kfs = clone(orig);
+          for (const g of Object.keys(kfs)) {
+            const list = kfs[g], k = list.find(k => Math.abs(k.t - t) < f / 2); if (!k) continue;
+            const rest = list.filter(o => o !== k && Math.abs(o.t - nt) >= f / 2);   // 옮긴 자리에 있던 같은 값 키프레임은 덮어씀
+            k.t = nt; kfs[g] = [...rest, k].sort((a, b) => a.t - b.t);
+          }
+          c.kfs = kfs; dot.style.left = nt * pps + 'px'; dot.dataset.t = nt;
+          seek(c.start + nt);
+        };
+        const mu = () => {
+          window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
+          if (dragging && Math.abs(nt - t) >= f / 2) { commit(before); renderTimeline(); renderInspector(); requestDraw(); }
+          else { if (dragging) c.kfs = orig; seek(c.start + t); renderTimeline(); renderInspector(); }
+        };
+        window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
+      });
       d.appendChild(dot);
     }
   }

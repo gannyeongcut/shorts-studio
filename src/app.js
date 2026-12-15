@@ -1617,7 +1617,7 @@ function clipEl(c) {
     let lastX = -1e9;
     for (const t of kfTimes(c)) {
       const x = t * pps; if (x - lastX < 8) continue; lastX = x;
-      const dot = document.createElement('div'); dot.className = 'kfd'; dot.style.left = x + 'px'; dot.dataset.t = t; if (Math.abs(T() - (c.start + t)) < frame() / 2) dot.classList.add('on'); dot.title = '누르면 이 키프레임으로 가기 (가서 미리보기나 오른쪽 칸에서 값을 고치면 이 키프레임이 바뀌어요) · 좌우로 끌면 시각 옮기기';
+      const dot = document.createElement('div'); dot.className = 'kfd'; dot.style.left = x + 'px'; dot.dataset.t = t; if (Math.abs(T() - (c.start + t)) < frame() / 2) dot.classList.add('on'); dot.title = '누르면 이 키프레임으로 가기 (가서 미리보기나 오른쪽 칸에서 값을 고치면 이 키프레임이 바뀌어요) · 좌우로 끌면 시각 옮기기 (재생선은 그대로)';
       // 누르면 재생선을 그 키프레임에 맞춤 → 그 자리에서 끌거나 값을 바꾸면 이 키프레임이 고쳐짐 (캡컷처럼)
       // 끌면 그 시각의 키프레임(확대·위치·회전 등 그 자리 전부)을 옮김. 한 프레임 단위, 컷 안에서만
       dot.addEventListener('mousedown', (e) => {
@@ -1636,13 +1636,14 @@ function clipEl(c) {
             const rest = list.filter(o => o !== k && Math.abs(o.t - nt) >= f / 2);   // 옮긴 자리에 있던 같은 값 키프레임은 덮어씀
             k.t = nt; kfs[g] = [...rest, k].sort((a, b) => a.t - b.t);
           }
-          c.kfs = kfs; dot.style.left = nt * pps + 'px'; dot.dataset.t = nt;
-          seek(c.start + nt);
+          c.kfs = kfs; dot.style.left = nt * pps + 'px'; dot.dataset.t = nt; dot.classList.add('drag');
+          requestDraw();   // 재생선은 그대로 둠 (끄는 마름모와 겹쳐 보여서 불편 — 2026-12-16 사용자)
         };
         const mu = () => {
           window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
           if (dragging && Math.abs(nt - t) >= f / 2) { commit(before); renderTimeline(); renderInspector(); requestDraw(); }
-          else { if (dragging) c.kfs = orig; seek(c.start + t); renderTimeline(); renderInspector(); }
+          else if (dragging) { c.kfs = orig; renderTimeline(); requestDraw(); }   // 제자리로 돌아오면 아무것도 안 바뀜
+          else { seek(c.start + t); renderTimeline(); renderInspector(); }       // 그냥 누르기 = 그 키프레임으로 가기
         };
         window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
       });

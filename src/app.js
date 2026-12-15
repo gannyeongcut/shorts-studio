@@ -991,6 +991,7 @@ const player = {
     if (time >= R.projectDuration(project) - frame()) time = 0;
     this.ctx().resume();
     this.playing = true; this.t0 = performance.now(); this.time0 = time;
+    this.follow = true; autoSL = tlScroll.scrollLeft;   // 재생을 누를 때마다 화면 따라가기 다시 켬
     $('#btnPlay').innerHTML = icon('pause');
   },
   pause() {
@@ -1849,9 +1850,9 @@ function updatePlayheadUI() {
   $('#tlPlayhead').style.left = time * pps + 'px';
   $('#timeNow').textContent = fmtTC(time);
   $('#timeTotal').textContent = fmtTC(R.projectDuration(project));
-  if (player.playing) {
+  if (player.playing && player.follow) {
     const x = time * pps, sl = tlScroll.scrollLeft, w = tlScroll.clientWidth;
-    if (x > sl + w - 60 || x < sl) tlScroll.scrollLeft = x - 80;
+    if (x > sl + w - 60 || x < sl) { tlScroll.scrollLeft = x - 80; autoSL = tlScroll.scrollLeft; }
   }
 }
 function updateLenBadge() {
@@ -1983,7 +1984,9 @@ function popMenu(items, x, y) {
   menu.style.top = Math.min(y, innerHeight - r.height - 6) + 'px';
   menu.querySelectorAll('button').forEach(b => b.onclick = () => { menu.classList.add('hidden'); items[+b.dataset.i][3](); });
 }
+let autoSL = 0;   // 재생 중 화면 따라가기가 마지막으로 맞춘 자리 — 사용자가 옮기면 그 재생 동안은 안 따라감
 tlScroll.addEventListener('scroll', () => {
+  if (player.playing && player.follow && Math.abs(tlScroll.scrollLeft - autoSL) > 1) player.follow = false;
   tlHeads.scrollTop = tlScroll.scrollTop;
   // 옆으로 많이 움직였으면 새로 보이는 클립·눈금을 그림
   const w = tlScroll.clientWidth || 1600, va = tlScroll.scrollLeft / pps, vb = (tlScroll.scrollLeft + w) / pps, pad = w * 0.25 / pps;

@@ -1077,7 +1077,7 @@ function loop() {
   if (player.playing) {
     time = player.time0 + (performance.now() - player.t0) / 1000;
     const end = R.projectDuration(project);
-    if (time >= end) { time = end; player.pause(); }
+    if (time >= end) { time = Math.max(0, Math.round(end * fps()) / fps() - frame()); player.pause(); }   // 끝나면 처음으로 안 돌아가고 마지막 프레임에서 멈춤
     needDraw = true;
   }
   if (needDraw) {

@@ -851,7 +851,7 @@ function applyTemplate(tp) {
         m = { id: 'm' + uid(), path: L.path, name: path.basename(L.path || ''), type: 'image', w: L.w, h: L.h }; root.media.push(m);
       }
       c.mediaId = m.id; c.name = L.label; delete c.asset; delete c.w; delete c.h;
-    } else { ensureFont(c.font); if ((L.text || '').includes('\n') || (L.size || 0) >= 15) c.fitWidth = 0.95; }
+    } else { ensureFont(c.font); if (!L.noFit && ((L.text || '').includes('\n') || (L.size || 0) >= 15)) c.fitWidth = 0.95; delete c.noFit; }
     clips.push(c);
   });
   const tr = { id: 'tr' + uid(), name: '템플릿' };
@@ -2217,13 +2217,14 @@ function fitSel(mode) {
 }
 // 메인 트랙 클립 길이가 바뀌면, 그 뒤에 있던 클립(다른 트랙 포함)을 같은 만큼 당기거나 밂
 const rippleOn = () => localStorage.getItem('ripple') !== '0';
+const stretchSubsOn = () => localStorage.getItem('stretchSubs') !== '0';   // 속도를 바꾸면 컷 안쪽 자막도 같은 비율로
 function changeLenWithRipple(c, fn, quiet) {
   const tr = trackById(c.track) || {}, oldEnd = clipEnd(c);
   const later = (tr.main && rippleOn()) ? project.clips.filter(x => x !== c && x.start >= oldEnd - 1e-4 && !(trackById(x.track) || {}).main && !isLocked(x)).map(x => [x, x.start]) : [];
   const laterMain = (tr.main && rippleOn() && !tr.magnet) ? clipsOn(tr.id).filter(x => x !== c && x.start >= oldEnd - 1e-4).map(x => [x, x.start]) : [];
   // 클립 「안쪽」에서 시작하는 자막은 빨라진/느려진 비율대로 시작·길이를 맞춤 (소리 클립은 그대로)
   const c0 = c.start, oldDur = c.dur;
-  const inside = (tr.main && rippleOn()) ? project.clips.filter(x => x !== c && x.type === 'text' && !(trackById(x.track) || {}).main && !isLocked(x) && x.start >= c0 - 1e-4 && x.start < oldEnd - 1e-4).map(x => [x, x.start, x.dur]) : [];
+  const inside = (tr.main && stretchSubsOn()) ? project.clips.filter(x => x !== c && x.type === 'text' && !(trackById(x.track) || {}).main && !isLocked(x) && x.start >= c0 - 1e-4 && x.start < oldEnd - 1e-4).map(x => [x, x.start, x.dur]) : [];
   fn();
   const ratio = c.dur / oldDur, delta = clipEnd(c) - oldEnd;
   for (const [x, s0, d0] of inside) {
@@ -2645,7 +2646,7 @@ function renderInspector() {
       sec('txt', '텍스트', `<textarea class="txt" id="iText">${escapeHtml(c.text || '')}</textarea>
         <div class="prow inline"><div class="pl">글꼴</div><div class="pc"><button id="iFont" class="fontpick" data-fonts="${escapeHtml(JSON.stringify(fonts))}" title="${escapeHtml(path.basename(fontFiles.get(c.font) || c.font || ''))}"><span>${escapeHtml(fontLabel(c.font))}${fontFiles.has(c.font) ? '' : ' (이 PC에 없음)'}</span><svg class="ic"><use href="#i-chevdown"/></svg></button><button id="iFontAdd" class="kf-btn" title="ttf·otf 글꼴 파일을 골라 추가 (창에 끌어다 놓아도 됨)">+ 추가</button></div></div>
         ${prop('글자 크기', 'size', c.size)}
-        <div class="prow inline"><div class="pl">패턴</div><div class="pc"><button id="iBold" class="tgl ${c.bold > 0 ? 'on' : ''}" title="굵게"><b>B</b></button><button id="iItalic" class="tgl ${c.italic ? 'on' : ''}" title="기울임"><i>I</i></button>
+        <div class="prow inline"><div class="pl">패턴</div><div class="pc"><button id="iBold" class="tgl ${c.bold > 0 ? 'on' : ''}" title="굵게"><b>B</b></button><button id="iItalic" class="tgl ${c.italic ? 'on' : ''}" title="기울임"><i>I</i></button><button id="iUnder" class="tgl ${c.underline ? 'on' : ''}" title="밑줄 (글자 색 · 빛 번짐도 같이 받음, 강냉컷 전용)"><u>U</u></button>
           <span class="spacer"></span><button data-al="left" class="tgl ${c.align === 'left' ? 'on' : ''}">왼쪽</button><button data-al="center" class="tgl ${!c.align || c.align === 'center' ? 'on' : ''}">가운데</button><button data-al="right" class="tgl ${c.align === 'right' ? 'on' : ''}">오른쪽</button></div></div>
         <div class="prow"><div class="pl">색상 <span class="mini">— 글자 일부를 드래그로 고르면 그 부분만</span></div><div class="swatches" id="iSw">${COLORS.map(([col, nm]) => `<div class="sw" title="${nm}" data-c="${col}" style="background:${col}"></div>`).join('')}<input type="color" id="iColor" value="${c.color || '#ffffff'}" title="다른 색"></div></div>
         ${prop('세로 늘리기', 'scaleY', c.scaleY == null ? 1 : c.scaleY)}
@@ -2705,7 +2706,7 @@ function renderInspector() {
         <div class="nbox"><input class="num" id="iDur" value="${c.dur.toFixed(1)}"><span class="u">s</span><div class="stp"><button data-dstep="1">${icon('down', 'up')}</button><button data-dstep="-1">${icon('down')}</button></div></div></div></div>
       <div class="prow"><div class="pl">자주 쓰는 배속</div><div class="chips">${SPEEDS.map(s => `<button data-sp="${s}" class="${Math.abs(sp - s) < 1e-4 ? 'on' : ''}">${s}x</button>`).join('')}</div></div>
       <div class="mini">음 높이는 그대로 두고 빠르기만 바뀌어요.</div>
-      ${(trackById(c.track) || {}).main ? `<label class="chkrow" style="margin-top:12px"><input type="checkbox" id="iRipple" ${rippleOn() ? 'checked' : ''}> 길이가 바뀌면 뒤쪽 자막·소리도 같이 당기기 <span class="mini">(메인 트랙)</span></label>` : ''}`]);
+      ${(trackById(c.track) || {}).main ? `<label class="chkrow" style="margin-top:12px"><input type="checkbox" id="iRipple" ${rippleOn() ? 'checked' : ''}> 길이가 바뀌면 뒤쪽 자막·소리도 같이 당기기 <span class="mini">(메인 트랙)</span></label><label class="chkrow"><input type="checkbox" id="iStretch" ${stretchSubsOn() ? 'checked' : ''}> 컷 안쪽 자막도 같은 비율로 늘리기·줄이기</label>` : ''}`]);
   }
   let cur = inspTab[c.type];
   if (!panes.some(p => p[0] === cur)) cur = panes[0][0];
@@ -2811,6 +2812,7 @@ function bindInspector(c) {
   act('#iKfClear', () => clearKf(c, TF_GROUPS));
   act('[data-al2]', (el) => alignClip(c, el.dataset.al2));
   if (q('#iRipple')) q('#iRipple').onchange = (e) => localStorage.setItem('ripple', e.target.checked ? '1' : '0');
+  if (q('#iStretch')) q('#iStretch').onchange = (e) => localStorage.setItem('stretchSubs', e.target.checked ? '1' : '0');
   if (q('#iMoveAll')) q('#iMoveAll').onchange = (e) => localStorage.setItem('moveAllKf', e.target.checked ? '1' : '0');
   act('#iCover', () => { const m = mediaById(c.mediaId); if (m && m.w) setTf(c, { scale: coverScale(m, c), x: 0, y: 0 }); });
   act('#iContain', () => setTf(c, { scale: 1, x: 0, y: 0 }));
@@ -2827,6 +2829,7 @@ function bindInspector(c) {
     q('#iFont').onclick = (e) => { const btn = e.currentTarget; openFontPicker(btn, JSON.parse(btn.dataset.fonts), c.font, async (f) => { const b = snapshot(); c.font = f; await ensureFont(f); commit(b); renderInspector(); requestDraw(); }); };
     q('#iFontAdd').onclick = async () => { const got = await pickFonts(); if (!got.length) return; const b = snapshot(); for (const x of selClips().filter(x => x.type === 'text')) x.font = got[0]; commit(b); renderInspector(); requestDraw(); };
     act('#iItalic', () => c.italic = !c.italic);
+    act('#iUnder', () => { if (c.underline) delete c.underline; else c.underline = { w: 0.04, gap: 0.64 }; });
     act('#iBold', () => { c.bold = c.bold > 0 ? 0 : 0.008; });
     q('#iFxPop').onclick = () => applyTextFx([c], { pop: true, bang: false });
     q('#iFxBang').onclick = () => applyTextFx([c], { pop: true, bang: true });
@@ -4454,6 +4457,7 @@ function showSettings() {
   const toggles = [
     ['linkage', '연동 — 메인 컷을 옮기면 위 자막·소리도 같이', true],
     ['ripple', '길이가 바뀌면 뒤쪽 자막·소리도 같이 당기기', true],
+    ['stretchSubs', '메인 컷 속도를 바꾸면 컷 안쪽 자막도 같은 비율로 늘리기·줄이기', true],
     ['heavyProxy', '무거운 영상(4K·60fps)은 가벼운 미리보기 사본으로', true],
     ['moveAllKf', '미리보기에서 끌 때 위치 키프레임 모두 함께 옮기기', false]
   ];

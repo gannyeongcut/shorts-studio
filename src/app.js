@@ -4412,7 +4412,7 @@ document.querySelector('#timeline').addEventListener('mousedown', (e) => {
   const kx = (tlScroll.scrollWidth / Math.max(1, tlScroll.clientWidth)) * setting('panSens');
   const ky = (tlScroll.scrollHeight / Math.max(1, tlScroll.clientHeight)) * setting('panSens');
   document.body.classList.add('space-panning');
-  const mm = (ev) => { tlScroll.scrollLeft = s0 + (ev.clientX - x0) * kx; tlScroll.scrollTop = v0 + (ev.clientY - y0) * ky; };
+  const mm = (ev) => { tlScroll.scrollLeft = s0 - (ev.clientX - x0) * kx; tlScroll.scrollTop = v0 - (ev.clientY - y0) * ky; };   // 화면을 손으로 잡고 미는 방향
   const mu = () => { window.removeEventListener('mousemove', mm, true); window.removeEventListener('mouseup', mu, true); document.body.classList.remove('space-panning'); };
   window.addEventListener('mousemove', mm, true); window.addEventListener('mouseup', mu, true);
 }, true);

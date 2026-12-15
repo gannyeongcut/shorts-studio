@@ -725,7 +725,7 @@ const TEXT_PRESETS = [
   { name: '빨강 강조', desc: '빨강', text: '강조', p: { color: '#fe0400' } },
   { name: '빨간 띠 대사', desc: 'Bold · 그림자 · 빨간 띠 위치', text: '이 사람 조폭이에요!', p: { font: 'GmarketSansTTFBold', size: 9.3, scale: 1, letterSpacing: 0, y: -0.608, shadow: { color: '#000000', alpha: 0.9, dist: 5, blur: 0.047, angle: -45 } } },
   { name: '특수 자막', desc: '노랑 + 검은 테두리 · 대사의 0.9배 · 기울기 없음 (CapCut 「0714 (2)」 기준)', text: '쾅!', p: { color: '#faff03', scale: 0.761, rot: 0, y: 0.15, special: true } },
-  { name: '제목 2줄', desc: '노랑 / 빨강 · Bold', text: '첫째 줄 제목\n둘째 줄 제목', p: { font: 'GmarketSansTTFBold', size: 16.09, scale: 1, color: '#f9fe02', spans: [{ s: 7, e: 14, color: '#fe0400' }], letterSpacing: -0.1, lineSpacing: 0.17, stroke: null, y: 0.664 } }
+  { name: '제목 2줄', desc: '노랑 / 빨강 · Bold', text: '첫째 줄 제목\n둘째 줄 제목', p: { font: 'GmarketSansTTFBold', size: 16.09, scale: 1, color: '#f9fe02', spans: [{ s: 7, e: 14, color: '#fe0400' }], letterSpacing: -0.1, lineSpacing: 0, stroke: null, y: 0.664 } }
 ];
 // 추가 자막 프리셋 (assets/presets/text-presets.json — CapCut 「나의 사전 설정7」에서 옮긴 것 등)
 let TEXT_PRESETS_EXTRA = [];
@@ -4122,12 +4122,17 @@ async function exportVideo(out, opt, setP) {
     const sf = path.join(tmpDir, 'filter.txt'); fs.writeFileSync(sf, script);
     args = ['-hide_banner', '-loglevel', 'error', '-y'];
     for (const p of inputs) args.push('-i', p);
-    args.push('-filter_complex_script', sf, '-map', '[aout]', '-t', total.toFixed(4), '-ar', '48000', '-ac', '2', wav);
+    // ffmpeg 7.1+ 은 -/filter_complex(파일에서 읽기), 옛 판은 -filter_complex_script. 9.0 에서 옛 옵션이 없어져 내보내기 실패(2026-12-16)
+    args.push('-/filter_complex', sf, '-map', '[aout]', '-t', total.toFixed(4), '-ar', '48000', '-ac', '2', wav);
     if (process.env.SHORTS_TEST) console.log('AUDIO_SCRIPT ' + script.replace(/\n/g, ' '));
   } else {
     args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo`, '-t', total.toFixed(4), wav];
   }
-  const ra = await run(args, { onProc: p => procs.add(p) });
+  let ra = await run(args, { onProc: p => procs.add(p) });
+  if (ra.code !== 0 && !cancelled && args.includes('-/filter_complex') && /Unrecognized option|Option not found/i.test(ra.stderr)) {
+    args[args.indexOf('-/filter_complex')] = '-filter_complex_script';   // 옛 ffmpeg
+    ra = await run(args, { onProc: p => procs.add(p) });
+  }
   const rmTmp = () => { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { } };
   if (cancelled) { rmTmp(); return 'cancel'; }
   if (ra.code !== 0) { rmTmp(); throw new Error('소리 합치기 실패: ' + ra.stderr.slice(-300)); }

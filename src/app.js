@@ -2808,6 +2808,88 @@ function maskPaneHtml(c, KN) {
   return h + sec('mask', '마스크 설정', rows, { reset: true });
 }
 function segBar(items, on) { return `<div class="seg">${items.map((s, i) => `<button data-segi="${i}" class="${i === on ? 'on' : ''}">${s}</button>`).join('')}</div>`; }
+// ── 글자 애니메이션 탭 (인·아웃) — 그리는 건 render.js(TEXT_ANIMS), 개인 파일이 registerTextAnim 으로 더 넣을 수 있음(내 전용 표시)
+let animSide = 'in', animTileRaf = 0, animPrevTimer = 0;
+const ANIM_TILE = { w: 144, h: 96, sample: '이거 실화', loop: 2.6, dur: 1.2 };
+function animPaneHtml(c) {
+  const side = animSide, a = c.anim || {}, cur = a[side] || '';
+  const list = Object.entries(R.TEXT_ANIMS).filter(([, s]) => s.side === side || s.side === 'both');
+  const none = '<svg class="ic" viewBox="0 0 24 24" style="width:22px;height:22px;color:#8a8a90"><circle cx="12" cy="12" r="8"/><path d="M6.4 6.4l11.2 11.2"/></svg>';
+  const tiles = [['', { name: '없음' }], ...list].map(([k, s]) => `<button class="an-tile ${k === cur ? 'on' : ''}" data-an="${k}" title="${escapeHtml(s.name)}${s.mine ? ' — 내 전용(개인 파일 my-effects.js)' : ''}"><div class="an-box">${k ? '<canvas></canvas>' : none}${s.mine ? '<span class="an-mine">내 전용</span>' : ''}</div><div class="an-nm">${escapeHtml(s.name)}</div></button>`).join('');
+  const spec = cur && R.TEXT_ANIMS[cur];
+  const dk = side === 'in' ? 'inDur' : 'outDur', dv = +(a[dk] == null ? R.ANIM_DEF[dk] : a[dk]);
+  const curCh = a.cursor == null ? R.ANIM_DEF.cursor : a.cursor;
+  let ctl = '';
+  if (spec) {
+    ctl += `<div class="prow"><div class="pl">길이</div><div class="pc"><input type="range" id="iAnDur" min="0.1" max="${Math.max(0.2, Math.min(5, c.dur)).toFixed(2)}" step="0.05" value="${dv}"><span class="an-v" id="iAnDurV">${dv.toFixed(2)}초</span></div></div>`;
+    if (spec.cursor) ctl += `<div class="prow inline"><div class="pl">커서</div><div class="pc"><select id="iAnCur"><option value="_" ${curCh === '_' ? 'selected' : ''}>_</option><option value="|" ${curCh === '|' ? 'selected' : ''}>|</option><option value="" ${curCh === '' ? 'selected' : ''}>없음</option></select><label class="chkrow" style="margin:0 0 0 12px"><input type="checkbox" id="iAnBlink" ${a.blink !== false ? 'checked' : ''}> 다 친 뒤 깜박임</label></div></div>`;
+    ctl += `<div class="mini">글꼴·색·테두리는 「텍스트」 탭 값 그대로 따라가요.${spec.mine ? ' 이 애니메이션은 개인 파일에 있어서 이 컴퓨터에서만 보여요.' : ''}</div>`;
+  }
+  return segBar(['인', '아웃'], side === 'in' ? 0 : 1).replace(/data-segi=/g, 'data-anside=') + `<div class="an-grid">${tiles}</div>${ctl ? `<div class="an-ctl">${ctl}</div>` : ''}`;
+}
+function animDurs(c) {
+  const a = c.anim || {}, I = a.in && R.TEXT_ANIMS[a.in], O = a.out && R.TEXT_ANIMS[a.out];
+  let i = I ? (a.inDur == null ? R.ANIM_DEF.inDur : +a.inDur) : 0, o = O ? (a.outDur == null ? R.ANIM_DEF.outDur : +a.outDur) : 0;
+  if (i + o > c.dur && c.dur > 0) { const r = c.dur / (i + o); i *= r; o *= r; }
+  return { i, o };
+}
+// 고르면 그 부분만 한 번 재생해서 보여 줌
+function previewAnim(c, side) {
+  clearTimeout(animPrevTimer);
+  const { i, o } = animDurs(c);
+  if (side === 'in' ? !i : !o) return;
+  const t0 = side === 'in' ? c.start : Math.max(c.start, c.start + c.dur - o - 0.3), t1 = side === 'in' ? Math.min(c.start + c.dur, c.start + i + 0.5) : c.start + c.dur - frame();
+  seek(t0); player.play();
+  animPrevTimer = setTimeout(() => { if (player.playing) { player.pause(); seek(t1); } }, Math.max(100, (t1 - t0) * 1000));
+}
+function bindAnimPane(c) {
+  const pane = insp.querySelector('[data-pane="anim"]'); if (!pane) return;
+  pane.querySelectorAll('[data-anside]').forEach(b => b.onclick = () => { animSide = +b.dataset.anside ? 'out' : 'in'; renderInspector(); });
+  const setAnim = (fn, preview) => {
+    const before = snapshot(); c.anim = Object.assign({}, c.anim || {}); fn(c.anim);
+    for (const k of Object.keys(c.anim)) if (c.anim[k] == null) delete c.anim[k];
+    if (!c.anim.in && !c.anim.out) delete c.anim;
+    commit(before); renderInspector(); requestDraw();
+    if (preview) previewAnim(c, animSide);
+  };
+  pane.querySelectorAll('.an-tile').forEach(b => b.onclick = () => setAnim(a => { a[animSide] = b.dataset.an || null; }, !!b.dataset.an));
+  const dur = pane.querySelector('#iAnDur');
+  if (dur) {
+    const dk = animSide === 'in' ? 'inDur' : 'outDur';
+    let before = null;
+    dur.oninput = () => { if (!before) before = snapshot(); c.anim[dk] = +dur.value; pane.querySelector('#iAnDurV').textContent = (+dur.value).toFixed(2) + '초'; requestDraw(); };
+    dur.onchange = () => { if (before) { commit(before); before = null; } previewAnim(c, animSide); };
+  }
+  const cs = pane.querySelector('#iAnCur'); if (cs) cs.onchange = () => setAnim(a => { a.cursor = cs.value; });
+  const bl = pane.querySelector('#iAnBlink'); if (bl) bl.onchange = () => setAnim(a => { a.blink = bl.checked ? null : false; });
+  startAnimTiles(c, pane);
+}
+// 탭 칸 미리보기: 탭이 보이는 동안 전부 계속 움직임 (고른 자막의 글꼴·색 그대로)
+function startAnimTiles(c, pane) {
+  cancelAnimationFrame(animTileRaf);
+  const cvs = [...pane.querySelectorAll('.an-tile canvas')];
+  if (!cvs.length) return;
+  const T_ = ANIM_TILE, VW = 1080, VH = VW * T_.h / T_.w, side = animSide, a = c.anim || {};
+  const tf = { x: 0, y: 0, scale: 1, rot: 0, opacity: 1 };
+  const base = { type: 'text', id: 'antile', text: T_.sample, font: c.font, color: c.color, stroke: c.stroke, shadow: c.shadow, bold: c.bold, italic: c.italic, letterSpacing: c.letterSpacing, underline: c.underline, maxWidth: 3, size: 10, dur: T_.loop };
+  const m = document.createElement('canvas').getContext('2d'), b = R.textBounds(m, base, tf, VW, VH);
+  base.size = Math.min(10 * VW * 0.78 / Math.max(1, b.w), 10 * VH * 0.5 / Math.max(1, b.h));
+  const items = cvs.map(cv => { cv.width = T_.w; cv.height = T_.h; const k = cv.closest('.an-tile').dataset.an;
+    return { g: cv.getContext('2d'), clip: { ...base, anim: side === 'in' ? { in: k, inDur: T_.dur, cursor: a.cursor, blink: a.blink } : { out: k, outDur: T_.dur, cursor: a.cursor, blink: a.blink } } }; });
+  const t0 = performance.now();
+  const loop = (now) => {
+    if (!pane.isConnected) return;
+    if (!pane.classList.contains('hidden')) {
+      const t = ((now - t0) / 1000) % T_.loop;
+      for (const it of items) {
+        it.g.setTransform(1, 0, 0, 1, 0, 0); it.g.clearRect(0, 0, T_.w, T_.h); it.g.setTransform(T_.w / VW, 0, 0, T_.w / VW, 0, 0);
+        try { R.drawText(it.g, it.clip, tf, VW, VH, t); } catch (e) { }
+      }
+    }
+    animTileRaf = requestAnimationFrame(loop);
+  };
+  animTileRaf = requestAnimationFrame(loop);
+}
 function seg(items) { return `<div class="seg">${items.map((s, i) => `<button class="${i === 0 ? 'on' : ''}">${s}</button>`).join('')}</div>`; }
 
 function projectPane() {
@@ -2892,6 +2974,7 @@ function renderInspector() {
         <div class="prow inline"><div class="pl">흐림</div><div class="pc"><input type="range" id="iT2Feather" ${c.tone2.em ? 'min="0" max="3" step="0.05"' : 'min="0" max="0.5" step="0.01"'} value="${c.tone2.feather || 0}"></div></div>
         <div class="mini">글자 가운데를 지나는 선 한쪽을 다른 색으로 — 테두리·그림자도 그쪽 모양으로 바꾸려면 프리셋에서 가져오세요.</div>` : '', { check: !!c.tone2 }) +
       transformSec()]);
+    panes.push(['anim', '애니메이션', animPaneHtml(c)]);
   } else if (c.type === 'video' || c.type === 'image' || c.type === 'compound') {
     const maskPane = maskPaneHtml(c, KN);
     const segIdx = segSel[c.type] || 0;
@@ -2955,6 +3038,7 @@ function renderInspector() {
     renderTimeline();   // 속도 탭이면 컷 양 끝이 속도 손잡이로 바뀜
   });
   bindInspector(c);
+  if (c.type === 'text') bindAnimPane(c);
   { const r = insp.querySelector('#iEfReset'); if (r) r.onclick = () => { const b = snapshot(); delete c.eff; commit(b); renderInspector(); requestDraw(); }; }
   if (c.type === 'audio' && typeof ttsBind === 'function') ttsBind(c);
   paintRanges(insp);

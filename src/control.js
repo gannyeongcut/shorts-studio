@@ -141,6 +141,7 @@ function clipSummary(c) {
   if (m) o.media = m.name;
   if (c.type === 'video' || c.type === 'audio') { o.in = r3(c.in || 0); if ((c.speed || 1) !== 1) o.speed = r3(c.speed); if (c.volume != null && c.volume !== 1) o.volume = r3(c.volume); if (c.noAudio) o.noAudio = true; }
   if (c.type !== 'audio' && c.type !== 'effect') { o.x = r3(c.x || 0); o.y = r3(c.y || 0); o.scale = r3(c.scale == null ? 1 : c.scale); }
+  if (c.type === 'text' && c.anim) o.anim = c.anim;
   if (c.type === 'effect') { o.fx = c.fx; o.name = (R.EFFECTS[c.fx] || {}).name; if (c.eff && Object.keys(c.eff).length) o.eff = c.eff; }
   if (c.type === 'compound') { o.clips = (c.clips || []).length; o.inner = allClipsDeep(c.clips || []).filter(x => x.type === 'text').map(x => ({ id: x.id, text: x.text })); }   // 안쪽 글자는 set 으로 고칠 수 있음
   const k = Object.keys(c.kfs || {}).filter(g => (c.kfs[g] || []).length); if (k.length) o.keyframes = k;
@@ -204,6 +205,18 @@ function applyOp(op, out) {
       if (op.track != null) { const t = findTrack(op.track); if (!t) throw new Error('없는 트랙: ' + op.track); c.track = t.id; }
       if (op.text != null) { const nt = String(op.text); if (c.type === 'text') c.spans = adjustSpans(c.spans || [], c.text || '', nt); c.text = nt; if (c.fitWidth) fitTextWidth(c); }   // 부분 색 범위를 글자에 맞춰 옮기고, 제목 폭 맞추기면 크기 다시
       for (const f of ['color', 'size', 'font', 'opacity', 'rot']) if (op[f] != null) c[f] = op[f];
+      if (op.anim !== undefined && c.type === 'text') {   // 글자 애니메이션 (null = 빼기, in/out 에 null = 그쪽만 빼기)
+        if (op.anim === null) delete c.anim;
+        else {
+          const a = Object.assign({}, c.anim || {});
+          for (const k of ['in', 'out']) if (op.anim[k] !== undefined) { if (op.anim[k] && !R.TEXT_ANIMS[op.anim[k]]) throw new Error(`없는 애니메이션: ${op.anim[k]} (state 의 text_anims 참고)`); if (op.anim[k] && !['both', k].includes(R.TEXT_ANIMS[op.anim[k]].side)) throw new Error(`${op.anim[k]} 는 ${k} 에 못 씀`); a[k] = op.anim[k] || undefined; }
+          for (const k of ['inDur', 'outDur']) if (op.anim[k] !== undefined) a[k] = op.anim[k] == null ? undefined : Math.max(0.05, +op.anim[k]);
+          if (op.anim.cursor !== undefined) a.cursor = op.anim.cursor == null ? undefined : String(op.anim.cursor);
+          if (op.anim.blink !== undefined) a.blink = op.anim.blink === false ? false : undefined;
+          for (const k of Object.keys(a)) if (a[k] === undefined) delete a[k];
+          if (a.in || a.out) c.anim = a; else delete c.anim;
+        }
+      }
       if (op.eff && c.type === 'effect') { const d = ((R.EFFECTS[c.fx] || {}).def || {}); c.eff = c.eff || {}; for (const k of Object.keys(d)) if (op.eff[k] !== undefined) { if (op.eff[k] === null) delete c.eff[k]; else c.eff[k] = +op.eff[k]; } }   // 효과 값 (null = 기본값으로)
       for (const f of ['muted', 'noAudio']) if (op[f] != null) c[f] = !!op[f];
       if (op.in != null) c.in = Math.max(0, +op.in);
@@ -290,7 +303,8 @@ async function rpc(method, p) {
       if (homeOpen || !project) return { open: false, projects: listProjects().slice(0, 10).map(x => ({ name: x.name, modified: x.modified })) };
       const notes = (root.notes || []);
       const effects = Object.keys(R.EFFECTS).length ? Object.entries(R.EFFECTS).map(([fx, E]) => ({ fx, name: E.name, dur: E.dur, def: E.def })) : undefined;
-      return { open: true, effects, name: root.name, folder: projFolder, scope: scopePath.length ? 'compound' : 'root', time: r3(time), duration: r3(R.projectDuration(project)), playing: player.playing, fps: fps(), size: [project.width, project.height], selection, tracks: project.tracks.map(t => ({ id: t.id, name: t.name, type: t.type, main: !!t.main, clips: project.clips.filter(c => c.track === t.id).length })), notes: { open: notes.filter(n => !n.done).length, done: notes.filter(n => n.done).length } };
+      const text_anims = Object.entries(R.TEXT_ANIMS).map(([key, A]) => ({ key, name: A.name, side: A.side, ...(A.cursor ? { cursor: true } : {}), ...(A.mine ? { mine: true } : {}) }));
+      return { open: true, effects, text_anims, name: root.name, folder: projFolder, scope: scopePath.length ? 'compound' : 'root', time: r3(time), duration: r3(R.projectDuration(project)), playing: player.playing, fps: fps(), size: [project.width, project.height], selection, tracks: project.tracks.map(t => ({ id: t.id, name: t.name, type: t.type, main: !!t.main, clips: project.clips.filter(c => c.track === t.id).length })), notes: { open: notes.filter(n => !n.done).length, done: notes.filter(n => n.done).length } };
     }
     case 'clips': {
       needOpen();

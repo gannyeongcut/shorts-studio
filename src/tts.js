@@ -3,7 +3,7 @@
 // 키가 없으면 환경변수 ELEVENLABS_API_KEY 를 씀. 「뽑기」를 누를 때만 요금(크레딧)이 들고, 듣기·넣기·최근 목록은 공짜.
 'use strict';
 
-const TTS_MODELS = ['eleven_multilingual_v2', 'eleven_v3', 'eleven_turbo_v2_5', 'eleven_flash_v2_5'];
+const TTS_MODELS = ['eleven_multilingual_v2', 'eleven_v4', 'eleven_v3', 'eleven_turbo_v2_5', 'eleven_flash_v2_5'];
 const TTS_VOICE_DEF = { name: '', voiceId: '', model: 'eleven_multilingual_v2', lang: 'ko', speed: 1, stability: 0.5, similarity: 0.75, style: 0, boost: true, tempo: 1, squeeze: false, over: 0.3, keep: 0.15, db: -40 };
 const ttsFile = (n) => path.join(PATHS.userData, n);
 const ttsReadJson = (n, d) => { try { return JSON.parse(fs.readFileSync(ttsFile(n), 'utf8')); } catch { return d; } };
@@ -34,7 +34,7 @@ const ttsSpoken = (text) => text.replace(/\//g, ' ').replace(/\s+/g, ' ').trim()
 function ttsRequest(v, text, key) {
   if (window.__ttsMock) return window.__ttsMock(v, text);
   const https = require('https');
-  const body = JSON.stringify({ text, model_id: v.model, language_code: v.lang || undefined, voice_settings: { speed: +v.speed, stability: +v.stability, similarity_boost: +v.similarity, style: +v.style, use_speaker_boost: !!v.boost } });
+  const body = JSON.stringify({ text, model_id: v.model, language_code: v.lang || undefined, voice_settings: { speed: +v.speed && +v.speed !== 1 ? +v.speed : undefined, stability: +v.stability, similarity_boost: +v.similarity, style: +v.style, use_speaker_boost: !!v.boost } });
   return new Promise((resolve, reject) => {
     const req = https.request({ hostname: 'api.elevenlabs.io', path: `/v1/text-to-speech/${encodeURIComponent(v.voiceId)}/with-timestamps?output_format=mp3_44100_128`, method: 'POST', headers: { 'xi-api-key': key, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, (r) => {
       const ch = []; r.on('data', d => ch.push(d)); r.on('end', () => {
@@ -241,7 +241,7 @@ function ttsVoiceDialog(v) {
     <div class="row"><label>Voice ID</label><input data-k="voiceId" value="${escapeHtml(v.voiceId)}" placeholder="ElevenLabs 목소리 ID"></div>
     <div class="row"><label>모델</label><input data-k="model" list="ttsModels" value="${escapeHtml(v.model)}"><datalist id="ttsModels">${TTS_MODELS.map(x => `<option value="${x}">`).join('')}</datalist></div>
     <div class="row"><label>언어</label><input data-k="lang" value="${escapeHtml(v.lang || '')}" placeholder="ko (비우면 자동)"></div>
-    ${num('speed', '속도', 0.01, 0.7, 1.2, '0.7~1.2 (v3 는 안 먹어요 → 아래 「만든 뒤 빠르게」)')}
+    ${num('speed', '속도', 0.01, 0.7, 1.2, '0.7~1.2 (v3·v4 는 안 먹어요 → 아래 「만든 뒤 빠르게」)')}
     ${num('stability', '안정성', 0.05, 0, 1)}
     ${num('similarity', '유사도', 0.05, 0, 1)}
     ${num('style', '스타일 과장', 0.05, 0, 1)}

@@ -146,6 +146,27 @@ function clipSummary(c) {
   return o;
 }
 function findTrack(v) { return project.tracks.find(t => t.id === v || t.name === v); }
+// 소리·영상 파일: 경로로 미디어 찾기, 바뀐 파일 다시 재기 (add_audio · reload_media · open)
+const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+function mediaByPath(f) { return project.media.find(m => !m.builtin && m.path && samePath(m.path, f)); }
+// probe 결과(pr)를 미디어에 넣음. 길이·소리가 바뀌었으면 true
+function applyProbe(m, pr) {
+  const changed = Math.abs((m.duration || 0) - pr.duration) > 1e-3 || !!m.hasAudio !== !!pr.hasAudio;
+  m.duration = pr.duration; m.hasAudio = pr.hasAudio; m.audioCodec = pr.audioCodec;
+  return changed;
+}
+// 파일이 바뀐 미디어의 미리듣기·파형·장면 캐시를 버림 (캐시 파일 이름엔 크기·수정 시각이 들어 있어 새로 만들어짐)
+function forgetMediaCache(m) {
+  const p = resolveMediaPath(m);
+  peaksMem.delete(p); stripMem.delete(p); proxyCache.delete(p); vproxyCache.delete(p); analyzing.delete(p);
+}
+async function probeFile(f) {
+  if (!f || !fs.existsSync(f)) throw new Error('파일이 없어요: ' + f);
+  const pr = await probe(f);
+  if (!pr.ok) throw new Error('ffmpeg 를 찾을 수 없어요');
+  if (!pr.hasAudio && !pr.hasVideo) throw new Error('소리·영상이 없는 파일이에요: ' + f);
+  return pr;
+}
 function applyOp(op, out) {
   const get = (id) => { const c = project.clips.find(x => x.id === id); if (!c) throw new Error('없는 클립: ' + id); return c; };
   switch (op.op) {
@@ -181,6 +202,31 @@ function applyOp(op, out) {
       delete c.kfs; delete c.fx;
       c.track = op.track && findTrack(op.track) ? findTrack(op.track).id : (like ? like.track : freeTrackFor('text', c.start, c.dur));
       project.clips.push(c); ensureFont(c.font); out.push(c.id); break;
+    }
+    case 'add_audio': {   // 새 소리 파일을 타임라인에: {op, path, start, in?, dur?, track?, volume?}
+      const f = path.resolve(String(op.path || '')), pr = op._pr;
+      let m = mediaByPath(f);
+      if (m) { if (applyProbe(m, pr)) op._reloaded = m; }
+      else { m = { id: 'm' + uid(), path: f, name: path.basename(f), type: 'audio', duration: pr.duration, w: 0, h: 0, hasAudio: pr.hasAudio, audioCodec: pr.audioCodec }; project.media.push(m); }
+      const inn = Math.max(0, +(op.in || 0)), start = Math.max(0, +op.start);
+      if (!(op.start != null && isFinite(start))) throw new Error('add_audio: start(초)가 필요해요');
+      if (inn >= m.duration - 1e-3) throw new Error(`add_audio: in ${inn}초가 파일 길이(${r3(m.duration)}초)를 넘어요`);
+      const dur = Math.min(op.dur != null ? Math.max(1 / fps(), +op.dur) : Infinity, m.duration - inn);
+      let tr;
+      if (op.track != null) {
+        const t = findTrack(op.track); if (!t) throw new Error('없는 트랙: ' + op.track);
+        const hit = project.clips.find(c => c.track === t.id && c.start < start + dur - 1e-3 && c.start + c.dur > start + 1e-3);
+        if (hit) throw new Error(`트랙 「${t.name}」 ${r3(start)}~${r3(start + dur)}초에 이미 클립 ${hit.id}가 있어요 (track 을 빼면 빈 오디오 트랙을 찾아 넣음)`);
+        tr = t.id;
+      } else tr = freeTrackFor('audio', start, dur);
+      const c = { id: 'c' + uid(), type: 'audio', mediaId: m.id, track: tr, start, dur, in: inn, speed: 1, volume: op.volume != null ? Math.max(0, +op.volume) : 1, x: 0, y: 0, scale: 1, rot: 0, opacity: 1 };
+      project.clips.push(c); out.push(c.id); break;
+    }
+    case 'reload_media': {   // 파일을 바꾼 뒤 길이·파형 다시 재기: {op, path} 또는 {op, media(미디어 id)} 또는 {op, id(그 파일을 쓰는 클립 id)}
+      const m = op._m;
+      applyProbe(m, op._pr); op._reloaded = m;   // 길이가 같아도 내용이 바뀌었을 수 있어 캐시는 늘 버림
+      for (const c of project.clips) if (c.mediaId === m.id) out.push(c.id);
+      break;
     }
     default: throw new Error('모르는 작업: ' + op.op);
   }
@@ -220,10 +266,21 @@ async function rpc(method, p) {
     case 'edit': {
       needOpen();
       if (!Array.isArray(p.ops) || !p.ops.length) throw new Error('ops가 비었어요');
+      for (const op of p.ops) {   // 파일 재기(ffmpeg)는 기다려야 해서 먼저 해 둠
+        if (op.op === 'add_audio') op._pr = await probeFile(path.resolve(String(op.path || '')));
+        if (op.op === 'reload_media') {
+          const m = op.media ? project.media.find(x => x.id === op.media) : op.id ? mediaById((project.clips.find(x => x.id === op.id) || {}).mediaId) : op.path ? mediaByPath(String(op.path)) : null;
+          if (!m) throw new Error('reload_media: 그 미디어를 못 찾았어요 (path · media · id 중 하나)');
+          op._m = m; op._pr = await probeFile(resolveMediaPath(m));
+        }
+      }
       const before = snapshot(), touched = [];
       try { for (const op of p.ops) applyOp(op, touched); }
       catch (e) { root = JSON.parse(before); applyScope(); afterLoad(); throw e; }   // 하나라도 틀리면 통째로 되돌림
       compactMain();
+      const reloaded = p.ops.map(op => op._reloaded).filter(Boolean);
+      for (const m of reloaded) forgetMediaCache(m);
+      if (reloaded.length) { player.resetAll(); renderMediaList(); }
       ctlSource = 'claude';
       try { commit(before); } finally { ctlSource = null; }
       selection = [...new Set(touched)].filter(id => project.clips.some(c => c.id === id));

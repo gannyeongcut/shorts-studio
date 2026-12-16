@@ -2794,7 +2794,7 @@ function maskPaneHtml(c, KN) {
       ? `<div class="prow inline"><div class="pl">높이</div><div class="pc">${nbox('maskH', v.h, { cls: 'half' })}<span class="spacer"></span>${KN(G('size'))}</div></div>`
       : `<div class="prow inline"><div class="pl">크기</div><div class="pc">${nbox('maskW', v.w, { pre: '↔', cls: 'half' })}<button class="mk-link ${am.link ? 'on' : ''}" id="iMaskLink" title="가로·세로 비율 잠그기">${am.link ? '🔗' : '⛓'}</button>${nbox('maskH', v.h, { pre: '↕', cls: 'half' })}<span class="spacer"></span>${KN(G('size'))}</div></div>`}
     ${prop('페더', 'maskFeather', v.feather, KN(G('feather')))}
-    ${t === 'rect' ? prop('둥근 모서리', 'maskRound', v.round, KN(G('round'))) : ''}
+    ${t === 'rect' ? prop('둥근 모서리', 'maskRound', v.round, KN(G('round'))) : `<div class="mk-dis" title="둥근 모서리는 직사각형 마스크에서만 써요">${prop('둥근 모서리', 'maskRound', 0, '<span class="kfn"></span>').replace(/data-(k|step)="maskRound"/g, 'disabled tabindex="-1"')}<div class="mini">직사각형 마스크에서만 둥글어져요 — 위에서 직사각형을 고르세요.</div></div>`}
     ${t === 'text' ? `<div class="prow"><div class="pl">글자</div><textarea id="iMaskText" class="txt" rows="2">${escapeHtml(am.text || '')}</textarea></div>` : ''}
     <div class="mini">${t === 'split' ? '선 아래쪽이 보여요. ' : t === 'film' ? '가로 띠 안쪽이 보여요. ' : ''}미리보기의 청록 점선을 끌면 옮겨지고, 점을 끌면 크기·회전이 바뀌어요.</div>`;
   return h + sec('mask', '마스크 설정', rows, { reset: true });

@@ -652,3 +652,6 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .tts button:not(.accent):not(.tts-sw) { background: #303035; border: 0; border-radius: 5px; padding: 5px 11px; color: #eee; }
 .tts button:not(.accent):not(.tts-sw):hover:not(:disabled) { background: #3c3c42; }
 .tts button.accent { border-radius: 5px; padding: 5px 14px; }
+/* 마스크: 이 모양에선 안 쓰는 값 (둥근 모서리 — 직사각형만) */
+.mk-dis .prow { opacity: .4; pointer-events: none; }
+.mk-dis > .mini { margin: -4px 0 6px; }

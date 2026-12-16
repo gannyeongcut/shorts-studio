@@ -375,7 +375,10 @@ function maskPathOnly(g, m, dw, dh) {
     case 'film': g.rect(-L, -h / 2, 2 * L, h); break;                        // 가로 띠
     case 'circle': g.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2); break;
     case 'rect': g.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) / 2 * clamp01(m.round || 0)); break;
-    case 'star': for (let i = 0; i < 10; i++) { const r = i % 2 ? 0.4 : 1, an = -Math.PI / 2 + i * Math.PI / 5; const px = Math.cos(an) * r * w / 2, py = (Math.sin(an) * r + 0.1) * h / 2; i ? g.lineTo(px, py) : g.moveTo(px, py); } g.closePath(); break;
+    case 'star': {
+      const P = []; for (let i = 0; i < 10; i++) { const r = i % 2 ? 0.4 : 1, an = -Math.PI / 2 + i * Math.PI / 5; P.push([Math.cos(an) * r * w / 2, (Math.sin(an) * r + 0.1) * h / 2]); }
+      roundPoly(g, P, clamp01(m.round || 0), [0.75, 0.35]); break;   // 100% 여도 별 모양이 남게: 뾰족한 끝은 75%, 안쪽 오목한 곳은 35%까지만
+    }
     case 'heart': {
       const X = (v) => v * w / 2, Y = (v) => v * h / 2;
       g.moveTo(X(0), Y(0.95));
@@ -403,6 +406,21 @@ function maskShape(g, m, dw, dh) {
   g.beginPath(); maskPathOnly(g, m, dw, dh); g.fill();
 }
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
+// 꼭짓점을 둥글게 한 다각형 (k 0~1: 1 = 꼭짓점마다 옆 변 절반까지 닿는 가장 큰 둥글기)
+function roundPoly(g, P, k0, ks) {   // ks = 꼭짓점 번갈아 곱할 값 (없으면 1)
+  const kOf = (i) => k0 * (ks ? ks[i % ks.length] : 1), k = k0;
+  const n = P.length, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  if (k < 0.001) { P.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); return; }
+  const s0 = mid(P[n - 1], P[0]); g.moveTo(s0[0], s0[1]);
+  for (let i = 0; i < n; i++) {
+    const p = P[i], a = P[(i + n - 1) % n], b = P[(i + 1) % n];
+    const ax = a[0] - p[0], ay = a[1] - p[1], bx = b[0] - p[0], by = b[1] - p[1], la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+    const th = Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by) / (la * lb || 1))));   // 꼭짓점 안쪽 각
+    const r = kOf(i) * Math.min(la, lb) / 2 * Math.tan(th / 2);   // 닿는 점이 변 가운데를 넘지 않는 반지름
+    g.arcTo(p[0], p[1], b[0], b[1], Math.max(0, r));
+  }
+  g.closePath();
+}
 const maskPool = [];
 const poolCv = (i, w, h) => { const cv = maskPool[i] || (maskPool[i] = document.createElement('canvas')); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.clearRect(0, 0, w, h); return [cv, g]; };
 function drawMasked(ctx, blit, dw, dh, masks) {

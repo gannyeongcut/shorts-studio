@@ -31,7 +31,7 @@ const TOOLS = [
   { name: 'seek', desc: '재생 위치 옮기기(초). 재생 중이면 멈춤.', props: { t: num }, req: ['t'] },
   { name: 'select', desc: '클립 고르기(사용자 화면에서도 골라지고 그 클립으로 타임라인이 옮겨감).', props: { ids: { type: 'array', items: str } }, req: ['ids'] },
   { name: 'snapshot', desc: '미리보기 화면을 그림으로 받기(완성 영상과 같은 그리기). t를 주면 그 시각으로 옮긴 뒤 찍음. width 기본 540.', props: { t: num, width: num }, image: true },
-  { name: 'edit', desc: '여러 고치기를 한 번에(사용자 쪽에서 Ctrl+Z 한 번에 되돌아감). 하나라도 틀리면 전부 취소. ops 항목: {op:"set", id, start?, dur?, in?, speed?, volume?, muted?, noAudio?(영상 자체 소리 없음 — 오디오 분리된 상태), text?, x?, y?, scale?, rot?, opacity?, color?, size?, track?} · {op:"shift", ids, by(초, -는 앞으로)} · {op:"split", id, t} · {op:"delete", ids} · {op:"add_text", text, start, dur?, like?(글자 모양 따올 자막 id), track?}. 메인 영상 길이·속도를 바꾸면 뒤 컷·자막이 따라 당겨짐(연동 설정대로). label은 사용자 화면에 잠깐 뜨는 설명.', props: { ops: { type: 'array', items: { type: 'object' } }, label: str }, req: ['ops'] },
+  { name: 'edit', desc: '여러 고치기를 한 번에(사용자 쪽에서 Ctrl+Z 한 번에 되돌아감). 하나라도 틀리면 전부 취소. ops 항목: {op:"set", id(템플릿·복합 클립 안쪽 클립 id도 됨 — 안쪽은 글자·모양·위치만, clips 결과의 inner 에 안쪽 자막 id), parent?(안쪽이면 바깥 복합 클립 id 확인용), start?, dur?, in?, speed?, volume?, muted?, noAudio?(영상 자체 소리 없음 — 오디오 분리된 상태), text?, x?, y?, scale?, rot?, opacity?, color?, size?, track?} · {op:"shift", ids, by(초, -는 앞으로)} · {op:"split", id, t} · {op:"delete", ids} · {op:"add_text", text, start, dur?, like?(글자 모양 따올 자막 id — 그 자막에 등장 효과가 있으면 새 자막에도 넣음), track?, fx?(true=등장 효과 넣기, false=안 넣기)} · {op:"text_fx", ids, pop?(기본 true: 0.8→1.08→1배 등장), bang?(기본 true: 「!」 자막 위치 떨림), remove?(true=효과 빼기)} — 앱 「등장 효과」 버튼과 같은 값. 자른(split) 뒷조각은 효과가 빠지니 필요하면 text_fx 로 다시 · {op:"add_audio", path(소리 파일 절대 경로), start, in?(파일 안 시작 초), dur?(없으면 파일 끝까지), track?(없으면 빈 오디오 트랙), volume?} · {op:"reload_media", path | media(미디어 id) | id(그 파일을 쓰는 클립 id)} = 파일을 바꾼 뒤 길이·파형·미리듣기 다시 읽기. 메인 영상 길이·속도를 바꾸면 뒤 컷·자막이 따라 당겨짐(연동 설정대로). label은 사용자 화면에 잠깐 뜨는 설명.', props: { ops: { type: 'array', items: { type: 'object' } }, label: str }, req: ['ops'] },
   { name: 'undo', desc: '되돌리기 한 번(Ctrl+Z와 같음).', props: {} },
   { name: 'redo', desc: '다시 하기 한 번.', props: {} },
   { name: 'notes', desc: '사용자가 M 키로 남긴 타임라인 메모(처리 안 된 것만, all=true면 전부). 각 메모: id·t(초)·text·done·reply.', props: { all: { type: 'boolean' } } },
@@ -39,7 +39,7 @@ const TOOLS = [
   { name: 'note_add', desc: '타임라인에 메모 남기기(사용자에게 확인을 부탁할 자리 등).', props: { t: num, text: str }, req: ['t', 'text'] },
   { name: 'edit_log', desc: '손봄 기록: 되돌리기 단계마다 바뀐 것(클립·필드·전→후). source="user"면 사용자가 직접 바꾼 것만, "claude"면 이 통로로 바꾼 것만.', props: { limit: num, source: { type: 'string', enum: ['user', 'claude'] } } },
   { name: 'save', desc: '지금 프로젝트를 바로 저장(평소엔 앱이 몇 초마다 알아서 저장).', props: {} },
-  { name: 'open', desc: '홈 화면의 프로젝트를 이름(일부도 됨)으로 열기.', props: { name: str }, req: ['name'] },
+  { name: 'open', desc: '홈 화면의 프로젝트를 이름(일부도 됨)으로 열기. 사본을 만들지 않고 그 프로젝트를 그대로 다시 엶(이미 열려 있어도 저장 뒤 다시 읽음). 길이가 바뀐 소리·영상 파일은 다시 재서 refreshed 로 알려 줌.', props: { name: str }, req: ['name'] },
   { name: 'export', desc: '영상 내보내기 시작(1080×1920, 유튜브 음량 맞춤). 바로 돌아오고, 끝났는지는 export_status로 봄. out 없으면 사용자 동영상 폴더/<프로젝트 이름>.mp4.', props: { out: str } },
   { name: 'check', desc: '자동 점검: 말 도중 끊긴 컷(가운데 채널 목소리가 컷 경계 앞뒤로 이어짐 — 쇼츠 도구 tlvoice.edge_voiced와 같은 기준, msg에 원본 시각)·1~2프레임 조각·메인 영상 빈틈·영상 끝 밖으로 나간 자막·0.5초 미만 자막·화면 밖 자막·너무 크거나 작은 소리. 각 항목: t(초)·kind·msg·id(클립). 고친 뒤 다시 돌려 0개인지 확인.', props: {} },
   { name: 'export_status', desc: '내보내기 진행 상황: state(running/done/failed/cancelled)·progress(0~1)·msg·out.', props: {} }

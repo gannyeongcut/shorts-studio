@@ -141,18 +141,67 @@ function clipSummary(c) {
   if (m) o.media = m.name;
   if (c.type === 'video' || c.type === 'audio') { o.in = r3(c.in || 0); if ((c.speed || 1) !== 1) o.speed = r3(c.speed); if (c.volume != null && c.volume !== 1) o.volume = r3(c.volume); if (c.noAudio) o.noAudio = true; }
   if (c.type !== 'audio') { o.x = r3(c.x || 0); o.y = r3(c.y || 0); o.scale = r3(c.scale == null ? 1 : c.scale); }
-  if (c.type === 'compound') o.clips = (c.clips || []).length;
+  if (c.type === 'compound') { o.clips = (c.clips || []).length; o.inner = allClipsDeep(c.clips || []).filter(x => x.type === 'text').map(x => ({ id: x.id, text: x.text })); }   // 안쪽 글자는 set 으로 고칠 수 있음
   const k = Object.keys(c.kfs || {}).filter(g => (c.kfs[g] || []).length); if (k.length) o.keyframes = k;
   return o;
 }
+// 등장 효과 넣기 (app.js applyTextFx 의 한 클립 몫, 되돌리기 기록은 edit 이 한 번에)
+function putTextFx(c, opts) {
+  stripTextFx(c);
+  const fx = textFxFor(c, opts);
+  if (!fx.scale.length && !fx.pos) return;
+  c.kfs = c.kfs || {};
+  if (fx.scale.length) c.kfs.scale = fx.scale;
+  if (fx.pos) c.kfs.pos = fx.pos;
+  c.fx = fx.pos ? 'bang' : 'pop';
+}
+// 템플릿(복합 클립) 안쪽 클립 찾기: { clip, parent(가장 바깥 복합 클립) }
+function innerClip(id) {
+  for (const top of project.clips) {
+    if (!top.clips) continue;
+    const hit = allClipsDeep(top.clips).find(x => x.id === id);
+    if (hit) return { clip: hit, parent: top };
+  }
+  return null;
+}
 function findTrack(v) { return project.tracks.find(t => t.id === v || t.name === v); }
+// 소리·영상 파일: 경로로 미디어 찾기, 바뀐 파일 다시 재기 (add_audio · reload_media · open)
+const normPath = (a) => path.resolve(String(a).trim().replace(/^["']|["']$/g, '')).normalize('NFC').toLowerCase();   // 구분자·대소문자·한글 조합형(NFD) 차이 무시
+const samePath = (a, b) => normPath(a) === normPath(b);
+function fileKey(f) { try { const st = fs.statSync(f); return st.dev + ':' + st.ino; } catch { return null; } }
+function mediaByPath(f) {
+  const ms = project.media.filter(m => !m.builtin && m.path);
+  const hit = ms.find(m => samePath(m.path, f)); if (hit) return hit;
+  const k = fileKey(f); return k ? ms.find(m => fileKey(m.path) === k) : undefined;   // 글자가 달라도 같은 파일이면
+}
+// probe 결과(pr)를 미디어에 넣음. 길이·소리가 바뀌었으면 true
+function applyProbe(m, pr) {
+  const changed = Math.abs((m.duration || 0) - pr.duration) > 1e-3 || !!m.hasAudio !== !!pr.hasAudio;
+  m.duration = pr.duration; m.hasAudio = pr.hasAudio; m.audioCodec = pr.audioCodec;
+  return changed;
+}
+// 파일이 바뀐 미디어의 미리듣기·파형·장면 캐시를 버림 (캐시 파일 이름엔 크기·수정 시각이 들어 있어 새로 만들어짐)
+function forgetMediaCache(m) {
+  const p = resolveMediaPath(m);
+  peaksMem.delete(p); stripMem.delete(p); proxyCache.delete(p); vproxyCache.delete(p); analyzing.delete(p);
+}
+async function probeFile(f) {
+  if (!f || !fs.existsSync(f)) throw new Error('파일이 없어요: ' + f);
+  const pr = await probe(f);
+  if (!pr.ok) throw new Error('ffmpeg 를 찾을 수 없어요');
+  if (!pr.hasAudio && !pr.hasVideo) throw new Error('소리·영상이 없는 파일이에요: ' + f);
+  return pr;
+}
 function applyOp(op, out) {
-  const get = (id) => { const c = project.clips.find(x => x.id === id); if (!c) throw new Error('없는 클립: ' + id); return c; };
+  const get = (id) => { const c = project.clips.find(x => x.id === id); if (!c) throw new Error(innerClip(id) ? `${id} 는 템플릿(복합 클립) ${innerClip(id).parent.id} 안의 클립이에요 — 안쪽 클립은 set 으로 글자·모양·위치만 고칠 수 있어요` : '없는 클립: ' + id); return c; };
   switch (op.op) {
     case 'set': {
-      const c = get(op.id), tr = trackById(c.track) || {};
+      const inner = project.clips.some(x => x.id === op.id) ? null : innerClip(op.id);   // 템플릿(복합 클립) 안쪽: 글자·모양·위치만
+      if (inner && op.parent && inner.parent.id !== op.parent) throw new Error(`${op.id} 는 ${op.parent} 가 아니라 ${inner.parent.id} 안에 있어요`);
+      if (inner) { const bad = ['track', 'start', 'dur', 'speed', 'in'].filter(k => op[k] != null); if (bad.length) throw new Error(`템플릿 안쪽 클립 ${op.id} 는 ${bad.join('·')} 를 못 바꿔요 (바깥 ${inner.parent.id} 를 고치세요)`); }
+      const c = inner ? inner.clip : get(op.id), tr = inner ? {} : (trackById(c.track) || {});
       if (op.track != null) { const t = findTrack(op.track); if (!t) throw new Error('없는 트랙: ' + op.track); c.track = t.id; }
-      if (op.text != null) c.text = String(op.text);
+      if (op.text != null) { const nt = String(op.text); if (c.type === 'text') c.spans = adjustSpans(c.spans || [], c.text || '', nt); c.text = nt; if (c.fitWidth) fitTextWidth(c); }   // 부분 색 범위를 글자에 맞춰 옮기고, 제목 폭 맞추기면 크기 다시
       for (const f of ['color', 'size', 'font', 'opacity', 'rot']) if (op[f] != null) c[f] = op[f];
       for (const f of ['muted', 'noAudio']) if (op[f] != null) c[f] = !!op[f];
       if (op.in != null) c.in = Math.max(0, +op.in);
@@ -166,7 +215,7 @@ function applyOp(op, out) {
         c.x = (c.x || 0) + dx; c.y = (c.y || 0) + dy;
       }
       if (op.scale != null) { const s = +op.scale, base = c.scale == null ? 1 : c.scale; if (c.kfs && c.kfs.scale && c.kfs.scale.length && base) c.kfs.scale = c.kfs.scale.map(k => ({ ...k, v: k.v * s / base })); c.scale = s; }
-      out.push(c.id); break;
+      out.push(inner ? inner.parent.id : c.id); break;
     }
     case 'shift': { for (const id of op.ids) { const c = get(id); c.start = Math.max(0, c.start + (+op.by)); out.push(id); } break; }
     case 'split': {
@@ -178,9 +227,45 @@ function applyOp(op, out) {
     case 'add_text': {
       const like = op.like ? get(op.like) : project.clips.find(c => c.type === 'text' && !c.special);
       const c = Object.assign(clone(TEXT_BASE), like ? clone(like) : {}, { id: 'c' + uid(), text: String(op.text || ''), start: +op.start, dur: +(op.dur || 2) });
+      const likeFx = !!(like && (like.fx || (like.kfs && like.kfs.scale && like.kfs.scale.length)));
       delete c.kfs; delete c.fx;
+      if (like && like.kfs && like.kfs.scale && like.kfs.scale.length) c.scale = R.transformAt({ ...like, kfs: { scale: like.kfs.scale } }, like.start + like.dur).scale;   // 등장 효과 중간 크기가 아니라 제 크기
       c.track = op.track && findTrack(op.track) ? findTrack(op.track).id : (like ? like.track : freeTrackFor('text', c.start, c.dur));
+      if (op.fx === true || (op.fx !== false && likeFx)) putTextFx(c, { pop: true, bang: true });   // 따온 자막에 등장 효과가 있으면 새 자막에도 (fx:false 면 안 넣음)
       project.clips.push(c); ensureFont(c.font); out.push(c.id); break;
+    }
+    case 'text_fx': {   // 자막 등장 효과(앱 「등장 효과」 버튼과 같음): {op, ids, pop?(기본 true), bang?(기본 true, 「!」 떨림), remove?(true 면 효과 빼기)}
+      for (const id of op.ids || []) {
+        const c = get(id); if (c.type !== 'text') throw new Error('자막이 아님: ' + id);
+        if (op.remove) stripTextFx(c); else putTextFx(c, { pop: op.pop !== false, bang: op.bang !== false });
+        out.push(id);
+      }
+      break;
+    }
+    case 'add_audio': {   // 새 소리 파일을 타임라인에: {op, path, start, in?, dur?, track?, volume?}
+      const f = path.resolve(String(op.path || '')), pr = op._pr;
+      let m = mediaByPath(f);
+      if (m) { if (applyProbe(m, pr)) op._reloaded = m; }
+      else { m = { id: 'm' + uid(), path: f, name: path.basename(f), type: 'audio', duration: pr.duration, w: 0, h: 0, hasAudio: pr.hasAudio, audioCodec: pr.audioCodec }; project.media.push(m); }
+      const inn = Math.max(0, +(op.in || 0)), start = Math.max(0, +op.start);
+      if (!(op.start != null && isFinite(start))) throw new Error('add_audio: start(초)가 필요해요');
+      if (inn >= m.duration - 1e-3) throw new Error(`add_audio: in ${inn}초가 파일 길이(${r3(m.duration)}초)를 넘어요`);
+      const dur = Math.min(op.dur != null ? Math.max(1 / fps(), +op.dur) : Infinity, m.duration - inn);
+      let tr;
+      if (op.track != null) {
+        const t = findTrack(op.track); if (!t) throw new Error('없는 트랙: ' + op.track);
+        const hit = project.clips.find(c => c.track === t.id && c.start < start + dur - 1e-3 && c.start + c.dur > start + 1e-3);
+        if (hit) throw new Error(`트랙 「${t.name}」 ${r3(start)}~${r3(start + dur)}초에 이미 클립 ${hit.id}가 있어요 (track 을 빼면 빈 오디오 트랙을 찾아 넣음)`);
+        tr = t.id;
+      } else tr = freeTrackFor('audio', start, dur);
+      const c = { id: 'c' + uid(), type: 'audio', mediaId: m.id, track: tr, start, dur, in: inn, speed: 1, volume: op.volume != null ? Math.max(0, +op.volume) : 1, x: 0, y: 0, scale: 1, rot: 0, opacity: 1 };
+      project.clips.push(c); out.push(c.id); break;
+    }
+    case 'reload_media': {   // 파일을 바꾼 뒤 길이·파형 다시 재기: {op, path} 또는 {op, media(미디어 id)} 또는 {op, id(그 파일을 쓰는 클립 id)}
+      const m = op._m;
+      applyProbe(m, op._pr); op._reloaded = m;   // 길이가 같아도 내용이 바뀌었을 수 있어 캐시는 늘 버림
+      for (const c of project.clips) if (c.mediaId === m.id) out.push(c.id);
+      break;
     }
     default: throw new Error('모르는 작업: ' + op.op);
   }
@@ -220,10 +305,21 @@ async function rpc(method, p) {
     case 'edit': {
       needOpen();
       if (!Array.isArray(p.ops) || !p.ops.length) throw new Error('ops가 비었어요');
+      for (const op of p.ops) {   // 파일 재기(ffmpeg)는 기다려야 해서 먼저 해 둠
+        if (op.op === 'add_audio') op._pr = await probeFile(path.resolve(String(op.path || '')));
+        if (op.op === 'reload_media') {
+          const m = op.media ? project.media.find(x => x.id === op.media) : op.id ? mediaById((project.clips.find(x => x.id === op.id) || {}).mediaId) : op.path ? mediaByPath(String(op.path)) : null;
+          if (!m) throw new Error('reload_media: 그 미디어를 못 찾았어요 (path · media · id 중 하나). 받은 것: ' + JSON.stringify({ path: op.path, media: op.media, id: op.id }) + ' · 비슷한 미디어: ' + JSON.stringify(project.media.filter(x => x.path && op.path && path.basename(x.path).toLowerCase() === path.basename(String(op.path)).toLowerCase()).map(x => ({ id: x.id, path: x.path }))));
+          op._m = m; op._pr = await probeFile(resolveMediaPath(m));
+        }
+      }
       const before = snapshot(), touched = [];
       try { for (const op of p.ops) applyOp(op, touched); }
       catch (e) { root = JSON.parse(before); applyScope(); afterLoad(); throw e; }   // 하나라도 틀리면 통째로 되돌림
       compactMain();
+      const reloaded = p.ops.map(op => op._reloaded).filter(Boolean);
+      for (const m of reloaded) forgetMediaCache(m);
+      if (reloaded.length) { player.resetAll(); renderMediaList(); }
       ctlSource = 'claude';
       try { commit(before); } finally { ctlSource = null; }
       selection = [...new Set(touched)].filter(id => project.clips.some(c => c.id === id));
@@ -252,8 +348,17 @@ async function rpc(method, p) {
       const list = listProjects(), q = String(p.name || '');
       const hit = list.find(x => x.name === q) || list.find(x => (x.name || '').includes(q));
       if (!hit) throw new Error('그런 이름의 프로젝트가 없어요: ' + q);
-      await openProject(hit.file || path.join(hit.folder, 'project.ssp'));
-      return { name: root.name };
+      // 홈 목록의 프로젝트는 그 폴더를 그대로 엶 (openProject 는 바깥 .ssp 가져오기라 사본이 하나씩 생겼음)
+      if (!homeOpen && dirty && projFolder) writeProjectFiles(true);
+      await openProjectFolder(hit);
+      // 여는 김에 파일이 바뀐 소리·영상(길이가 달라진 것)을 다시 잼
+      const refreshed = [];
+      for (const m of project.media) {
+        if (m.builtin || m.type === 'image' || !m.path || !fs.existsSync(m.path)) continue;
+        try { const pr = await probe(m.path); if (pr.ok && pr.duration && applyProbe(m, pr)) { forgetMediaCache(m); refreshed.push(m.name); } } catch { }
+      }
+      if (refreshed.length) { dirty = true; player.resetAll(); renderMediaList(); renderTimeline(); requestDraw(); }
+      return { name: root.name, folder: projFolder, refreshed };
     }
     case 'export': {
       needOpen();
@@ -285,6 +390,7 @@ function startControl() {
     if (req.method !== 'POST' || req.url !== '/rpc') return send(404, { ok: false, error: 'not found' });
     if (req.headers.authorization !== 'Bearer ' + token) return send(401, { ok: false, error: 'token' });
     let body = '';
+    req.setEncoding('utf8');   // 한글이 조각 경계에서 깨지지 않게
     req.on('data', d => { body += d; if (body.length > 20e6) req.destroy(); });
     req.on('end', async () => {
       try { const q = JSON.parse(body || '{}'); send(200, { ok: true, result: await rpc(q.method, q.params) }); }

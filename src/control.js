@@ -147,8 +147,14 @@ function clipSummary(c) {
 }
 function findTrack(v) { return project.tracks.find(t => t.id === v || t.name === v); }
 // 소리·영상 파일: 경로로 미디어 찾기, 바뀐 파일 다시 재기 (add_audio · reload_media · open)
-const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
-function mediaByPath(f) { return project.media.find(m => !m.builtin && m.path && samePath(m.path, f)); }
+const normPath = (a) => path.resolve(String(a).trim().replace(/^["']|["']$/g, '')).normalize('NFC').toLowerCase();   // 구분자·대소문자·한글 조합형(NFD) 차이 무시
+const samePath = (a, b) => normPath(a) === normPath(b);
+function fileKey(f) { try { const st = fs.statSync(f); return st.dev + ':' + st.ino; } catch { return null; } }
+function mediaByPath(f) {
+  const ms = project.media.filter(m => !m.builtin && m.path);
+  const hit = ms.find(m => samePath(m.path, f)); if (hit) return hit;
+  const k = fileKey(f); return k ? ms.find(m => fileKey(m.path) === k) : undefined;   // 글자가 달라도 같은 파일이면
+}
 // probe 결과(pr)를 미디어에 넣음. 길이·소리가 바뀌었으면 true
 function applyProbe(m, pr) {
   const changed = Math.abs((m.duration || 0) - pr.duration) > 1e-3 || !!m.hasAudio !== !!pr.hasAudio;
@@ -270,7 +276,7 @@ async function rpc(method, p) {
         if (op.op === 'add_audio') op._pr = await probeFile(path.resolve(String(op.path || '')));
         if (op.op === 'reload_media') {
           const m = op.media ? project.media.find(x => x.id === op.media) : op.id ? mediaById((project.clips.find(x => x.id === op.id) || {}).mediaId) : op.path ? mediaByPath(String(op.path)) : null;
-          if (!m) throw new Error('reload_media: 그 미디어를 못 찾았어요 (path · media · id 중 하나)');
+          if (!m) throw new Error('reload_media: 그 미디어를 못 찾았어요 (path · media · id 중 하나). 받은 것: ' + JSON.stringify({ path: op.path, media: op.media, id: op.id }) + ' · 비슷한 미디어: ' + JSON.stringify(project.media.filter(x => x.path && op.path && path.basename(x.path).toLowerCase() === path.basename(String(op.path)).toLowerCase()).map(x => ({ id: x.id, path: x.path }))));
           op._m = m; op._pr = await probeFile(resolveMediaPath(m));
         }
       }
@@ -351,6 +357,7 @@ function startControl() {
     if (req.method !== 'POST' || req.url !== '/rpc') return send(404, { ok: false, error: 'not found' });
     if (req.headers.authorization !== 'Bearer ' + token) return send(401, { ok: false, error: 'token' });
     let body = '';
+    req.setEncoding('utf8');   // 한글이 조각 경계에서 깨지지 않게
     req.on('data', d => { body += d; if (body.length > 20e6) req.destroy(); });
     req.on('end', async () => {
       try { const q = JSON.parse(body || '{}'); send(200, { ok: true, result: await rpc(q.method, q.params) }); }

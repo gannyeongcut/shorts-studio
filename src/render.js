@@ -12,6 +12,9 @@ function lerp(a, b, t) { return a + (b - a) * t; }
 // 키프레임: 값마다 따로 (캡컷과 같음). t 는 클립 시작 기준 초.
 // clip.kfs = { scale:[{t,v}], pos:[{t,x,y}], rot:[{t,v}], opacity:[{t,v}], volume:[{t,v}] }
 const KF_KEYS = { scale: ['v'], pos: ['x', 'y'], rot: ['v'], opacity: ['v'], volume: ['v'] };
+// 마스크 키프레임은 같은 kfs 안에 'm:<마스크id>:<값>' 이름으로 (자르기·합치기·키프레임 끌기가 그대로 따라감)
+const MASK_KF = { pos: ['x', 'y'], size: ['w', 'h'], rot: ['v'], feather: ['v'], round: ['v'] };
+const kfKeys = (g) => KF_KEYS[g] || (g.startsWith('m:') ? MASK_KF[g.split(':')[2]] : null) || ['v'];
 function kfInterp(list, lt, keys) {
   if (!list || !list.length) return null;
   const pick = (k) => Object.fromEntries(keys.map(n => [n, k[n]]));
@@ -41,14 +44,40 @@ function migrateKf(clip) {
 function transformAt(clip, t) {
   const tf = { x: clip.x || 0, y: clip.y || 0, scale: clip.scale == null ? 1 : clip.scale, rot: clip.rot || 0, opacity: clip.opacity == null ? 1 : clip.opacity };
   if (Array.isArray(clip.kf) && clip.kf.length) migrateKf(clip);
-  const k = clip.kfs; if (!k) return tf;
+  const k = clip.kfs; if (!k) { if (clip.masks || clip.mask) tf.masks = masksAt(clip, t); return tf; }
   const lt = t - clip.start;
   let r;
+  if (clip.masks || clip.mask) tf.masks = masksAt(clip, t);
   if ((r = kfInterp(k.scale, lt, ['v']))) tf.scale = r.v;
   if ((r = kfInterp(k.pos, lt, ['x', 'y']))) { tf.x = r.x; tf.y = r.y; }
   if ((r = kfInterp(k.rot, lt, ['v']))) tf.rot = r.v;
   if ((r = kfInterp(k.opacity, lt, ['v']))) tf.opacity = r.v;
   return tf;
+}
+// ── 마스크 (캡컷 「마스크」) ──
+// clip.masks = [{ id, type: split|film|circle|rect|star|heart|text, x, y (클립 가운데 기준 -1~1, y 위 +),
+//   w, h (클립 상자 폭·높이에 대한 비율), rot (도), feather (0~1), round (0~1, 직사각형), invert, text, link }]
+// clip.maskOff = true 면 전부 끔. 여러 개면 보이는 곳을 합침. 예전 clip.mask(분할 하나)도 읽음.
+const MASK_DEF = { x: 0, y: 0, w: 0.5, h: 0.5, rot: 0, feather: 0, round: 0, invert: false };
+function masksOf(clip) {
+  if (clip.masks) return clip.masks;
+  if (clip.mask && clip.mask.type === 'split') return [{ ...MASK_DEF, id: 'm0', ...clip.mask }];
+  return [];
+}
+function maskAt(clip, m, t) {
+  const o = { ...MASK_DEF, ...m }, k = clip.kfs;
+  if (!k) return o;
+  const lt = t - clip.start, g = 'm:' + m.id + ':';
+  let r;
+  if ((r = kfInterp(k[g + 'pos'], lt, ['x', 'y']))) { o.x = r.x; o.y = r.y; }
+  if ((r = kfInterp(k[g + 'size'], lt, ['w', 'h']))) { o.w = r.w; o.h = r.h; }
+  for (const n of ['rot', 'feather', 'round']) if ((r = kfInterp(k[g + n], lt, ['v']))) o[n] = r.v;
+  return o;
+}
+function masksAt(clip, t) {
+  if (clip.maskOff || clip.type === 'text' || clip.type === 'audio') return null;
+  const ms = masksOf(clip);
+  return ms.length ? ms.map(m => maskAt(clip, m, t)) : null;
 }
 function volumeAt(clip, t) {
   const r = clip.kfs && kfInterp(clip.kfs.volume, t - clip.start, ['v']);
@@ -324,7 +353,7 @@ function drawVisual(ctx, src, sw, sh, clip, tf, W, H, sub) {
   if (tf.rot) ctx.rotate(tf.rot * Math.PI / 180);
   if (clip.flipX) ctx.scale(-1, 1);
   const dw = sw * s, dh = sh * s;
-  if (clip.mask && clip.mask.type === 'split') drawSplitMasked(ctx, blit, dw, dh, clip.mask);
+  if (tf.masks && tf.masks.length) drawMasked(ctx, blit, dw, dh, tf.masks);
   else blit(ctx, -dw / 2, -dh / 2, dw, dh);
   ctx.restore();
 }
@@ -338,34 +367,71 @@ function splitGeom(dw, dh, m) {
   if (m.invert) { nx = -nx; ny = -ny; }
   return { mx, my, nx, ny };
 }
-function drawSplitMasked(ctx, blit, dw, dh, m) {
-  const { mx, my, nx, ny } = splitGeom(dw, dh, m);
-  const f = Math.max(0, m.feather || 0);
-  if (f < 0.002) {   // 흐림 없음: 반평면으로 자르기
-    const L = (Math.abs(dw) + Math.abs(dh)) * 2, tx = -ny, ty = nx;
-    ctx.beginPath();
-    ctx.moveTo(mx + tx * L, my + ty * L); ctx.lineTo(mx - tx * L, my - ty * L);
-    ctx.lineTo(mx - tx * L + nx * L, my - ty * L + ny * L); ctx.lineTo(mx + tx * L + nx * L, my + ty * L + ny * L);
-    ctx.closePath(); ctx.clip();
-    blit(ctx, -dw / 2, -dh / 2, dw, dh);
+// 마스크 경로 — g 의 원점은 마스크 가운데, 이미 회전됨 (px, y 아래 +)
+function maskPathOnly(g, m, dw, dh) {
+  const w = Math.abs((m.w ?? 0.5) * dw), h = Math.abs((m.h ?? 0.5) * dh), L = (Math.abs(dw) + Math.abs(dh)) * 2;
+  switch (m.type) {
+    case 'split': g.rect(-L, 0, 2 * L, L); break;                           // 선 아래쪽이 보임
+    case 'film': g.rect(-L, -h / 2, 2 * L, h); break;                        // 가로 띠
+    case 'circle': g.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2); break;
+    case 'rect': g.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) / 2 * clamp01(m.round || 0)); break;
+    case 'star': for (let i = 0; i < 10; i++) { const r = i % 2 ? 0.4 : 1, an = -Math.PI / 2 + i * Math.PI / 5; const px = Math.cos(an) * r * w / 2, py = (Math.sin(an) * r + 0.1) * h / 2; i ? g.lineTo(px, py) : g.moveTo(px, py); } g.closePath(); break;
+    case 'heart': {
+      const X = (v) => v * w / 2, Y = (v) => v * h / 2;
+      g.moveTo(X(0), Y(0.95));
+      g.bezierCurveTo(X(-0.55), Y(0.55), X(-1.05), Y(0.05), X(-1), Y(-0.4));
+      g.bezierCurveTo(X(-0.95), Y(-0.95), X(-0.25), Y(-1.1), X(0), Y(-0.55));
+      g.bezierCurveTo(X(0.25), Y(-1.1), X(0.95), Y(-0.95), X(1), Y(-0.4));
+      g.bezierCurveTo(X(1.05), Y(0.05), X(0.55), Y(0.55), X(0), Y(0.95));
+      g.closePath(); break;
+    }
+    default: g.rect(-w / 2, -h / 2, w, h);
+  }
+}
+// 마스크 모양을 흰색으로 채움 — g 의 원점은 클립 상자 가운데
+function maskShape(g, m, dw, dh) {
+  g.translate((m.x || 0) * dw / 2, -(m.y || 0) * dh / 2); g.rotate((m.rot || 0) * Math.PI / 180);
+  if (m.type === 'text') {
+    const w = Math.abs((m.w ?? 0.5) * dw), h = Math.abs((m.h ?? 0.5) * dh);
+    const txt = String(m.text || '텍스트').split('\n'), fam = m.font || '"Pretendard", "Malgun Gothic", sans-serif';
+    g.font = `900 100px ${fam}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const tw = Math.max(1, ...txt.map(x => g.measureText(x).width)), th = 115 * txt.length;
+    g.scale(w / tw, h / th);
+    txt.forEach((x, i) => g.fillText(x, 0, (i - (txt.length - 1) / 2) * 115));
     return;
   }
-  // 흐림 있음: 따로 그린 뒤 경계에 그라데이션 알파
+  g.beginPath(); maskPathOnly(g, m, dw, dh); g.fill();
+}
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+const maskPool = [];
+const poolCv = (i, w, h) => { const cv = maskPool[i] || (maskPool[i] = document.createElement('canvas')); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.clearRect(0, 0, w, h); return [cv, g]; };
+function drawMasked(ctx, blit, dw, dh, masks) {
+  const m0 = masks[0];
+  if (masks.length === 1 && !m0.invert && (m0.feather || 0) < 0.002 && m0.type !== 'text') {   // 빠른 길: 그 모양으로 자르기만
+    ctx.save();
+    const tx = (m0.x || 0) * dw / 2, ty = -(m0.y || 0) * dh / 2, a = (m0.rot || 0) * Math.PI / 180;
+    ctx.translate(tx, ty); ctx.rotate(a); ctx.beginPath(); maskPathOnly(ctx, m0, dw, dh); ctx.rotate(-a); ctx.translate(-tx, -ty);
+    ctx.clip(); blit(ctx, -dw / 2, -dh / 2, dw, dh); ctx.restore();
+    return;
+  }
   const tm = ctx.getTransform(), k = Math.hypot(tm.a, tm.b) || 1;
   const cw = Math.max(2, Math.ceil(Math.abs(dw) * k)), ch = Math.max(2, Math.ceil(Math.abs(dh) * k));
-  let cv = maskCanvases.pop() || document.createElement('canvas');
-  if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
-  const c2 = cv.getContext('2d');
-  c2.setTransform(1, 0, 0, 1, 0, 0); c2.globalCompositeOperation = 'source-over'; c2.clearRect(0, 0, cw, ch);
+  const [cv, c2] = poolCv(0, cw, ch);
   blit(c2, 0, 0, cw, ch);
-  const band = f * Math.min(Math.abs(dw), Math.abs(dh)) * 0.5 * k;
-  const px = cw / 2 + mx * k, py = ch / 2 + my * k;
-  const g = c2.createLinearGradient(px - nx * band / 2, py - ny * band / 2, px + nx * band / 2, py + ny * band / 2);
-  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
-  c2.globalCompositeOperation = 'destination-in'; c2.fillStyle = g; c2.fillRect(0, 0, cw, ch);
-  c2.globalCompositeOperation = 'source-over';
+  const [mc, mg] = poolCv(1, cw, ch);
+  const blurK = Math.min(Math.abs(dw), Math.abs(dh)) * 0.2 * k;
+  for (const m of masks) {                       // 여러 개면 보이는 곳을 합침
+    const f = m.feather || 0, br = f > 0.002 ? f * blurK : 0, pad = Math.ceil(br * 3);   // 흐림이 캔버스 가장자리에서 옅어지지 않게 둘레를 넉넉히
+    const [tc, tg] = poolCv(2, cw + 2 * pad, ch + 2 * pad);
+    if (m.invert) { tg.fillStyle = '#fff'; tg.fillRect(0, 0, cw + 2 * pad, ch + 2 * pad); tg.globalCompositeOperation = 'destination-out'; }
+    tg.setTransform(k, 0, 0, k, cw / 2 + pad, ch / 2 + pad);
+    if (br) tg.filter = `blur(${br.toFixed(2)}px)`;
+    tg.fillStyle = '#fff'; maskShape(tg, m, dw, dh);
+    tg.setTransform(1, 0, 0, 1, 0, 0); tg.filter = 'none'; tg.globalCompositeOperation = 'source-over';
+    mg.drawImage(tc, -pad, -pad);
+  }
+  c2.globalCompositeOperation = 'destination-in'; c2.drawImage(mc, 0, 0); c2.globalCompositeOperation = 'source-over';
   ctx.drawImage(cv, -dw / 2, -dh / 2, dw, dh);
-  maskCanvases.push(cv);
 }
 
 // 한 프레임 합성.
@@ -419,4 +485,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { cropOf, splitGeom, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

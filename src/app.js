@@ -1172,20 +1172,7 @@ function drawOverlay() {
     octx.strokeStyle = '#ffffff'; octx.lineWidth = 1.2;
     octx.beginPath(); g.corners.forEach(([x, y], i) => i ? octx.lineTo(x, y) : octx.moveTo(x, y)); octx.closePath(); octx.stroke();
     if (selection.length > 1) continue;
-    if (c.mask && c.mask.type === 'split' && c.type !== 'text') {
-      const { mx, my, nx, ny } = R.splitGeom(g.b.w * (c.flipX ? -1 : 1), g.b.h, c.mask);
-      const a = g.tf.rot * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
-      const toV = (lx, ly) => toView(g.sr, g.b.cx + lx * cos - ly * sin, g.b.cy + lx * sin + ly * cos);
-      const L = Math.hypot(g.b.w, g.b.h), tx = -ny, ty = nx;
-      octx.save(); octx.beginPath(); octx.rect(g.sr.ox, g.sr.oy, g.sr.w, g.sr.h); octx.clip();
-      octx.setLineDash([6, 5]); octx.strokeStyle = '#ffd34d'; octx.lineWidth = 1.5;
-      const p1 = toV(mx + tx * L, my + ty * L), p2 = toV(mx - tx * L, my - ty * L);
-      octx.beginPath(); octx.moveTo(p1[0], p1[1]); octx.lineTo(p2[0], p2[1]); octx.stroke();
-      const pc = toV(mx, my), pn = toV(mx + nx * 40 * (g.b.h / g.sr.h), my + ny * 40 * (g.b.h / g.sr.h));
-      octx.setLineDash([]); octx.beginPath(); octx.arc(pc[0], pc[1], 4, 0, Math.PI * 2); octx.fillStyle = '#ffd34d'; octx.fill();
-      octx.beginPath(); octx.moveTo(pc[0], pc[1]); octx.lineTo(pn[0], pn[1]); octx.stroke();
-      octx.restore();
-    }
+    if (maskEditOn(c)) { drawMaskOverlay(c, g); continue; }   // 마스크 칸이 열려 있으면 마스크 테두리·손잡이만
     for (const [x, y] of g.corners) { octx.beginPath(); octx.arc(x, y, 5, 0, Math.PI * 2); octx.fillStyle = '#fff'; octx.fill(); octx.strokeStyle = '#555'; octx.lineWidth = 1; octx.stroke(); }
     // 회전 손잡이
     const [rx, ry] = g.rotH;
@@ -1275,6 +1262,86 @@ function hitTest(px, py) {
   }
   return null;
 }
+// ── 미리보기에서 마스크 잡기 (마스크 칸이 열려 있을 때) ──
+const maskEditOn = (c) => !!(c && c.masks && c.masks.length && activeMask(c) && selection.length === 1 && insp.querySelector('[data-segpane="2"]:not(.hidden)'));
+function maskFrame(c, g) {   // 마스크 틀 ↔ 화면 좌표 변환 (g = selGeom)
+  const m = maskNow(c, activeMask(c)), bw = g.b.w, bh = g.b.h, fx = c.flipX ? -1 : 1;
+  const sc = g.sr.w / project.width, ca = g.tf.rot * Math.PI / 180, ma = (m.rot || 0) * Math.PI / 180;
+  const mx = (m.x || 0) * bw / 2, my = -(m.y || 0) * bh / 2;
+  const localToView = (lx, ly) => { lx *= fx; return [g.sr.ox + (g.b.cx + lx * Math.cos(ca) - ly * Math.sin(ca)) * sc, g.sr.oy + (g.b.cy + lx * Math.sin(ca) + ly * Math.cos(ca)) * sc]; };
+  const toV = (u, v) => localToView(mx + u * Math.cos(ma) - v * Math.sin(ma), my + u * Math.sin(ma) + v * Math.cos(ma));
+  const viewToLocal = (vx, vy) => { const px = (vx - g.sr.ox) / sc - g.b.cx, py = (vy - g.sr.oy) / sc - g.b.cy; return [fx * (px * Math.cos(ca) + py * Math.sin(ca)), -px * Math.sin(ca) + py * Math.cos(ca)]; };
+  const toM = (vx, vy) => { const [lx, ly] = viewToLocal(vx, vy), ux = lx - mx, uy = ly - my; return [ux * Math.cos(ma) + uy * Math.sin(ma), -ux * Math.sin(ma) + uy * Math.cos(ma)]; };
+  const w = Math.abs(m.w * bw), h = Math.abs(m.h * bh);
+  const hasBox = !['split', 'film'].includes(m.type);
+  const pts = { center: toV(0, 0), rot: toV(0, (hasBox || m.type === 'film' ? -h / 2 : 0) - 26 / sc) };
+  if (hasBox) pts.corners = [toV(-w / 2, -h / 2), toV(w / 2, -h / 2), toV(w / 2, h / 2), toV(-w / 2, h / 2)];
+  if (m.type === 'film') pts.edges = [toV(0, -h / 2), toV(0, h / 2)];
+  return { m, bw, bh, sc, ca, ma, mx, my, fx, w, h, toV, toM, viewToLocal, pts, hasBox };
+}
+function drawMaskOverlay(c, g) {
+  const F = maskFrame(c, g), m = F.m;
+  octx.save();
+  octx.beginPath(); octx.rect(g.sr.ox, g.sr.oy, g.sr.w, g.sr.h); octx.clip();
+  // 마스크 틀로 옮겨 모양 경로를 그대로 그림
+  octx.save();
+  octx.translate(g.sr.ox, g.sr.oy); octx.scale(F.sc, F.sc); octx.translate(g.b.cx, g.b.cy); octx.rotate(F.ca); octx.scale(F.fx, 1); octx.translate(F.mx, F.my); octx.rotate(F.ma);
+  octx.beginPath();
+  if (m.type === 'text') octx.rect(-F.w / 2, -F.h / 2, F.w, F.h);
+  else if (m.type === 'split') { const L = (F.bw + F.bh) * 2; octx.moveTo(-L, 0); octx.lineTo(L, 0); }
+  else if (m.type === 'film') { const L = (F.bw + F.bh) * 2; octx.moveTo(-L, -F.h / 2); octx.lineTo(L, -F.h / 2); octx.moveTo(-L, F.h / 2); octx.lineTo(L, F.h / 2); }
+  else R.maskPathOnly(octx, m, F.bw, F.bh);
+  octx.restore();
+  octx.setLineDash([6, 4]); octx.lineWidth = 1.6; octx.strokeStyle = '#22d3df'; octx.stroke(); octx.setLineDash([]);
+  const dot = ([x, y], r, fill) => { octx.beginPath(); octx.arc(x, y, r, 0, Math.PI * 2); octx.fillStyle = fill; octx.fill(); octx.strokeStyle = '#0b3438'; octx.lineWidth = 1; octx.stroke(); };
+  octx.strokeStyle = '#22d3df'; octx.lineWidth = 1.2; octx.beginPath(); octx.moveTo(...F.pts.center); octx.lineTo(...F.pts.rot); octx.stroke();
+  for (const p of F.pts.corners || []) dot(p, 5, '#fff');
+  for (const p of F.pts.edges || []) dot(p, 5, '#fff');
+  dot(F.pts.center, 4, '#22d3df');
+  dot(F.pts.rot, 6.5, '#22d3df');
+  octx.restore();
+}
+function maskHandleAt(e) {
+  const c = selClips()[0]; if (!maskEditOn(c)) return null;
+  const g = selGeom(c); if (!g) return null;
+  const F = maskFrame(c, g), wr = overlay.getBoundingClientRect(), vx = e.clientX - wr.left, vy = e.clientY - wr.top;
+  const near = ([x, y], r) => Math.hypot(vx - x, vy - y) <= r;
+  if (near(F.pts.rot, 11)) return { c, g, F, h: 'rot' };
+  const ci = (F.pts.corners || []).findIndex(p => near(p, 9)); if (ci >= 0) return { c, g, F, h: 'corner' };
+  if ((F.pts.edges || []).some(p => near(p, 9))) return { c, g, F, h: 'edge' };
+  if (!insideBox(c, ...stagePoint(e))) return null;
+  return { c, g, F, h: 'move' };   // 클립 안은 마스크 옮기기 (마스크 칸이 열려 있는 동안)
+}
+function dragMask(hit, e) {
+  const { c, g, F } = hit, m = activeMask(c), before = snapshot(), wr = overlay.getBoundingClientRect();
+  const v0 = [e.clientX - wr.left, e.clientY - wr.top], l0 = F.viewToLocal(...v0);
+  const a0 = Math.atan2(l0[1] - F.my, l0[0] - F.mx);
+  let moved = false;
+  const mm = (ev) => {
+    const v = [ev.clientX - wr.left, ev.clientY - wr.top], l = F.viewToLocal(...v);
+    if (hit.h === 'move') {
+      let nx = F.mx + (l[0] - l0[0]), ny = F.my + (l[1] - l0[1]);
+      if (ev.shiftKey) { if (Math.abs(l[0] - l0[0]) >= Math.abs(l[1] - l0[1])) ny = F.my; else nx = F.mx; }   // Shift = 한 축으로만
+      setMaskVal(c, m, 'maskX', nx / (F.bw / 2)); setMaskVal(c, m, 'maskY', -ny / (F.bh / 2));
+    } else if (hit.h === 'rot') {
+      let r = (F.m.rot || 0) + (Math.atan2(l[1] - F.my, l[0] - F.mx) - a0) * 180 / Math.PI;
+      r = ((r + 540) % 360) - 180;
+      if (ev.shiftKey) r = Math.round(r / 15) * 15;
+      setMaskVal(c, m, 'maskRot', +r.toFixed(2));
+    } else {
+      const [u, w] = F.toM(...v);
+      if (hit.h === 'edge') setMaskVal(c, m, 'maskH', Math.max(4, 2 * Math.abs(w)) / F.bh);
+      else {
+        const lock = m.link !== ev.shiftKey;   // Shift 를 누르면 그때만 반대로
+        if (lock) { const r = Math.hypot(u, w) / (Math.hypot(F.w / 2, F.h / 2) || 1); setMaskVal(c, m, 'maskW', Math.max(4, F.w * r) / F.bw); setMaskVal(c, m, 'maskH', Math.max(4, F.h * r) / F.bh); }
+        else { setMaskVal(c, m, 'maskW', Math.max(4, 2 * Math.abs(u)) / F.bw); setMaskVal(c, m, 'maskH', Math.max(4, 2 * Math.abs(w)) / F.bh); }
+      }
+    }
+    moved = true; requestDraw(); refreshInspectorKf();
+  };
+  const mu = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu); if (moved) { commit(before); renderInspector(); renderTimeline(); } };
+  window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
+}
 // 손잡이 찾기: 'rot' | 꼭짓점 번호 | null
 function handleAt(e) {
   if (selection.length !== 1) return null;
@@ -1293,6 +1360,7 @@ overlay.addEventListener('mousemove', (e) => {
 });
 overlay.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
+  { const mh = maskHandleAt(e); if (mh) { e.preventDefault(); dragMask(mh, e); return; } }
   const hd = handleAt(e);
   const [px, py] = stagePoint(e);
   let c = hd ? hd.g.c : hitTest(px, py);   // 맨 위에 보이는 것을 잡음 (자막이 영상보다 위)
@@ -1386,7 +1454,35 @@ function kfTimes(c, groups) {
   const gs = groups || Object.keys(c.kfs || {});
   return [...new Set(gs.flatMap(g => kfList(c, g).map(k => +k.t.toFixed(4))))].sort((a, b) => a - b);
 }
+// ── 마스크 (여러 개, 모양 7가지) — 그리기는 render.js, 키프레임 이름은 'm:<id>:<pos|size|rot|feather|round>' ──
+function migrateMask(c) {   // 예전 분할 마스크 하나(c.mask) → c.masks
+  if (c.mask && !c.masks) { if (c.mask.type === 'split') c.masks = [{ ...R.MASK_DEF, id: 'm' + uid(), ...c.mask }]; }
+  delete c.mask;
+}
+const maskById = (c, id) => (c.masks || []).find(m => m.id === id);
+const maskG = (m, f) => `m:${m.id}:${f}`;
+const maskNow = (c, m) => R.maskAt(c, m, T());
+const MASK_FIELD = { maskX: ['pos', 'x'], maskY: ['pos', 'y'], maskW: ['size', 'w'], maskH: ['size', 'h'], maskRot: ['rot', 'v'], maskFeather: ['feather', 'v'], maskRound: ['round', 'v'] };
+function setMaskVal(c, m, k, v) {
+  const [f, n] = MASK_FIELD[k], g = maskG(m, f), field = n === 'v' ? f : n;
+  const list = kfList(c, g);
+  if (!list.length) { m[field] = v; return; }
+  const lt = clamp(T() - c.start, 0, c.dur);
+  let kf = atKey(list, lt);
+  if (!kf) { kf = { t: lt, ...curGroupVal(c, g) }; list.push(kf); list.sort((a, b) => a.t - b.t); }
+  kf[n] = v;
+}
+function setGroupBase(c, g, val) {   // 키프레임을 다 지웠을 때 남길 값
+  if (g.startsWith('m:')) {
+    const [, id, f] = g.split(':'), m = maskById(c, id); if (!m) return;
+    if (f === 'pos') Object.assign(m, { x: val.x, y: val.y }); else if (f === 'size') Object.assign(m, { w: val.w, h: val.h }); else m[f] = val.v;
+  } else if (g === 'pos') Object.assign(c, { x: val.x, y: val.y }); else c[BASE_OF[g]] = val.v;
+}
 function curGroupVal(c, g) {
+  if (g.startsWith('m:')) {
+    const [, id, f] = g.split(':'), m = maskById(c, id), v = m ? maskNow(c, m) : R.MASK_DEF;
+    return f === 'pos' ? { x: v.x, y: v.y } : f === 'size' ? { w: v.w, h: v.h } : { v: v[f] };
+  }
   if (g === 'volume') return { v: R.volumeAt(c, T()) };
   const tf = R.transformAt(c, T());
   return g === 'pos' ? { x: tf.x, y: tf.y } : { v: tf[BASE_OF[g]] };
@@ -1436,7 +1532,7 @@ function toggleGroupKf(c, g, on) {
   if (i >= 0 && !on) {
     const val = curGroupVal(c, g);
     list.splice(i, 1);
-    if (!list.length) { if (g === 'pos') Object.assign(c, { x: val.x, y: val.y }); else c[BASE_OF[g]] = val.v; }
+    if (!list.length) setGroupBase(c, g, val);
   } else if (i < 0 && on) { list.push({ t: lt, ...curGroupVal(c, g) }); list.sort((a, b) => a.t - b.t); }
   if (!list.length) delete c.kfs[g];
   if (!Object.keys(c.kfs).length) delete c.kfs;
@@ -1458,7 +1554,7 @@ function clearKf(c, groups) {
     if (!c.kfs[g]) continue;
     const val = curGroupVal(c, g);
     delete c.kfs[g];
-    if (g === 'pos') Object.assign(c, { x: val.x, y: val.y }); else c[BASE_OF[g]] = val.v;
+    setGroupBase(c, g, val);
   }
   if (!Object.keys(c.kfs).length) delete c.kfs;
 }
@@ -1615,7 +1711,42 @@ function clipEl(c) {
   }
   if (selection.includes(c.id)) {   // 캡컷처럼 고른 클립에만, 너무 촘촘하면 건너뜀
     let lastX = -1e9;
-    for (const t of kfTimes(c)) { const x = t * pps; if (x - lastX < 8) continue; lastX = x; const dot = document.createElement('div'); dot.className = 'kfd'; dot.style.left = x + 'px'; d.appendChild(dot); }
+    for (const t of kfTimes(c)) {
+      const x = t * pps; if (x - lastX < 8) continue; lastX = x;
+      const dot = document.createElement('div'); dot.className = 'kfd'; dot.style.left = x + 'px'; dot.dataset.t = t; if (Math.abs(T() - (c.start + t)) < frame() / 2) dot.classList.add('on'); if (selKf && selKf.id === c.id && Math.abs(selKf.t - t) < frame() / 2) dot.classList.add('grab'); dot.title = '누르면 이 키프레임으로 가기 (가서 미리보기나 오른쪽 칸에서 값을 고치면 이 키프레임이 바뀌어요) · 좌우로 끌면 시각 옮기기 (재생선은 그대로)';
+      // 누르면 재생선을 그 키프레임에 맞춤 → 그 자리에서 끌거나 값을 바꾸면 이 키프레임이 고쳐짐 (캡컷처럼)
+      // 끌면 그 시각의 키프레임(확대·위치·회전 등 그 자리 전부)을 옮김. 한 프레임 단위, 컷 안에서만
+      dot.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return; e.stopPropagation(); e.preventDefault();
+        if (player.playing) player.pause();
+        if (!selection.includes(c.id)) selection = [c.id];
+        selKf = { id: c.id, t };
+        const x0 = e.clientX, f = frame(), before = snapshot();
+        const orig = clone(c.kfs || {});
+        let dragging = false, nt = t;
+        const mm = (ev) => {
+          if (!dragging && Math.abs(ev.clientX - x0) < 4) return;
+          dragging = true;
+          nt = clamp(Math.round((t + (ev.clientX - x0) / pps) / f) * f, 0, Math.max(0, c.dur - f));
+          const kfs = clone(orig);
+          for (const g of Object.keys(kfs)) {
+            const list = kfs[g], k = list.find(k => Math.abs(k.t - t) < f / 2); if (!k) continue;
+            const rest = list.filter(o => o !== k && Math.abs(o.t - nt) >= f / 2);   // 옮긴 자리에 있던 같은 값 키프레임은 덮어씀
+            k.t = nt; kfs[g] = [...rest, k].sort((a, b) => a.t - b.t);
+          }
+          c.kfs = kfs; dot.style.left = nt * pps + 'px'; dot.dataset.t = nt; dot.classList.add('drag');
+          requestDraw();   // 재생선은 그대로 둠 (끄는 마름모와 겹쳐 보여서 불편 — 2026-12-16 사용자)
+        };
+        const mu = () => {
+          window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
+          if (dragging && Math.abs(nt - t) >= f / 2) { selKf = { id: c.id, t: nt }; commit(before); renderTimeline(); renderInspector(); requestDraw(); }
+          else if (dragging) { c.kfs = orig; renderTimeline(); requestDraw(); }   // 제자리로 돌아오면 아무것도 안 바뀜
+          else { seek(c.start + t); renderTimeline(); renderInspector(); }       // 그냥 누르기 = 그 키프레임으로 가기
+        };
+        window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
+      });
+      d.appendChild(dot);
+    }
   }
   d.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
@@ -1846,7 +1977,16 @@ function renderTimelineFast() {
     [...row.children].forEach((el, i) => { const c = cs[i]; if (!c) return; el.style.left = c.start * pps + 'px'; el.style.width = Math.max(4, c.dur * pps) + 'px'; const s = el.querySelector('.sub'); if (s) s.textContent = clipSub(c) + fmt(c.dur); });
   }
 }
+// 재생선이 올라간 키프레임 마름모만 채워 보이기
+function markKfDots() {
+  const f = frame() / 2, now = T();
+  for (const dot of tlRows.querySelectorAll('.clip .kfd')) {
+    const c = clipById(dot.parentElement.dataset.id); if (!c) continue;
+    dot.classList.toggle('on', Math.abs(now - (c.start + +dot.dataset.t)) < f);
+  }
+}
 function updatePlayheadUI() {
+  markKfDots();
   $('#tlPlayhead').style.left = time * pps + 'px';
   $('#timeNow').textContent = fmtTC(time);
   $('#timeTotal').textContent = fmtTC(R.projectDuration(project));
@@ -2044,7 +2184,7 @@ function mergeClips() {
   let differ = false;
   for (const b of cs.slice(1)) {
     const off = b.start - a.start;
-    for (const k of ['x', 'y', 'scale', 'rot', 'opacity', 'volume', 'muted', 'noAudio', 'flipX', 'mask']) if (!eq(a, b, k)) differ = true;
+    for (const k of ['x', 'y', 'scale', 'rot', 'opacity', 'volume', 'muted', 'noAudio', 'flipX', 'masks', 'maskOff']) if (!eq(a, b, k)) differ = true;
     // 키프레임은 이어 붙임 (한쪽에만 있으면 다른 쪽은 그 순간 값으로 채움)
     if (a.kfs || b.kfs) {
       const ga = new Set(Object.keys(a.kfs || {})), gb = new Set(Object.keys(b.kfs || {}));
@@ -2065,6 +2205,7 @@ function mergeClips() {
   toast(differ ? `${cs.length}조각을 합쳤어요 — 위치·크기·소리 설정이 달라서 첫 조각 설정을 따랐어요 (Ctrl+Z로 되돌리기)` : `${cs.length}조각을 하나로 합쳤어요`, differ ? 5000 : 2500);
 }
 function curValOf(c, g) {   // 키프레임 없는 값의 기본값 (합칠 때 채우기용)
+  if (g.startsWith('m:')) { const [, id, f] = g.split(':'), m = { ...R.MASK_DEF, ...(maskById(c, id) || {}) }; return f === 'pos' ? { x: m.x, y: m.y } : f === 'size' ? { w: m.w, h: m.h } : { v: m[f] }; }
   if (g === 'pos') return { x: c.x || 0, y: c.y || 0 };
   if (g === 'volume') return { v: c.volume == null ? 1 : c.volume };
   return { v: g === 'scale' ? (c.scale == null ? 1 : c.scale) : g === 'rot' ? (c.rot || 0) : (c.opacity == null ? 1 : c.opacity) };
@@ -2081,7 +2222,7 @@ function splitClip(c, t) {
       const bk = {}, ck = {};
       for (const [g, list] of Object.entries(c.kfs)) {
         if (!list.length) continue;
-        const ev = R.kfInterp(list, lt, R.KF_KEYS[g]);
+        const ev = R.kfInterp(list, lt, R.kfKeys(g));
         bk[g] = [{ t: 0, ...ev }, ...list.filter(k => k.t > lt + 1e-6).map(k => ({ ...k, t: k.t - lt }))];
         ck[g] = [...list.filter(k => k.t < lt - 1e-6), { t: lt, ...ev }];
       }
@@ -2138,7 +2279,29 @@ async function sceneSplit(c) {
   commit(before); renderTimeline(); renderInspector(); requestDraw();
   toast(`장면 ${cuts.length}곳에서 나눴어요 (${pieces.length}조각)`);
 }
+// 타임라인 마름모를 누르면 그 키프레임을 「잡음」 — Delete 로 그 시각의 키프레임(모든 값·마스크 포함)을 지움
+let selKf = null;   // { id: 클립 id, t: 클립 안 시각 }
+window.addEventListener('mousedown', (e) => { if (selKf && !e.target.closest('.clip .kfd')) { selKf = null; tlRows.querySelectorAll('.clip .kfd.grab').forEach(d => d.classList.remove('grab')); } }, true);
+function deleteGrabbedKf() {
+  const c = selKf && clipById(selKf.id); if (!c || !c.kfs) { selKf = null; return false; }
+  const f = frame() / 2, before = snapshot();
+  let n = 0;
+  for (const g of Object.keys(c.kfs)) {
+    const list = c.kfs[g], i = list.findIndex(k => Math.abs(k.t - selKf.t) < f);
+    if (i < 0) continue;
+    const val = curGroupVal(c, g);
+    list.splice(i, 1); n++;
+    if (!list.length) { delete c.kfs[g]; setGroupBase(c, g, val); }
+  }
+  if (!Object.keys(c.kfs).length) delete c.kfs;
+  selKf = null;
+  if (!n) return false;
+  commit(before); renderTimeline(); renderInspector(); requestDraw();
+  toast('키프레임을 지웠어요 (Ctrl+Z로 되돌리기)');
+  return true;
+}
 function deleteSel() {
+  if (selKf && deleteGrabbedKf()) return;
   if (!selection.length) return;
   const before = snapshot();
   project.clips = project.clips.filter(c => !selection.includes(c.id));
@@ -2544,10 +2707,13 @@ const P = {
   cropR: { min: 0, max: 90, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
   cropT: { min: 0, max: 90, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
   cropB: { min: 0, max: 90, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
-  maskX: { min: -100, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
-  maskY: { min: -100, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
-  maskRot: { min: -180, max: 180, step: 1, unit: '°', dec: 0, v: m => m, m: v => v },
-  maskFeather: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 }
+  maskX: { step: 1, dec: 0, v: m => m * MB.w / 2, m: v => v / (MB.w / 2) },
+  maskY: { step: 1, dec: 0, v: m => m * MB.h / 2, m: v => v / (MB.h / 2) },
+  maskW: { min: 1, step: 1, dec: 0, v: m => m * MB.w, m: v => Math.max(1, v) / MB.w },
+  maskH: { min: 1, step: 1, dec: 0, v: m => m * MB.h, m: v => Math.max(1, v) / MB.h },
+  maskRot: { min: -360, max: 360, step: 1, unit: '°', dec: 1, v: m => m, m: v => v },
+  maskFeather: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
+  maskRound: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 }
 };
 const fmtV = (k, m) => (+P[k].v(m)).toFixed(P[k].dec);
 const SPEED_MIN = 0.1, SPEED_MAX = 10;
@@ -2580,13 +2746,67 @@ function sec(id, title, body, opts = {}) {
   return `<div class="sec ${shut ? 'shut' : ''}" data-sec="${id}"><div class="sh">${opts.check != null ? `<label class="ck"><input type="checkbox" data-check="${id}" ${opts.check ? 'checked' : ''}></label>` : ''}<span class="st">${title}</span><svg class="ic sm caret"><use href="#i-down"/></svg><span class="spacer"></span>${opts.reset ? `<button class="rst" data-reset="${id}" title="초기화">↺</button>` : ''}${opts.kf || ''}</div><div class="sb">${body}</div></div>`;
 }
 const segSel = {};
+// ── 마스크 칸 ──
+let MB = { w: 1080, h: 1920 };   // 마스크 값을 px 로 보일 때 기준 (원본 크기)
+const maskSel = {};               // 클립 id → 고른 마스크 id
+const MASK_TYPES = [['split', '분할'], ['film', '필름 스트립'], ['circle', '원'], ['rect', '직사각형'], ['star', '별'], ['heart', '하트'], ['text', '텍스트']];
+const MASK_NAME = Object.fromEntries(MASK_TYPES);
+const MASK_ICON = {
+  split: '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="12" x2="21" y2="12"/>',
+  film: '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="8.5" x2="21" y2="8.5"/><line x1="3" y1="15.5" x2="21" y2="15.5"/>',
+  circle: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="12" r="5.2"/>',
+  rect: '<rect x="3" y="3" width="18" height="18" rx="2"/><rect x="7.5" y="7.5" width="9" height="9" rx="0.8"/>',
+  star: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 6.6l1.6 3.4 3.7.4-2.8 2.5.8 3.7-3.3-1.9-3.3 1.9.8-3.7-2.8-2.5 3.7-.4z"/>',
+  heart: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 16.8s-4.8-2.9-4.8-6.1A2.6 2.6 0 0112 9.2a2.6 2.6 0 014.8 1.5c0 3.2-4.8 6.1-4.8 6.1z"/>',
+  text: '<path d="M6 6.5h12M12 6.5v11"/>'
+};
+function maskBaseOf(c) {
+  if (c.type === 'compound') return { w: project.width, h: project.height };
+  const m = mediaById(c.mediaId), cr = R.cropOf(c);
+  if (!m || !m.w) return { w: project.width, h: project.height };
+  return { w: m.w * (cr ? 1 - cr.l - cr.r : 1), h: m.h * (cr ? 1 - cr.t - cr.b : 1) };
+}
+function newMask(c, type) {
+  const B = maskBaseOf(c), sq = B.w / B.h;   // 원·별·하트는 화면에서 정사각형이 되게
+  const m = { ...R.MASK_DEF, id: 'm' + uid(), type, link: ['circle', 'star', 'heart'].includes(type) };
+  if (type === 'film') m.h = 0.3;
+  else if (type === 'text') { m.w = 0.8; m.h = 0.8 * sq * 0.3; m.text = '텍스트'; }
+  else if (type !== 'split') { m.w = 0.5; m.h = 0.5 * sq; }
+  return m;
+}
+const activeMask = (c) => maskById(c, maskSel[c.id]) || (c.masks || [])[0] || null;
+function maskPaneHtml(c, KN) {
+  MB = maskBaseOf(c);
+  const ms = c.masks || [], am = activeMask(c);
+  if (am) maskSel[c.id] = am.id;
+  const ico = (t) => `<svg viewBox="0 0 24 24">${MASK_ICON[t]}</svg>`;
+  let h = `<div class="mk-head"><label class="chkrow"><input type="checkbox" id="iMaskOn" ${ms.length && !c.maskOff ? 'checked' : ''} ${ms.length ? '' : 'disabled'}> 마스크</label></div>
+    <div class="mk-chips">${ms.map((m, i) => `<button class="mk-chip ${m === am ? 'on' : ''}" data-mkid="${m.id}">마스크${i + 1} ${MASK_NAME[m.type] || ''}${m === am ? `<span class="mk-x" data-mkdel="${m.id}" title="이 마스크 지우기">×</span>` : ''}</button>`).join('')}<button class="mk-add" id="iMaskAdd" title="마스크 더하기 (여러 개면 보이는 곳을 합쳐요)">+</button></div>
+    <div class="mk-shapes">${MASK_TYPES.map(([t, n]) => `<button class="mk-sh ${am && am.type === t ? 'on' : ''}" data-mkshape="${t}" title="${n}"><span class="mk-ib">${ico(t)}</span><span class="mk-n">${n}</span></button>`).join('')}</div>`;
+  if (!am) return h + '<div class="mini" style="margin-top:10px">모양을 고르면 마스크가 생겨요. 여러 개를 더하면 보이는 곳을 합쳐요.</div>';
+  const v = maskNow(c, am), G = (f) => maskG(am, f), all = ['pos', 'size', 'rot', 'feather', 'round'].map(G);
+  const t = am.type;
+  const rows = `
+    <div class="prow inline"><div class="pl">반전</div><div class="pc"><button class="kswrow" id="iMaskInv" style="margin:0"><span class="ksw ${am.invert ? 'on' : ''}"></span>${am.invert ? '모양 바깥이 보여요' : '모양 안쪽이 보여요'}</button><span class="spacer"></span>${KN(all)}</div></div>
+    <div class="prow inline"><div class="pl">위치</div><div class="pc">${nbox('maskX', v.x, { pre: 'X', cls: 'half' })}${nbox('maskY', v.y, { pre: 'Y', cls: 'half' })}<span class="spacer"></span>${KN(G('pos'))}</div></div>
+    <div class="prow inline"><div class="pl">회전</div><div class="pc">${nbox('maskRot', v.rot, { cls: 'half' })}<span class="spacer"></span>${KN(G('rot'))}</div></div>
+    ${t === 'split' ? '' : t === 'film'
+      ? `<div class="prow inline"><div class="pl">높이</div><div class="pc">${nbox('maskH', v.h, { cls: 'half' })}<span class="spacer"></span>${KN(G('size'))}</div></div>`
+      : `<div class="prow inline"><div class="pl">크기</div><div class="pc">${nbox('maskW', v.w, { pre: '↔', cls: 'half' })}<button class="mk-link ${am.link ? 'on' : ''}" id="iMaskLink" title="가로·세로 비율 잠그기">${am.link ? '🔗' : '⛓'}</button>${nbox('maskH', v.h, { pre: '↕', cls: 'half' })}<span class="spacer"></span>${KN(G('size'))}</div></div>`}
+    ${prop('페더', 'maskFeather', v.feather, KN(G('feather')))}
+    ${t === 'rect' ? prop('둥근 모서리', 'maskRound', v.round, KN(G('round'))) : ''}
+    ${t === 'text' ? `<div class="prow"><div class="pl">글자</div><textarea id="iMaskText" class="txt" rows="2">${escapeHtml(am.text || '')}</textarea></div>` : ''}
+    <div class="mini">${t === 'split' ? '선 아래쪽이 보여요. ' : t === 'film' ? '가로 띠 안쪽이 보여요. ' : ''}미리보기의 청록 점선을 끌면 옮겨지고, 점을 끌면 크기·회전이 바뀌어요.</div>`;
+  return h + sec('mask', '마스크 설정', rows, { reset: true });
+}
 function segBar(items, on) { return `<div class="seg">${items.map((s, i) => `<button data-segi="${i}" class="${i === on ? 'on' : ''}">${s}</button>`).join('')}</div>`; }
 function seg(items) { return `<div class="seg">${items.map((s, i) => `<button class="${i === 0 ? 'on' : ''}">${s}</button>`).join('')}</div>`; }
 
 function projectPane() {
   const d = R.projectDuration(project);
-  return `<div class="itabs"><button class="on">프로젝트</button></div>
-    <div class="ibody"><div class="empty-proj">
+  const hasTts = typeof ttsBlockHtml === 'function', tab = hasTts && localStorage.getItem('projTab') === 'tts' ? 'tts' : 'proj';
+  return `<div class="itabs"><button data-ptab="proj" class="${tab === 'proj' ? 'on' : ''}">프로젝트</button>${hasTts ? `<button data-ptab="tts" class="${tab === 'tts' ? 'on' : ''}">TTS</button>` : ''}</div>
+    <div class="ibody">${hasTts ? `<div class="ipane ${tab === 'tts' ? '' : 'hidden'}" data-ppane="tts">${ttsBlockHtml(null)}</div>` : ''}<div class="ipane ${tab === 'proj' ? '' : 'hidden'}" data-ppane="proj"><div class="empty-proj">
       <h3>${escapeHtml(root.name)}</h3>
       <div class="kv">
         <span class="k">비율</span><span>9:16</span>
@@ -2603,7 +2823,7 @@ function projectPane() {
         ${typeof keysHelpHtml === "function" ? keysHelpHtml() : ""}
       </div>
       <p class="mini" style="margin-top:14px">미리보기에서 끌면 위치, 모서리 손잡이는 크기, 아래 동그라미는 회전이에요. 휠은 크기, Shift+휠은 회전.</p>
-    </div></div>`;
+    </div></div></div>`;
 }
 
 function renderInspector() {
@@ -2613,6 +2833,8 @@ function renderInspector() {
     $('#pFxAll').onclick = () => applyTextFx(allTexts());
     $('#pSfxAll').onclick = () => normalizeSfx([]);
     $('#pPrune').onclick = () => { const b = snapshot(); const n = pruneEmptyTracks(); if (n) { commit(b); renderTimeline(); } toast(n ? `빈 트랙 ${n}개를 지웠어요` : '빈 트랙이 없어요'); };
+    insp.querySelectorAll('[data-ptab]').forEach(b => b.onclick = () => { localStorage.setItem('projTab', b.dataset.ptab); insp.querySelectorAll('[data-ptab]').forEach(x => x.classList.toggle('on', x === b)); insp.querySelectorAll('[data-ppane]').forEach(x => x.classList.toggle('hidden', x.dataset.ppane !== b.dataset.ptab)); });
+    if (typeof ttsBind === 'function') ttsBind(null);
     return;
   }
   if (cs.length > 1) {
@@ -2628,13 +2850,13 @@ function renderInspector() {
   const transformSec = () => sec('tf', '변형', `
       ${prop('확대', 'scale', tf.scale, KN('scale'))}
       <div class="prow inline"><div class="pl">위치</div><div class="pc">${nbox('x', tf.x, { pre: 'X', cls: 'half' })}${nbox('y', tf.y, { pre: 'Y', cls: 'half' })}<span class="spacer"></span>${KN('pos')}</div></div>
+      ${kfList(c, 'pos').length ? `<button class="kswrow" id="iMoveAll" title="미리보기에서 끌 때 위치 키프레임을 전부 같은 만큼 옮겨요 (흔들림 모양은 그대로, 자리만). 꺼져 있으면 재생 위치의 키프레임 하나만 바뀌어요. Alt를 누르고 끌면 그때만 반대로. 설정 창의 같은 항목과 같아요."><span class="ksw ${localStorage.getItem('moveAllKf') === '1' ? 'on' : ''}"></span>끌 때 모두 함께 옮기기 <span class="mini">(Alt = 반대)</span></button>` : ''}
       <div class="prow inline"><div class="pl">회전</div><div class="pc">${nbox('rot', tf.rot, { cls: 'half' })}<span class="spacer"></span>${KN('rot')}</div></div>
       <div class="align">
         <button data-al2="left" title="왼쪽 맞춤">${alignIcon('left')}</button><button data-al2="hc" title="가로 가운데">${alignIcon('hc')}</button><button data-al2="right" title="오른쪽 맞춤">${alignIcon('right')}</button>
         <button data-al2="top" title="위 맞춤">${alignIcon('top')}</button><button data-al2="vc" title="세로 가운데">${alignIcon('vc')}</button><button data-al2="bottom" title="아래 맞춤">${alignIcon('bottom')}</button>
       </div>
       ${c.type === 'video' || c.type === 'image' ? `<div class="row-btns"><button id="iCover">꽉 채우기</button><button id="iContain">맞추기</button><button id="iFlip">좌우 반전</button></div>` : ''}
-      ${kfList(c, 'pos').length ? `<label class="chkrow"><input type="checkbox" id="iMoveAll" ${localStorage.getItem('moveAllKf') === '1' ? 'checked' : ''}> 미리보기에서 끌 때 위치 키프레임 모두 함께 옮기기 <span class="mini">(Alt를 누르고 끌면 반대로)</span></label>` : ''}
       ${hasKf ? `<div class="mini">키프레임 ${kfTimes(c, TF_GROUPS).length}곳 · 키프레임이 있는 값은 바꾸면 재생 위치에 키프레임이 생겨요 <button class="kf-btn" id="iKfClear">모두 지우기</button></div>` : ''}`,
     { reset: true, kf: kfNav(c, TF_GROUPS) });
   const blendSec = () => sec('blend', '혼합', prop('불투명도', 'opacity', tf.opacity, KN('opacity')), { reset: true, kf: KN('opacity') });
@@ -2648,26 +2870,22 @@ function renderInspector() {
         ${prop('글자 크기', 'size', c.size)}
         <div class="prow inline"><div class="pl">패턴</div><div class="pc"><button id="iBold" class="tgl ${c.bold > 0 ? 'on' : ''}" title="굵게"><b>B</b></button><button id="iItalic" class="tgl ${c.italic ? 'on' : ''}" title="기울임"><i>I</i></button><button id="iUnder" class="tgl ${c.underline ? 'on' : ''}" title="밑줄 (글자 색 · 빛 번짐도 같이 받음, 강냉컷 전용)"><u>U</u></button>
           <span class="spacer"></span><button data-al="left" class="tgl ${c.align === 'left' ? 'on' : ''}">왼쪽</button><button data-al="center" class="tgl ${!c.align || c.align === 'center' ? 'on' : ''}">가운데</button><button data-al="right" class="tgl ${c.align === 'right' ? 'on' : ''}">오른쪽</button></div></div>
-        <div class="prow"><div class="pl">색상 <span class="mini">— 글자 일부를 드래그로 고르면 그 부분만</span></div><div class="swatches" id="iSw">${COLORS.map(([col, nm]) => `<div class="sw" title="${nm}" data-c="${col}" style="background:${col}"></div>`).join('')}<input type="color" id="iColor" value="${c.color || '#ffffff'}" title="다른 색"></div></div>
+        <div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iColor', c.color || '#ffffff', '색 고르기 — 글자 일부를 드래그로 골라 두면 그 부분만 바뀌어요 (스포이드·내 색상)')}</div></div>
         ${prop('세로 늘리기', 'scaleY', c.scaleY == null ? 1 : c.scaleY)}
         ${prop('자간', 'letterSpacing', c.letterSpacing || 0)}
         ${prop('줄 간격', 'lineSpacing', c.lineSpacing || 0)}`) +
       sec('fx', '자막 효과', `<div class="row-btns"><button id="iFxPop">등장 효과</button><button id="iFxBang">등장 + 「!」 떨림</button><button id="iFxOff">효과 빼기</button></div>
         <div class="mini">쇼츠 도구(add_text_motion)와 같은 값: 등장 0.8배 → 1.08배(0.05초) → 제 크기(0.083초). 「!」가 있으면(분홍 빼고) 0.5초 한 바퀴 위치 떨림을 끝까지 반복.</div>
         <label class="chkrow"><input type="checkbox" id="iFitW" ${c.fitWidth ? 'checked' : ''}> 제목 폭 맞추기 — 가장 긴 줄이 화면 폭 95%가 되게 글자 크기 자동</label>`) +
-      sec('stroke', '테두리', c.stroke ? `<div class="prow inline"><div class="pl">색상</div><div class="pc"><input type="color" id="iStrokeC" value="${c.stroke.color}"></div></div>${prop('굵기', 'strokeW', c.stroke.w)}` : '', { check: !!c.stroke }) +
+      sec('stroke', '테두리', c.stroke ? `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iStrokeC', c.stroke.color || '#000000')}</div></div>${prop('굵기', 'strokeW', c.stroke.w)}` : '', { check: !!c.stroke }) +
       sec('shadow', '그림자', '', { check: !!c.shadow }) +
-      sec('tone2', '두 가지 색 (위·아래)', c.tone2 ? `<div class="prow inline"><div class="pl">다른 색</div><div class="pc"><input type="color" id="iT2Color" value="${c.tone2.color || '#ffffff'}"> <select id="iT2Side"><option value="bottom" ${c.tone2.side !== 'top' ? 'selected' : ''}>아래쪽에</option><option value="top" ${c.tone2.side === 'top' ? 'selected' : ''}>위쪽에</option></select></div></div>
+      sec('tone2', '두 가지 색 (위·아래)', c.tone2 ? `<div class="prow inline"><div class="pl">다른 색</div><div class="pc">${colorBtn('iT2Color', c.tone2.color || '#ffffff')} <select id="iT2Side"><option value="bottom" ${c.tone2.side !== 'top' ? 'selected' : ''}>아래쪽에</option><option value="top" ${c.tone2.side === 'top' ? 'selected' : ''}>위쪽에</option></select></div></div>
         <div class="prow inline"><div class="pl">경계 위치</div><div class="pc"><input type="range" id="iT2Line" ${c.tone2.em ? 'min="-0.6" max="0.6" step="0.01"' : 'min="-0.06" max="0.06" step="0.002"'} value="${c.tone2.line || 0}"></div></div>
         <div class="prow inline"><div class="pl">흐림</div><div class="pc"><input type="range" id="iT2Feather" ${c.tone2.em ? 'min="0" max="3" step="0.05"' : 'min="0" max="0.5" step="0.01"'} value="${c.tone2.feather || 0}"></div></div>
         <div class="mini">글자 가운데를 지나는 선 한쪽을 다른 색으로 — 테두리·그림자도 그쪽 모양으로 바꾸려면 프리셋에서 가져오세요.</div>` : '', { check: !!c.tone2 }) +
       transformSec()]);
   } else if (c.type === 'video' || c.type === 'image' || c.type === 'compound') {
-    const mk = c.mask && c.mask.type === 'split' ? c.mask : null;
-    const maskPane = `<div class="mask-pick"><button data-mask="none" class="${mk ? '' : 'on'}"><span class="mp-ic none"></span>없음</button><button data-mask="split" class="${mk ? 'on' : ''}"><span class="mp-ic split"></span>분할</button></div>` +
-      (mk ? sec('mask', '분할', `${prop('위치 X', 'maskX', mk.x || 0)}${prop('위치 Y', 'maskY', mk.y || 0)}${prop('회전', 'maskRot', mk.rot || 0)}${prop('흐림', 'maskFeather', mk.feather || 0)}
-        <label class="chkrow"><input type="checkbox" id="iMaskInv" ${mk.invert ? 'checked' : ''}> 반전 (반대쪽 보이기)</label>
-        <div class="mini">선 아래쪽이 보여요. 미리보기의 점선이 경계예요.</div>`, { reset: true }) : '<div class="mini" style="margin-top:10px">「분할」을 고르면 한 직선을 경계로 한쪽만 보여요.</div>');
+    const maskPane = maskPaneHtml(c, KN);
     const segIdx = segSel[c.type] || 0;
     const cr = c.crop || {};
     const cropPane = c.type === 'compound' ? '<div class="mini" style="margin-top:10px">복합 클립은 자르기를 못 해요.</div>' : sec('crop', '자르기', `${prop('왼쪽', 'cropL', cr.l || 0)}${prop('오른쪽', 'cropR', cr.r || 0)}${prop('위', 'cropT', cr.t || 0)}${prop('아래', 'cropB', cr.b || 0)}
@@ -2693,8 +2911,8 @@ function renderInspector() {
         ${prop('페이드 인', 'fadeIn', c.fadeIn || 0).replace('max="3"', `max="${fmax}"`)}
         ${prop('페이드 아웃', 'fadeOut', c.fadeOut || 0).replace('max="3"', `max="${fmax}"`)}
         <div class="row-btns"><button id="iNorm" title="이 클립 소리 크기를 재서 −14 LUFS 로 볼륨을 맞춰요. 여러 클립을 함께 고르면 서로 같은 크기가 돼요.">음량 맞추기</button>${c.type === 'audio' ? '<button id="iSfx" title="효과음 최대 순간 음량을 대사 평균 음량 −3dB 로 맞춰요 (쇼츠 add_sfx 규칙)">효과음으로 맞추기</button>' : ''}</div>`, { reset: true, kf: KN('volume') }) +
-      sec('audact', '작업', `<div class="row-btns"><button id="iMute">${c.muted ? '소리 켜기' : '소리 끄기'}</button>${c.type === 'video' ? '<button id="iDetach">오디오 분리</button><button id="iSlowA">슬로+원래 소리</button>' : ''}</div>${c.muted ? '<div class="mini">이 클립은 소리가 꺼져 있어요.</div>' : ''}`)]);
-    ;
+      sec('audact', '작업', `<div class="row-btns"><button id="iMute">${c.muted ? '소리 켜기' : '소리 끄기'}</button>${c.type === 'video' ? '<button id="iDetach">오디오 분리</button><button id="iSlowA">슬로+원래 소리</button>' : ''}</div>${c.muted ? '<div class="mini">이 클립은 소리가 꺼져 있어요.</div>' : ''}`)
+      + (c.type === 'audio' && typeof ttsBlockHtml === 'function' ? sec('tts', '나레이션 고치기 (ElevenLabs)', ttsBlockHtml(c)) : '')]);
   }
   if (c.type === 'video' || c.type === 'audio') {
     const sp = c.speed || 1, srcLen = c.dur * sp;
@@ -2719,6 +2937,7 @@ function renderInspector() {
     renderTimeline();   // 속도 탭이면 컷 양 끝이 속도 손잡이로 바뀜
   });
   bindInspector(c);
+  if (c.type === 'audio' && typeof ttsBind === 'function') ttsBind(c);
   paintRanges(insp);
 }
 // 슬라이더 채움 표시 (--p)
@@ -2742,6 +2961,7 @@ function alignClip(c, how) {
 function defaultScale(c) { const m = mediaById(c.mediaId); return c.type === 'video' && m && m.w ? coverScale(m) : 1; }
 
 function bindInspector(c) {
+  { const mv = document.querySelector('#iMoveAll'); if (mv) mv.onclick = () => { const on = localStorage.getItem('moveAllKf') !== '1'; localStorage.setItem('moveAllKf', on ? '1' : '0'); mv.querySelector('.ksw').classList.toggle('on', on); toast(on ? '끌면 위치 키프레임이 모두 함께 옮겨져요' : '끌면 재생 위치의 키프레임만 바뀌어요'); }; }
   let before = null;
   const begin = () => { if (!before) before = snapshot(); };
   const end = () => { if (before) { commit(before); before = null; renderTimelineFast(); } };
@@ -2750,7 +2970,15 @@ function bindInspector(c) {
     if (GROUP_OF[k]) setProp(c, { [k]: mv });
     else if (k === 'strokeW') { if (c.stroke) c.stroke.w = mv; }
     else if (k.startsWith('crop')) { c.crop = c.crop || { l: 0, r: 0, t: 0, b: 0 }; const f = { cropL: 'l', cropR: 'r', cropT: 't', cropB: 'b' }[k], other = { l: 'r', r: 'l', t: 'b', b: 't' }[f]; c.crop[f] = clamp(mv, 0, 0.95 - (c.crop[other] || 0)); }
-    else if (k.startsWith('mask')) { if (c.mask) c.mask[{ maskX: 'x', maskY: 'y', maskRot: 'rot', maskFeather: 'feather' }[k]] = mv; }
+    else if (k.startsWith('mask')) {
+      const m = activeMask(c);
+      if (m) {
+        if ((k === 'maskW' || k === 'maskH') && m.link) {   // 비율 잠금: 다른 쪽도 같은 배율로
+          const cur = maskNow(c, m), r = k === 'maskW' ? mv / (cur.w || 1) : mv / (cur.h || 1);
+          setMaskVal(c, m, 'maskW', cur.w * r); setMaskVal(c, m, 'maskH', cur.h * r);
+        } else setMaskVal(c, m, k, mv);
+      }
+    }
     else c[k] = mv;
     if (k === 'fadeIn' || k === 'fadeOut') c[k] = clamp(mv, 0, c.dur / 2);
     requestDraw();
@@ -2760,12 +2988,12 @@ function bindInspector(c) {
   insp.querySelectorAll('input[type=range][data-k]').forEach(inp => {
     const k = inp.dataset.k;
     inp.addEventListener('input', () => { begin(); const mv = P[k].m(+inp.value); setVal(k, mv); sync(k, mv, inp); });
-    inp.addEventListener('change', () => { end(); if (GROUP_OF[k]) renderInspector(); });
+    inp.addEventListener('change', () => { end(); if (GROUP_OF[k] || k.startsWith('mask')) renderInspector(); });
   });
   // 숫자 칸 (Enter·포커스 이동으로 적용, 위아래 화살표·휠로 조절)
   insp.querySelectorAll('input.num[data-k]').forEach(inp => {
     const k = inp.dataset.k;
-    const apply = () => { const v = parseFloat(inp.value); if (isNaN(v)) { renderInspector(); return; } begin(); const mv = P[k].m(v); setVal(k, mv); end(); sync(k, mv); if (GROUP_OF[k]) renderInspector(); };
+    const apply = () => { const v = parseFloat(inp.value); if (isNaN(v)) { renderInspector(); return; } begin(); const mv = P[k].m(v); setVal(k, mv); end(); sync(k, mv); if (GROUP_OF[k] || k.startsWith('mask')) renderInspector(); };
     inp.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Enter') { apply(); inp.blur(); }
@@ -2777,18 +3005,40 @@ function bindInspector(c) {
   insp.querySelectorAll('[data-step]').forEach(b => b.onclick = () => {
     const k = b.dataset.step, inp = q(`input.num[data-k="${k}"]`);
     const v = clamp((parseFloat(inp.value) || 0) + (+b.dataset.d) * P[k].step, P[k].min ?? -1e9, P[k].max ?? 1e9);
-    begin(); const mv = P[k].m(v); setVal(k, mv); end(); sync(k, mv); if (GROUP_OF[k]) renderInspector();
+    begin(); const mv = P[k].m(v); setVal(k, mv); end(); sync(k, mv); if (GROUP_OF[k] || k.startsWith('mask')) renderInspector();
   });
   // 접기 · 체크 · 초기화
   insp.querySelectorAll('.sh .st, .sh .caret').forEach(el => el.onclick = () => { const s = el.closest('.sec'); const id = s.dataset.sec; collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id); s.classList.toggle('shut'); });
   const act = (sel, fn) => insp.querySelectorAll(sel).forEach(el => el.onclick = () => { const b = snapshot(); fn(el); commit(b); renderInspector(); renderTimeline(); requestDraw(); });
   act('[data-reset="tf"]', () => { if (c.kfs) { TF_GROUPS.forEach(g => delete c.kfs[g]); if (!Object.keys(c.kfs).length) delete c.kfs; } Object.assign(c, { x: 0, y: c.type === 'text' ? c.y : 0, rot: 0, scale: c.type === 'text' ? c.scale : defaultScale(c) }); });
   insp.querySelectorAll('[data-segi]').forEach(b => b.onclick = () => { segSel[c.type] = +b.dataset.segi; const pane = b.closest('.ipane'); pane.querySelectorAll('[data-segi]').forEach(x => x.classList.toggle('on', x === b)); pane.querySelectorAll('[data-segpane]').forEach(x => x.classList.toggle('hidden', x.dataset.segpane !== b.dataset.segi)); requestDraw(); });
-  act('[data-mask]', (el) => { if (el.dataset.mask === 'none') delete c.mask; else if (!c.mask) c.mask = { type: 'split', x: 0, y: 0, rot: 0, feather: 0, invert: false }; });
+  // 마스크
+  if (q('#iMaskOn')) q('#iMaskOn').onchange = (e) => { const b = snapshot(); if (e.target.checked) delete c.maskOff; else c.maskOff = true; commit(b); requestDraw(); };
+  insp.querySelectorAll('[data-mkid]').forEach(el => el.onclick = (e) => {
+    if (e.target.dataset.mkdel) {
+      const b = snapshot(), id = e.target.dataset.mkdel;
+      c.masks = c.masks.filter(m => m.id !== id); if (!c.masks.length) { delete c.masks; delete c.maskOff; }
+      if (c.kfs) { for (const g of Object.keys(c.kfs)) if (g.startsWith('m:' + id + ':')) delete c.kfs[g]; if (!Object.keys(c.kfs).length) delete c.kfs; }
+      delete maskSel[c.id]; commit(b); renderInspector(); renderTimeline(); requestDraw(); return;
+    }
+    maskSel[c.id] = el.dataset.mkid; renderInspector(); requestDraw();
+  });
+  act('#iMaskAdd', () => { const m = newMask(c, 'rect'); c.masks = [...(c.masks || []), m]; maskSel[c.id] = m.id; delete c.maskOff; });
+  act('[data-mkshape]', (el) => {
+    const t = el.dataset.mkshape, am = activeMask(c);
+    if (!am) { const m = newMask(c, t); c.masks = [m]; maskSel[c.id] = m.id; delete c.maskOff; return; }
+    if (am.type === t) return;
+    const was = am.type, d = newMask(c, t);
+    am.type = t; am.link = d.link;
+    if (was === 'split' || was === 'film' || t === 'text' || was === 'text') { am.w = d.w; am.h = d.h; if (c.kfs) delete c.kfs[maskG(am, 'size')]; }
+    if (t === 'text' && !am.text) am.text = d.text;
+  });
+  act('#iMaskInv', () => { const m = activeMask(c); if (m) m.invert = !m.invert; });
+  act('#iMaskLink', () => { const m = activeMask(c); if (m) m.link = !m.link; });
+  if (q('#iMaskText')) { const ta = q('#iMaskText'); let tb = null; ta.addEventListener('keydown', (e) => e.stopPropagation()); ta.addEventListener('input', () => { if (!tb) tb = snapshot(); const m = activeMask(c); if (m) m.text = ta.value; requestDraw(); }); ta.addEventListener('change', () => { if (tb) { commit(tb); tb = null; } }); }
   act('[data-reset="crop"]', () => { delete c.crop; });
   act('#iCropCover', () => { const m = mediaById(c.mediaId); if (m && m.w) setTf(c, { scale: coverScale(m, c), x: 0, y: 0 }); });
-  act('[data-reset="mask"]', () => { if (c.mask) Object.assign(c.mask, { x: 0, y: 0, rot: 0, feather: 0, invert: false }); });
-  if (q('#iMaskInv')) q('#iMaskInv').onchange = (e) => { const b = snapshot(); c.mask.invert = e.target.checked; commit(b); requestDraw(); };
+  act('[data-reset="mask"]', () => { const m = activeMask(c); if (!m) return; const d = newMask(c, m.type); Object.assign(m, { x: 0, y: 0, rot: 0, feather: 0, round: 0, invert: false, w: d.w, h: d.h }); if (c.kfs) { for (const g of Object.keys(c.kfs)) if (g.startsWith('m:' + m.id + ':')) delete c.kfs[g]; if (!Object.keys(c.kfs).length) delete c.kfs; } });
   act('[data-reset="blend"]', () => { if (c.kfs) delete c.kfs.opacity; c.opacity = 1; });
   act('[data-reset="aud"]', () => { if (c.kfs) delete c.kfs.volume; c.volume = 1; c.fadeIn = 0; c.fadeOut = 0; });
   insp.querySelectorAll('[data-check]').forEach(cb => cb.onchange = () => {
@@ -2813,7 +3063,6 @@ function bindInspector(c) {
   act('[data-al2]', (el) => alignClip(c, el.dataset.al2));
   if (q('#iRipple')) q('#iRipple').onchange = (e) => localStorage.setItem('ripple', e.target.checked ? '1' : '0');
   if (q('#iStretch')) q('#iStretch').onchange = (e) => localStorage.setItem('stretchSubs', e.target.checked ? '1' : '0');
-  if (q('#iMoveAll')) q('#iMoveAll').onchange = (e) => localStorage.setItem('moveAllKf', e.target.checked ? '1' : '0');
   act('#iCover', () => { const m = mediaById(c.mediaId); if (m && m.w) setTf(c, { scale: coverScale(m, c), x: 0, y: 0 }); });
   act('#iContain', () => setTf(c, { scale: 1, x: 0, y: 0 }));
   act('#iFlip', () => c.flipX = !c.flipX);
@@ -2824,8 +3073,14 @@ function bindInspector(c) {
     ta.addEventListener('input', () => { if (!tb) tb = snapshot(); c.spans = adjustSpans(c.spans || [], oldText, ta.value); c.text = ta.value; oldText = ta.value; if (c.fitWidth) fitTextWidth(c); requestDraw(); });
     ta.addEventListener('change', () => { if (tb) { commit(tb); tb = null; renderTimeline(); } });
     ta.addEventListener('keydown', (e) => e.stopPropagation());
-    insp.querySelectorAll('.sw').forEach(sw => sw.onclick = () => applyColor(c, ta, sw.dataset.c));
-    q('#iColor').addEventListener('change', (e) => applyColor(c, ta, e.target.value));
+    // 다른 색: 고르는 동안 바로 보이고, 창을 닫을 때 되돌리기 한 번으로
+    q('#iColor').onclick = (e) => {
+      const s0 = ta.selectionStart, e0 = ta.selectionEnd, b = snapshot(), spans0 = clone(c.spans || []), col0 = c.color;
+      openColorPicker(e.currentTarget, (c.color || '#ffffff'), {
+        input: (col) => { c.spans = clone(spans0); c.color = col0; paintTextColor(c, s0, e0, ta.value.length, col); requestDraw(); },
+        done: (changed) => { if (changed) { commit(b); renderInspector(); } }
+      });
+    };
     q('#iFont').onclick = (e) => { const btn = e.currentTarget; openFontPicker(btn, JSON.parse(btn.dataset.fonts), c.font, async (f) => { const b = snapshot(); c.font = f; await ensureFont(f); commit(b); renderInspector(); requestDraw(); }); };
     q('#iFontAdd').onclick = async () => { const got = await pickFonts(); if (!got.length) return; const b = snapshot(); for (const x of selClips().filter(x => x.type === 'text')) x.font = got[0]; commit(b); renderInspector(); requestDraw(); };
     act('#iItalic', () => c.italic = !c.italic);
@@ -2836,8 +3091,9 @@ function bindInspector(c) {
     q('#iFxOff').onclick = () => removeTextFx([c]);
     q('#iFitW').onchange = (e) => { const b = snapshot(); if (e.target.checked) { c.fitWidth = 0.95; fitTextWidth(c); } else delete c.fitWidth; commit(b); renderInspector(); requestDraw(); };
     act('[data-al]', (el) => c.align = el.dataset.al);
-    const sc = q('#iStrokeC'); if (sc) sc.onchange = () => { const b = snapshot(); c.stroke.color = sc.value; commit(b); requestDraw(); };
-    for (const [sel, key, num] of [['#iT2Color', 'color', false], ['#iT2Side', 'side', false], ['#iT2Line', 'line', true], ['#iT2Feather', 'feather', true]]) {
+    const sc = q('#iStrokeC'); if (sc) sc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.stroke.color || '#000000', { input: (col) => { c.stroke.color = col; requestDraw(); }, done: (ch) => { if (ch) { commit(b); renderInspector(); } } }); };
+    const t2 = q('#iT2Color'); if (t2) t2.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.tone2.color || '#ffffff', { input: (col) => { c.tone2.color = col; requestDraw(); }, done: (ch) => { if (ch) { commit(b); renderInspector(); } } }); };
+    for (const [sel, key, num] of [['#iT2Side', 'side', false], ['#iT2Line', 'line', true], ['#iT2Feather', 'feather', true]]) {
       const el = q(sel); if (!el) continue; let b0 = null;
       el.addEventListener('input', () => { if (!b0) b0 = snapshot(); c.tone2[key] = num ? +el.value : el.value; requestDraw(); });
       el.addEventListener('change', () => { if (!b0) b0 = snapshot(); c.tone2[key] = num ? +el.value : el.value; commit(b0); b0 = null; requestDraw(); });
@@ -2885,24 +3141,97 @@ function refreshInspectorKf() {
   if (ae && insp.contains(ae) && (ae.type === 'range' || ae.classList.contains('num'))) return;
   const tf = R.transformAt(c, T()), cur = { ...tf, volume: R.volumeAt(c, T()) };
   for (const k of ['scale', 'x', 'y', 'rot', 'opacity', 'volume']) insp.querySelectorAll(`[data-k="${k}"]`).forEach(i => { i.value = i.type === 'range' ? +P[k].v(cur[k]) : fmtV(k, cur[k]); });
+  const am = activeMask(c);
+  if (am && insp.querySelector('[data-k="maskX"]')) { const v = maskNow(c, am), mv = { maskX: v.x, maskY: v.y, maskW: v.w, maskH: v.h, maskRot: v.rot, maskFeather: v.feather, maskRound: v.round }; for (const k in mv) insp.querySelectorAll(`[data-k="${k}"]`).forEach(i => { i.value = i.type === 'range' ? +P[k].v(mv[k]) : fmtV(k, mv[k]); }); }
   insp.querySelectorAll('.kfn[data-g]').forEach(n => { n.innerHTML = kfNavInner(c, n.dataset.g.split(',')); });
   paintRanges(insp);
 }
-function applyColor(c, ta, col) {
-  const b = snapshot();
-  const s = ta.selectionStart, e = ta.selectionEnd;
-  if (s === e || (s === 0 && e === ta.value.length)) { c.color = col; c.spans = []; }
-  else {
-    let spans = [];
-    for (const sp of c.spans || []) {
-      if (sp.e <= s || sp.s >= e) spans.push(sp);
-      else { if (sp.s < s) spans.push({ ...sp, e: s }); if (sp.e > e) spans.push({ ...sp, s: e }); }
-    }
-    if (col.toLowerCase() !== (c.color || '#ffffff').toLowerCase()) spans.push({ s, e, color: col });
-    c.spans = spans.sort((a, b) => a.s - b.s);
+// ───────── 색 고르기 창 (캡컷식: 판 · 색상 띠 · 스포이드 · Hex · 내 색상) ─────────
+const colorBtn = (id, col, title = '색 고르기 (스포이드·내 색상)') => `<button class="cbtn" id="${id}" title="${title}"><span class="cbtn-sw" style="background:${col}"></span><svg class="ic"><use href="#i-chevdown"/></svg></button>`;
+const PICK_PRESETS = ['#000000', '#ffffff', '#7f7f7f', '#c3c3c3', '#fe0400', '#ff8e25', '#f9fe02', '#f4c70f', '#7dff6a', '#00b050', '#3ad7ff', '#0070c0', '#002060', '#7030a0', '#ff7ab8', '#ff2d95',
+  '#ffd1dc', '#ffe5b4', '#fff2a8', '#d9f2d0', '#cfe8ff', '#e3d5ff', '#8b4513', '#b22222', '#ff6347', '#ffa07a', '#ffdab9', '#40e0d0', '#1e90ff', '#9370db', '#2f2f2f', '#555555'];
+const hex2rgb = (h) => { h = h.replace('#', ''); if (h.length === 3) h = h.split('').map(x => x + x).join(''); const n = parseInt(h, 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const rgb2hex = (r, g, b) => '#' + [r, g, b].map(v => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0')).join('');
+function rgb2hsv(r, g, b) { r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; let h = 0; if (d) { h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; if (h < 0) h += 360; } return [h, mx ? d / mx : 0, mx]; }
+function hsv2rgb(h, s, v) { const f = (n) => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); }; return [f(5) * 255, f(3) * 255, f(1) * 255]; }
+const myColors = () => { try { return JSON.parse(localStorage.getItem('myColors') || '[]'); } catch { return []; } };
+let pickerClose = null, pickerAnchor = null;
+function openColorPicker(anchor, initial, { input, done }) {
+  if (pickerClose) { const same = pickerAnchor === anchor; pickerClose(); if (same) return; }   // 같은 단추를 다시 누르면 닫기
+  pickerAnchor = anchor;
+  const start = (initial || '#ffffff').toLowerCase();
+  let [h, sv, v] = rgb2hsv(...hex2rgb(start)), cur = start;
+  const el = document.createElement('div'); el.className = 'cpick';
+  el.innerHTML = `<div class="cp-sv"><div class="cp-svdot"></div></div>
+    <div class="cp-row"><button class="cp-drop" title="스포이드 — 화면 어디서든 색을 찍어 와요 (Esc = 취소)"><svg viewBox="0 0 24 24"><path d="M20.7 5.6l-2.3-2.3a1 1 0 0 0-1.4 0l-3.1 3.1-1.4-1.4-1.4 1.4 1.4 1.4L4 16.3V20h3.7l8.5-8.5 1.4 1.4 1.4-1.4-1.4-1.4 3.1-3.1a1 1 0 0 0 0-1.4zM6.9 18H6v-.9l8-8 .9.9z"/></svg></button><div class="cp-hue"><div class="cp-huedot"></div></div></div>
+    <div class="cp-row"><span class="cp-lab">Hex</span><input class="cp-hex" maxlength="7" spellcheck="false"></div>
+    <div class="cp-sep"></div>
+    <div class="cp-title">내 색상 <span class="mini">(우클릭 = 빼기)</span></div>
+    <div class="cp-grid cp-mine"></div>
+    <div class="cp-title">기본 색</div>
+    <div class="cp-grid cp-pre">${PICK_PRESETS.map(col => `<button class="cp-c" data-c="${col}" style="background:${col}" title="${col}"></button>`).join('')}</div>`;
+  document.body.appendChild(el);
+  const r = anchor.getBoundingClientRect(), pr = el.getBoundingClientRect();
+  el.style.left = clamp(r.right - pr.width, 6, innerWidth - pr.width - 6) + 'px';
+  el.style.top = (r.bottom + 6 + pr.height > innerHeight ? Math.max(6, r.top - pr.height - 6) : r.bottom + 6) + 'px';
+  const svEl = el.querySelector('.cp-sv'), svDot = el.querySelector('.cp-svdot'), hueEl = el.querySelector('.cp-hue'), hueDot = el.querySelector('.cp-huedot'), hexEl = el.querySelector('.cp-hex');
+  const paint = (fromHex) => {
+    svEl.style.background = `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${h}, 100%, 50%))`;
+    svDot.style.left = sv * 100 + '%'; svDot.style.top = (1 - v) * 100 + '%'; svDot.style.background = cur;
+    hueDot.style.left = h / 360 * 100 + '%'; hueDot.style.background = `hsl(${h}, 100%, 50%)`;
+    if (!fromHex && document.activeElement !== hexEl) hexEl.value = cur.slice(1).toUpperCase();
+    const sw = anchor.querySelector('.cbtn-sw'); if (sw) sw.style.background = cur;
+  };
+  const set = (col, fromHex) => { col = col.toLowerCase(); if (col === cur && !fromHex) { paint(); return; } cur = col; paint(fromHex); input(cur); };
+  const fromHsv = () => set(rgb2hex(...hsv2rgb(h, sv, v)));
+  const setHex = (col) => { [h, sv, v] = rgb2hsv(...hex2rgb(col)); set(col); };
+  const drag = (area, fn) => area.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const go = (ev) => { const b = area.getBoundingClientRect(); fn(clamp((ev.clientX - b.left) / b.width, 0, 1), clamp((ev.clientY - b.top) / b.height, 0, 1)); };
+    go(e);
+    const up = () => { window.removeEventListener('mousemove', go); window.removeEventListener('mouseup', up); };
+    window.addEventListener('mousemove', go); window.addEventListener('mouseup', up);
+  });
+  drag(svEl, (x, y) => { sv = x; v = 1 - y; fromHsv(); });
+  drag(hueEl, (x) => { h = x * 360; fromHsv(); });
+  hexEl.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') hexEl.blur(); if (e.key === 'Escape') close(); });
+  hexEl.addEventListener('input', () => { const t = hexEl.value.replace(/[^0-9a-f]/gi, ''); if (t.length === 6 || t.length === 3) { const col = '#' + (t.length === 3 ? t.split('').map(x => x + x).join('') : t); [h, sv, v] = rgb2hsv(...hex2rgb(col)); set(rgb2hex(...hex2rgb(col)), true); } });
+  hexEl.addEventListener('focus', () => hexEl.select());
+  el.querySelector('.cp-drop').onclick = async () => {
+    if (!window.EyeDropper) { toast('이 판에서는 스포이드를 쓸 수 없어요'); return; }
+    try { el.classList.add('picking'); const r2 = await new EyeDropper().open(); setHex(r2.sRGBHex.length === 7 ? r2.sRGBHex : rgb2hex(...(r2.sRGBHex.match(/\d+/g) || [0, 0, 0]).map(Number))); }
+    catch { } finally { el.classList.remove('picking'); }
+  };
+  const mineEl = el.querySelector('.cp-mine');
+  const renderMine = () => {
+    const list = myColors();
+    mineEl.innerHTML = `<button class="cp-add" title="지금 색을 내 색상에 넣기">+</button>` + list.map(col => `<button class="cp-c" data-c="${col}" style="background:${col}" title="${col}"></button>`).join('');
+    mineEl.querySelector('.cp-add').onclick = () => { const l = myColors().filter(x => x !== cur); l.unshift(cur); localStorage.setItem('myColors', JSON.stringify(l.slice(0, 40))); renderMine(); };
+    mineEl.querySelectorAll('.cp-c').forEach(b => b.oncontextmenu = (e) => { e.preventDefault(); localStorage.setItem('myColors', JSON.stringify(myColors().filter(x => x !== b.dataset.c))); renderMine(); });
+  };
+  renderMine();
+  el.addEventListener('click', (e) => { const b = e.target.closest('.cp-c'); if (b) setHex(b.dataset.c); });
+  const outside = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) close(); };
+  const esc = (e) => { if (e.key === 'Escape' && !el.classList.contains('picking')) { e.stopImmediatePropagation(); e.preventDefault(); close(); } };   // 편집 단축키(Esc = 선택 풀기)까지 안 가게
+  function close() {
+    if (!el.isConnected) return;
+    el.remove(); window.removeEventListener('mousedown', outside, true); window.removeEventListener('keydown', esc, true); pickerClose = null; pickerAnchor = null;
+    done(cur !== start);
   }
-  commit(b); requestDraw();
-  ta.focus(); ta.setSelectionRange(s, e);
+  setTimeout(() => { window.addEventListener('mousedown', outside, true); window.addEventListener('keydown', esc, true); });
+  pickerClose = close;
+  paint();
+  return close;
+}
+function paintTextColor(c, s, e, len, col) {   // 고른 부분만(없으면 전체) 색 바꾸기
+  if (s === e || (s === 0 && e === len)) { c.color = col; c.spans = []; return; }
+  let spans = [];
+  for (const sp of c.spans || []) {
+    if (sp.e <= s || sp.s >= e) spans.push(sp);
+    else { if (sp.s < s) spans.push({ ...sp, e: s }); if (sp.e > e) spans.push({ ...sp, s: e }); }
+  }
+  if (col.toLowerCase() !== (c.color || '#ffffff').toLowerCase()) spans.push({ s, e, color: col });
+  c.spans = spans.sort((a, b) => a.s - b.s);
 }
 // 글자를 고치면 색 구간도 따라 움직이게
 function adjustSpans(spans, oldT, newT) {
@@ -2924,7 +3253,7 @@ function serialize() {
 function deserialize(txt) {
   const p = JSON.parse(txt.replace(/^\uFEFF/, ""));
   try { moveThumbsOut(p); } catch { }
-  const walkMig = (cs) => (cs || []).forEach(c => { R.migrateKf(c); if (c.clips) walkMig(c.clips); });
+  const walkMig = (cs) => (cs || []).forEach(c => { R.migrateKf(c); migrateMask(c); if (c.clips) walkMig(c.clips); });
   walkMig(p.clips);
   if (!p.format) p.format = 'shorts-studio-ssp';
   if (!p.version || p.version < 2) p.version = 2;
@@ -3291,7 +3620,7 @@ function buildCapcutDraft(proj, base) {
         s.clip.flip = { vertical: false, horizontal: !!c.flipX };
         s.clip.alpha = c.opacity == null ? 1 : c.opacity;
       }
-      if (c.mask) warn.add('분할 마스크 (CapCut에서 다시 넣어 주세요)');
+      if (c.masks && c.masks.length) warn.add('마스크 (CapCut에서 다시 넣어 주세요)');
       if (R.cropOf(c)) warn.add('화면 자르기 (CapCut에서 다시 해 주세요)');
       const k = c.kfs || {};
       if (k.pos) { s.common_keyframes.push(kfEntry('KFTypePositionX', k.pos, q => q.x)); s.common_keyframes.push(kfEntry('KFTypePositionY', k.pos, q => q.y)); }
@@ -4433,6 +4762,7 @@ $('#mediaEmpty').onclick = () => $('#btnImport').click();
   drag($('#hsplit'), (ev) => save('--tl-h', clamp(innerHeight - ev.clientY - 4, 180, innerHeight - 300) + 'px'));
 })();
 window.addEventListener('keydown', (e) => {
+  if (pickerClose) { if (e.key === 'Escape') { pickerClose(); return; } }   // 색 고르기 창이 떠 있으면 Esc 는 창만 닫음
   if (homeOpen) { if (e.key === 'F12') ipcRenderer.send('toggle-devtools'); return; }
   const tag = (e.target.tagName || '').toLowerCase();
   if ((tag === 'input' && e.target.type !== 'range' && e.target.type !== 'checkbox') || tag === 'textarea' || tag === 'select') return;
@@ -4477,6 +4807,8 @@ document.querySelector('#timeline').addEventListener('mousedown', (e) => {
   window.addEventListener('mousemove', mm, true); window.addEventListener('mouseup', mu, true);
 }, true);
 // ── 설정 창 ──
+// 오른쪽 칸 체크 칸으로 「키프레임 모두 함께 옮기기」가 모르는 새 켜져, 끌어도 키프레임이 한꺼번에 움직여 영상이 안 움직였음(2026-12-16) — 한 번 꺼 둠. 설정 창에서 다시 켤 수 있음
+if (!localStorage.getItem('kfMoveAllReset1216')) { localStorage.removeItem('moveAllKf'); localStorage.setItem('kfMoveAllReset1216', '1'); }
 function showSettings() {
   const toggles = [
     ['linkage', '연동 — 메인 컷을 옮기면 위 자막·소리도 같이', true],

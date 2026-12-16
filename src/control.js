@@ -309,8 +309,17 @@ async function rpc(method, p) {
       const list = listProjects(), q = String(p.name || '');
       const hit = list.find(x => x.name === q) || list.find(x => (x.name || '').includes(q));
       if (!hit) throw new Error('그런 이름의 프로젝트가 없어요: ' + q);
-      await openProject(hit.file || path.join(hit.folder, 'project.ssp'));
-      return { name: root.name };
+      // 홈 목록의 프로젝트는 그 폴더를 그대로 엶 (openProject 는 바깥 .ssp 가져오기라 사본이 하나씩 생겼음)
+      if (!homeOpen && dirty && projFolder) writeProjectFiles(true);
+      await openProjectFolder(hit);
+      // 여는 김에 파일이 바뀐 소리·영상(길이가 달라진 것)을 다시 잼
+      const refreshed = [];
+      for (const m of project.media) {
+        if (m.builtin || m.type === 'image' || !m.path || !fs.existsSync(m.path)) continue;
+        try { const pr = await probe(m.path); if (pr.ok && pr.duration && applyProbe(m, pr)) { forgetMediaCache(m); refreshed.push(m.name); } } catch { }
+      }
+      if (refreshed.length) { dirty = true; player.resetAll(); renderMediaList(); renderTimeline(); requestDraw(); }
+      return { name: root.name, folder: projFolder, refreshed };
     }
     case 'export': {
       needOpen();

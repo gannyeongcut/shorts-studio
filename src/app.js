@@ -166,7 +166,7 @@ function mediaLen(clip) {
 }
 function maxDur(clip) {
   if (clip.type === 'compound') return R.innerDuration(clip) - (clip.in || 0);
-  if (clip.type === 'text' || clip.type === 'image') return Infinity;
+  if (clip.type === 'text' || clip.type === 'image' || clip.type === 'effect') return Infinity;
   return (mediaLen(clip) - clip.in) / (clip.speed || 1);
 }
 
@@ -1563,16 +1563,18 @@ const mapKfs = (kfs, fn) => kfs ? Object.fromEntries(Object.entries(kfs).map(([g
 // ───────────────────────── 타임라인 ─────────────────────────
 const tlRows = $('#tlRows'), tlRuler = $('#tlRuler'), tlInner = $('#tlInner'), tlScroll = $('#tlScroll'), tlHeads = $('#tlHeads');
 // 트랙 종류별 높이 (글자 트랙은 얇게, 메인 영상은 두껍게)
-const ROW_HS = { main: 56, video: 56, text: 26, audio: 52 };   // 캡컷 캡처 실측: 클립 높이 글자 21·영상 51·오디오 48 + 줄 사이 4
+const ROW_HS = { main: 56, video: 56, text: 26, audio: 52, effect: 26 };   // 캡컷 캡처 실측: 클립 높이 글자 21·영상 51·오디오 48 + 줄 사이 4
 function trackKind(tr) {
   if (tr.main) return 'main';
   const cs = clipsOn(tr.id);
   if (cs.length) {
     if (cs.every(c => c.type === 'text')) return 'text';
     if (cs.every(c => c.type === 'audio')) return 'audio';
+    if (cs.every(c => c.type === 'effect')) return 'effect';
     return 'video';
   }
   const s = tr.id + tr.name;
+  if (tr.effect) return 'effect';
   if (/^aud|오디오|나레이션|효과음/.test(s)) return 'audio';
   if (/^txt|글자/.test(s)) return 'text';
   return 'video';
@@ -1627,12 +1629,12 @@ function renderTimeline() {
     const kind = trackKind(tr), H = ROW_HS[kind];
     const h = document.createElement('div'); h.className = 'thead' + (tr.main ? ' main' : '') + (tr.locked ? ' locked' : '') + (H < 30 ? ' short' : '');
     h.style.height = H + 'px';
-    const ty = kind === 'text' ? 'text' : kind === 'audio' ? 'music' : 'film';
+    const ty = kind === 'text' ? 'text' : kind === 'audio' ? 'music' : kind === 'effect' ? 'fx' : 'film';
     h.title = tr.name + (tr.main ? ' (메인 트랙)' : '');
     h.innerHTML = `<span class="nm">${escapeHtml(tr.name)}</span>${icon(ty, 'ty')}
       <button class="lk${tr.locked ? ' on' : ''}" data-a="lock" title="${tr.locked ? '잠금 풀기' : '이 줄 잠그기 — 고르기·끌기·당기기에서 빠짐'}">${icon(tr.locked ? 'lock' : 'unlock')}</button>
       <button class="${tr.hidden ? 'off' : ''}" data-a="eye" title="${tr.hidden ? '보이기' : '숨기기'}">${icon(tr.hidden ? 'eyeoff' : 'eye')}</button>
-      ${kind !== 'text' ? `<button class="${tr.muted ? 'off' : ''}${(tr.volume ?? 1) !== 1 ? ' adj' : ''}" data-a="mute" title="${tr.muted ? '소리 켜기' : '이 줄 소리 끄기'} · 우클릭 = 줄 볼륨 (지금 ${Math.round((tr.volume ?? 1) * 100)}%)">${icon(tr.muted ? 'volx' : 'vol')}</button>` : ''}
+      ${kind !== 'text' && kind !== 'effect' ? `<button class="${tr.muted ? 'off' : ''}${(tr.volume ?? 1) !== 1 ? ' adj' : ''}" data-a="mute" title="${tr.muted ? '소리 켜기' : '이 줄 소리 끄기'} · 우클릭 = 줄 볼륨 (지금 ${Math.round((tr.volume ?? 1) * 100)}%)">${icon(tr.muted ? 'volx' : 'vol')}</button>` : ''}
       <button data-a="more" title="트랙 메뉴">${icon('more')}</button>`;
     const mb = h.querySelector('[data-a="mute"]');
     if (mb) mb.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); openTrackVol(tr, mb); };
@@ -1696,7 +1698,7 @@ function clipEl(c) {
   d.style.left = c.start * pps + 'px';
   d.style.width = Math.max(4, c.dur * pps) + 'px';
   const m = mediaById(c.mediaId);
-  let name = c.type === 'text' ? (c.text || '').replace(/\n/g, ' ') : (c.name || (m ? m.name : '?'));
+  let name = c.type === 'text' ? (c.text || '').replace(/\n/g, ' ') : c.type === 'effect' ? (c.name || (R.EFFECTS[c.fx] || {}).name || '효과') : (c.name || (m ? m.name : '?'));
   if (c.type === 'compound') d.innerHTML = `<div class="cmp-body"></div>`;
   const sub = clipSub(c);
   if (speedHandleOn(c)) d.classList.add('spd');
@@ -2716,6 +2718,12 @@ const P = {
   maskRound: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 }
 };
 const fmtV = (k, m) => (+P[k].v(m)).toFixed(P[k].dec);
+// 효과 클립 값 막대: 효과(개인 파일 my-effects.js)가 ui 로 알려 준 값마다 P['ef_<key>'] 를 그때그때 만듦
+function efProp(u) {
+  const k = 'ef_' + u.key;
+  P[k] = { min: u.min, max: u.max, step: u.step || 1, unit: u.unit || '', dec: u.dec ?? 0, v: u.pct ? (m => m * 100) : (m => m), m: u.pct ? (v => v / 100) : u.int ? (v => Math.round(v)) : (v => v) };
+  return k;
+}
 const SPEED_MIN = 0.1, SPEED_MAX = 10;
 const spToPos = (s) => (Math.log10(clamp(s, SPEED_MIN, SPEED_MAX)) + 1) / 2 * 1000;
 const posToSp = (p) => +Math.pow(10, p / 1000 * 2 - 1).toFixed(2);
@@ -2926,6 +2934,16 @@ function renderInspector() {
       <div class="mini">음 높이는 그대로 두고 빠르기만 바뀌어요.</div>
       ${(trackById(c.track) || {}).main ? `<label class="chkrow" style="margin-top:12px"><input type="checkbox" id="iRipple" ${rippleOn() ? 'checked' : ''}> 길이가 바뀌면 뒤쪽 자막·소리도 같이 당기기 <span class="mini">(메인 트랙)</span></label><label class="chkrow"><input type="checkbox" id="iStretch" ${stretchSubsOn() ? 'checked' : ''}> 컷 안쪽 자막도 같은 비율로 늘리기·줄이기</label>` : ''}`]);
   }
+  if (c.type === 'effect') {
+    const E = R.EFFECTS[c.fx], fxName = (E && E.name) || c.fx || '효과', trName = escapeHtml((trackById(c.track) || {}).name || '효과');
+    const tail = `<div class="row-btns"><button id="iEfReset">기본값으로</button></div>
+        <p class="mini">${E && E.note ? escapeHtml(E.note) + ' ' : ''}「${trName}」 줄보다 <b>아래 줄</b>에만 걸려요. 자막 줄을 위에 두면 자막은 그대로예요.</p>`;
+    if (!E) panes.push(['effect', '효과', seg(['기본']) + sec('efnone', fxName, `<p class="mini">이 컴퓨터에는 「${escapeHtml(c.fx || '')}」 효과가 없어서 아무것도 안 그려져요. (효과는 개인 파일 my-effects.js 에 있어요)</p>`)]);
+    else {
+      const ui = E.ui && E.ui.length ? E.ui : [{ title: '값', props: Object.keys(E.def || {}).map(key => ({ key, label: key, min: 0, max: 1, step: 0.01, dec: 2 })) }];
+      panes.push(['effect', '효과', seg(['기본']) + ui.map((g, gi) => sec('ef' + gi, gi ? g.title : fxName + ' — ' + g.title, g.props.map(u => prop(escapeHtml(u.label), efProp(u), R.effVal(c, u.key))).join('') + (gi === ui.length - 1 ? tail : ''))).join('')]);
+    }
+  }
   let cur = inspTab[c.type];
   if (!panes.some(p => p[0] === cur)) cur = panes[0][0];
   insp.innerHTML = `<div class="itabs">${panes.map(([k, l]) => `<button data-it="${k}" class="${k === cur ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -2937,6 +2955,7 @@ function renderInspector() {
     renderTimeline();   // 속도 탭이면 컷 양 끝이 속도 손잡이로 바뀜
   });
   bindInspector(c);
+  { const r = insp.querySelector('#iEfReset'); if (r) r.onclick = () => { const b = snapshot(); delete c.eff; commit(b); renderInspector(); requestDraw(); }; }
   if (c.type === 'audio' && typeof ttsBind === 'function') ttsBind(c);
   paintRanges(insp);
 }
@@ -2969,6 +2988,7 @@ function bindInspector(c) {
   const setVal = (k, mv) => {
     if (GROUP_OF[k]) setProp(c, { [k]: mv });
     else if (k === 'strokeW') { if (c.stroke) c.stroke.w = mv; }
+    else if (k.startsWith('ef_')) { c.eff = c.eff || {}; c.eff[k.slice(3)] = +mv; }
     else if (k.startsWith('crop')) { c.crop = c.crop || { l: 0, r: 0, t: 0, b: 0 }; const f = { cropL: 'l', cropR: 'r', cropT: 't', cropB: 'b' }[k], other = { l: 'r', r: 'l', t: 'b', b: 't' }[f]; c.crop[f] = clamp(mv, 0, 0.95 - (c.crop[other] || 0)); }
     else if (k.startsWith('mask')) {
       const m = activeMask(c);
@@ -4683,12 +4703,57 @@ function openTrackMenu(tr, anchor) {
   });
 }
 // 맨 위 모서리 「+ 줄 추가」: 글자 = 템플릿 바로 아래 · 영상 = 메인 영상 바로 위 · 오디오 = 맨 아래
+// ── 효과 클립 ── 효과 줄은 기본으로 메인 영상 줄 바로 위 → 자막·제목·그림은 위에 남아 효과가 안 걸림
+function effectTrackAt() { const i = project.tracks.findIndex(t => t.main); return i < 0 ? 0 : i; }
+const isEffectTrack = (tr) => tr && trackKind(tr) === 'effect';
+// 넣기만 (되돌리기 기록·다시 그리기는 부르는 쪽) — MCP add_effect 도 씀
+function placeEffectClip(fx, center, dur, track) {
+  const E = R.EFFECTS[fx]; if (!E) throw new Error('없는 효과: ' + fx + ' (있는 것: ' + Object.keys(R.EFFECTS).join(', ') + ')');
+  dur = Math.max(1 / fps(), +(dur || E.dur));
+  const start = Math.max(0, +(center - dur / 2).toFixed(4));
+  const c = { id: 'c' + uid(), type: 'effect', fx, start, dur, in: 0, speed: 1 };
+  let tr = track || project.tracks.find(t => isEffectTrack(t) && !t.locked && !overlaps({}, t.id, start, dur));
+  if (!tr) { tr = { id: 'tr' + uid(), name: '효과', effect: true }; project.tracks.splice(effectTrackAt(), 0, tr); }
+  c.track = tr.id;
+  project.clips.push(c);
+  return c;
+}
+function addEffectClip(fx, at) {
+  if (!R.EFFECTS[fx]) return null;
+  const before = snapshot();
+  const c = placeEffectClip(fx, at ?? time);
+  selection = [c.id];
+  commit(before); renderTimeline(); renderInspector(); requestDraw();
+  return c;
+}
+// 개인 효과 파일: userData/my-effects.js (저장소 밖 — 효과는 이 컴퓨터에만). module.exports = (R) => { R.registerEffect(key, spec) }
+function loadMyEffects() {
+  const f = path.join(PATHS.userData, 'my-effects.js');
+  if (!fs.existsSync(f)) return;
+  try { delete require.cache[require.resolve(f)]; const fn = require(f); if (typeof fn === 'function') fn(R); }
+  catch (e) { console.warn(e); reportError('my-effects.js', e); setTimeout(() => toast('개인 효과 파일(my-effects.js)을 못 읽었어요: ' + (e.message || e), 6000), 1500); }
+}
+const hasEffects = () => Object.keys(R.EFFECTS).length > 0;
+function renderEffects() {
+  const tabBtn = document.querySelector('.tabs [data-tab="effect"]');
+  if (tabBtn) tabBtn.classList.toggle('hidden', !hasEffects());   // 효과가 없는 컴퓨터에서는 「효과」 탭을 숨김
+  const box = $('#effectList'); if (!box) return; box.innerHTML = '';
+  for (const [k, E] of Object.entries(R.EFFECTS)) {
+    const b = document.createElement('button'); b.className = 'tpl-btn';
+    b.title = `${E.name} · ${E.dur}초 · 재생 위치를 가운데로 들어가요`;
+    b.innerHTML = `<div class="fx-box">${escapeHtml(E.name)}</div><div class="tn">${escapeHtml(E.name)} · ${E.dur}s</div>`;
+    b.onclick = () => addEffectClip(k);
+    box.appendChild(b);
+  }
+}
 function addTrack(kind) {
   const b = snapshot(), trs = project.tracks;
-  const name = kind === 'audio' ? '오디오' : kind === 'text' ? '글자' : '영상';
+  const name = kind === 'audio' ? '오디오' : kind === 'text' ? '글자' : kind === 'effect' ? '효과' : '영상';
   const nt = { id: 'tr' + uid(), name };
+  if (kind === 'effect') nt.effect = true;
   let at;
   if (kind === 'audio') at = trs.length;
+  else if (kind === 'effect') at = effectTrackAt();
   else if (kind === 'video') { at = trs.findIndex(t => t.main); if (at < 0) at = 0; }
   else {   // 맨 위 템플릿 줄들 바로 아래
     const total = R.projectDuration(project);
@@ -4703,7 +4768,7 @@ function addTrack(kind) {
 }
 $('#tlAddTrack button').onclick = (e) => {
   const r = e.currentTarget.getBoundingClientRect();
-  popMenu([['글자 줄', '', true, () => addTrack('text')], ['영상 줄', '', true, () => addTrack('video')], ['오디오 줄', '', true, () => addTrack('audio')]], r.left, r.bottom + 2);
+  popMenu([['글자 줄', '', true, () => addTrack('text')], ['영상 줄', '', true, () => addTrack('video')], ...(hasEffects() ? [['효과 줄', '', true, () => addTrack('effect')]] : []), ['오디오 줄', '', true, () => addTrack('audio')]], r.left, r.bottom + 2);
 };
 // 메인 트랙 자석 · 스냅
 function updateMagnetBtn() { const mt = project.tracks.find(t => t.main); $('#tMagnet').classList.toggle('on', !!(mt && mt.magnet)); }
@@ -4854,6 +4919,7 @@ document.addEventListener('drop', (e) => {
 const bootWhenReady = (fn) => (document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', fn, { once: true }) : setTimeout(fn, 0));
 bootWhenReady(async function boot() {
   PATHS = await ipcRenderer.invoke('paths');
+  loadMyEffects();
   const bundled = path.join(PATHS.resources, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
   FFMPEG = fs.existsSync(bundled) ? bundled : 'ffmpeg';
   scanFonts();
@@ -4862,7 +4928,7 @@ bootWhenReady(async function boot() {
   if (PATHS.cli && PATHS.cli.exportIn) { setRoot(newProject()); loadTemplates(); requestAnimationFrame(loop); await runHeadlessExport(PATHS.cli); return; }
   setRoot(newProject());
   loadTemplates(); loadTextPresetsExtra();
-  renderTextPresets(); renderTemplates();
+  renderTextPresets(); renderTemplates(); renderEffects();
   afterLoad(); updateTitle();
   requestAnimationFrame(loop);
   importLegacyAutosave();

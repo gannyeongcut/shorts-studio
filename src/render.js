@@ -454,6 +454,35 @@ function drawMasked(ctx, blit, dw, dh, masks) {
 
 // 한 프레임 합성.
 // getSource(clip) → { src, w, h } 또는 null
+// ── 효과 클립: 놓인 줄보다 아래 줄들(이미 그린 그림)에만 걸림 ──
+// 효과 자체는 저장소에 없음 — userData/my-effects.js 같은 개인 파일이 registerEffect 로 넣음 (없으면 효과 클립은 아무것도 안 그림)
+// spec = { name, dur, def: {값: 기본}, draw(ctx, clip, lt), ui: [{ title, props: [{ key, label, min, max, step?, unit?, pct?, int?, dec? }] }], note? }
+const EFFECTS = {};
+function registerEffect(key, spec) { EFFECTS[key] = spec; }
+const effVal = (clip, k) => { const e = clip.eff || {}, d = (EFFECTS[clip.fx] || {}).def || {}; return e[k] != null ? +e[k] : d[k]; };
+const fxPool = [];
+const fxCv = (i, w, h) => { const cv = fxPool[i] || (fxPool[i] = document.createElement('canvas')); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.clearRect(0, 0, w, h); return [cv, g]; };
+// 정해진 씨앗의 난수 — 같은 클립·같은 프레임이면 늘 같은 값 (미리보기 = 내보내기)
+function seeded(seed) { let s = (seed >>> 0) || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+const strHash = (str) => { let x = 2166136261; for (let i = 0; i < str.length; i++) { x ^= str.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; };
+// 아래 줄 그림이 실제로 있는 사각형 (위아래 검은 칸 빼고) — 작게 줄여 읽음
+function pictureRect(src, w, h) {
+  const sw = 108, sh = 192, [c, g] = fxCv(4, sw, sh);
+  g.drawImage(src, 0, 0, sw, sh);
+  let d; try { d = g.getImageData(0, 0, sw, sh).data; } catch { return { x: 0, y: 0, w, h }; }
+  let x0 = sw, x1 = -1, y0 = sh, y1 = -1;
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) { const i = (y * sw + x) * 4; if (d[i + 3] > 20 && Math.max(d[i], d[i + 1], d[i + 2]) > 14) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+  if (x1 < 0 || (x1 - x0) < sw * 0.2 || (y1 - y0) < sh * 0.1) return { x: 0, y: 0, w, h };
+  const kx = w / sw, ky = h / sh;
+  return { x: Math.floor(x0 * kx), y: Math.floor(y0 * ky), w: Math.ceil((x1 - x0 + 1) * kx), h: Math.ceil((y1 - y0 + 1) * ky) };
+}
+const FX = { fxCv, effVal, seeded, strHash, pictureRect };
+function drawEffect(ctx, clip, lt) {
+  const E = EFFECTS[clip.fx], cv = ctx.canvas;
+  if (!E || typeof E.draw !== 'function' || !cv.width || !cv.height) return;
+  try { E.draw(ctx, clip, lt); } catch (e) { console.warn('효과 그리기 실패', clip.fx, e); }
+}
+
 function renderFrame(ctx, project, t, getSource, opts = {}) {
   const W = project.width, H = project.height;
   ctx.save();
@@ -472,6 +501,7 @@ function renderFrame(ctx, project, t, getSource, opts = {}) {
     for (const clip of clips) {
       if (clip.type === 'audio') continue;
       const tf = transformAt(clip, t);
+      if (clip.type === 'effect') { drawEffect(ctx, clip, t - clip.start); continue; }   // 아래 줄들을 다 그린 뒤라 그 그림에만 걸림
       if (clip.type === 'text') drawText(ctx, clip, tf, W, H, t - clip.start);
       else if (clip.type === 'compound') drawCompound(ctx, clip, tf, t, getSource, opts, W, H);
       else {
@@ -503,4 +533,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

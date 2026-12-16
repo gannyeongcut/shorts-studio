@@ -145,6 +145,16 @@ function clipSummary(c) {
   const k = Object.keys(c.kfs || {}).filter(g => (c.kfs[g] || []).length); if (k.length) o.keyframes = k;
   return o;
 }
+// 등장 효과 넣기 (app.js applyTextFx 의 한 클립 몫, 되돌리기 기록은 edit 이 한 번에)
+function putTextFx(c, opts) {
+  stripTextFx(c);
+  const fx = textFxFor(c, opts);
+  if (!fx.scale.length && !fx.pos) return;
+  c.kfs = c.kfs || {};
+  if (fx.scale.length) c.kfs.scale = fx.scale;
+  if (fx.pos) c.kfs.pos = fx.pos;
+  c.fx = fx.pos ? 'bang' : 'pop';
+}
 function findTrack(v) { return project.tracks.find(t => t.id === v || t.name === v); }
 // 소리·영상 파일: 경로로 미디어 찾기, 바뀐 파일 다시 재기 (add_audio · reload_media · open)
 const normPath = (a) => path.resolve(String(a).trim().replace(/^["']|["']$/g, '')).normalize('NFC').toLowerCase();   // 구분자·대소문자·한글 조합형(NFD) 차이 무시
@@ -205,9 +215,20 @@ function applyOp(op, out) {
     case 'add_text': {
       const like = op.like ? get(op.like) : project.clips.find(c => c.type === 'text' && !c.special);
       const c = Object.assign(clone(TEXT_BASE), like ? clone(like) : {}, { id: 'c' + uid(), text: String(op.text || ''), start: +op.start, dur: +(op.dur || 2) });
+      const likeFx = !!(like && (like.fx || (like.kfs && like.kfs.scale && like.kfs.scale.length)));
       delete c.kfs; delete c.fx;
+      if (like && like.kfs && like.kfs.scale && like.kfs.scale.length) c.scale = R.transformAt({ ...like, kfs: { scale: like.kfs.scale } }, like.start + like.dur).scale;   // 등장 효과 중간 크기가 아니라 제 크기
       c.track = op.track && findTrack(op.track) ? findTrack(op.track).id : (like ? like.track : freeTrackFor('text', c.start, c.dur));
+      if (op.fx === true || (op.fx !== false && likeFx)) putTextFx(c, { pop: true, bang: true });   // 따온 자막에 등장 효과가 있으면 새 자막에도 (fx:false 면 안 넣음)
       project.clips.push(c); ensureFont(c.font); out.push(c.id); break;
+    }
+    case 'text_fx': {   // 자막 등장 효과(앱 「등장 효과」 버튼과 같음): {op, ids, pop?(기본 true), bang?(기본 true, 「!」 떨림), remove?(true 면 효과 빼기)}
+      for (const id of op.ids || []) {
+        const c = get(id); if (c.type !== 'text') throw new Error('자막이 아님: ' + id);
+        if (op.remove) stripTextFx(c); else putTextFx(c, { pop: op.pop !== false, bang: op.bang !== false });
+        out.push(id);
+      }
+      break;
     }
     case 'add_audio': {   // 새 소리 파일을 타임라인에: {op, path, start, in?, dur?, track?, volume?}
       const f = path.resolve(String(op.path || '')), pr = op._pr;

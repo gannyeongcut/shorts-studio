@@ -605,6 +605,33 @@ function effectRect(clip, project, t, getSource, W, H) {
     const w = clamp01(r.w == null ? 1 : +r.w) * W, h = clamp01(r.h == null ? 1 : +r.h) * H, cx = W / 2 + (+r.x || 0) * W / 2, cy = H / 2 - (+r.y || 0) * H / 2;
     return { x: cx - w / 2, y: cy - h / 2, w, h };
   }
+  let rr = mainRect(project, t, getSource, W, H);
+  const hole = templateHole(project, t, getSource, W, H);   // 템플릿(영상 창 틀)이 있으면 그 창 안으로만
+  if (hole) {
+    const a = rr || { x: 0, y: 0, w: W, h: H }, x0 = Math.max(a.x, hole.x), y0 = Math.max(a.y, hole.y), x1 = Math.min(a.x + a.w, hole.x + hole.w), y1 = Math.min(a.y + a.h, hole.y + hole.h);
+    rr = x1 - x0 > 2 && y1 - y0 > 2 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : hole;
+  }
+  return rr;
+}
+// 템플릿 영상 창: 지금 보이는 템플릿(tpl 복합 클립)을 작게 그려 비친(투명한) 곳의 네모 — 없으면 null
+let holeCv = null;
+function templateHole(project, t, getSource, W, H) {
+  if (typeof document === 'undefined') return null;
+  const tpls = project.clips.filter(c => c.tpl && c.type === 'compound' && isActive(c, t));
+  if (!tpls.length) return null;
+  const sw = 108, sh = Math.round(108 * H / W), k = sw / W;
+  if (!holeCv) holeCv = document.createElement('canvas');
+  if (holeCv.width !== sw || holeCv.height !== sh) { holeCv.width = sw; holeCv.height = sh; }
+  const g = holeCv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, sw, sh); g.setTransform(k, 0, 0, k, 0, 0);
+  for (const c of tpls) drawCompound(g, c, transformAt(c, t), t, getSource, { scale: k, prefix: 'hole:' }, W, H);
+  let d; try { d = g.getImageData(0, 0, sw, sh).data; } catch { return null; }
+  let x0 = sw, x1 = -1, y0 = sh, y1 = -1, opaque = 0;
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) { if (d[(y * sw + x) * 4 + 3] < 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } else opaque++; }
+  if (x1 < 0 || opaque < sw * sh * 0.08) return null;   // 비친 곳이 없거나 템플릿이 거의 투명(글자만)이면 창 없음
+  return { x: x0 / k, y: y0 / k, w: (x1 - x0 + 1) / k, h: (y1 - y0 + 1) / k };
+}
+// 메인 영상이 화면에 차지하는 칸 (없으면 null)
+function mainRect(project, t, getSource, W, H) {
   const main = project.tracks.find(tr => tr.main);
   const mc = main && project.clips.find(c => c.track === main.id && c.type !== 'audio' && isActive(c, t));
   if (!mc || mc.type === 'compound' || mc.type === 'text') return null;

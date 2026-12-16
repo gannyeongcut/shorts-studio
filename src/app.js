@@ -1170,7 +1170,11 @@ function drawOverlay() {
   for (const c of selClips()) {
     if (c.type === 'effect' && selection.length === 1) {   // 효과가 걸리는 칸 (점선)
       const sr = stageRectIn(), W = project.width, H = project.height, k = sr.w / W, er = R.effectRect(c, project, T(), sourceFor, W, H) || { x: 0, y: 0, w: W, h: H };
-      octx.save(); octx.setLineDash([6, 4]); octx.strokeStyle = '#22d3df'; octx.lineWidth = 1.5; octx.strokeRect(sr.ox + er.x * k, sr.oy + er.y * k, er.w * k, er.h * k); octx.restore();
+      const rx = sr.ox + er.x * k, ry = sr.oy + er.y * k, rw = er.w * k, rh = er.h * k;
+      octx.save(); octx.setLineDash([6, 4]); octx.strokeStyle = '#22d3df'; octx.lineWidth = 1.5; octx.strokeRect(rx, ry, rw, rh); octx.setLineDash([]);
+      octx.fillStyle = '#fff'; octx.strokeStyle = '#22d3df';   // 끌 수 있는 손잡이 (모서리·변 가운데)
+      for (const [hx, hy] of [[0, 0], [0.5, 0], [1, 0], [0, 0.5], [1, 0.5], [0, 1], [0.5, 1], [1, 1]]) { octx.beginPath(); octx.rect(rx + hx * rw - 4, ry + hy * rh - 4, 8, 8); octx.fill(); octx.stroke(); }
+      octx.restore();
     }
     const g = selGeom(c); if (!g) continue;
     octx.strokeStyle = '#ffffff'; octx.lineWidth = 1.2;
@@ -1362,8 +1366,40 @@ overlay.addEventListener('mousemove', (e) => {
   if (h) { overlay.style.cursor = h.h === 'rot' ? 'default' : (h.h % 2 ? 'nesw-resize' : 'nwse-resize'); return; }   // 회전 손잡이도 기본 화살표
   overlay.style.cursor = 'default';   // 요소 위에서도 기본 화살표 (4방향 화살표는 안 씀 — 2026-12-14 사용자)
 });
+// ── 효과 범위 끌기: 효과 클립 하나를 골랐을 때 미리보기 점선 칸 안을 끌면 옮기고, 가장자리·모서리를 끌면 크기
+function effectRangeHit(e) {
+  if (selection.length !== 1 || player.playing) return null;
+  const c = selClips()[0]; if (!c || c.type !== 'effect' || isLocked(c)) return null;
+  const W = project.width, H = project.height, er = R.effectRect(c, project, T(), sourceFor, W, H) || { x: 0, y: 0, w: W, h: H };
+  const [px, py] = stagePoint(e), sr = stageRectIn(), tol = 9 * W / sr.w;
+  if (px < er.x - tol || px > er.x + er.w + tol || py < er.y - tol || py > er.y + er.h + tol) return null;
+  const ed = { l: Math.abs(px - er.x) < tol, r: Math.abs(px - (er.x + er.w)) < tol, t: Math.abs(py - er.y) < tol, b: Math.abs(py - (er.y + er.h)) < tol };
+  const edge = ed.l || ed.r || ed.t || ed.b;
+  if (!edge && (px < er.x || px > er.x + er.w || py < er.y || py > er.y + er.h)) return null;
+  return { c, er, ed: edge ? ed : null, px, py };
+}
+const rangeCursor = (h) => !h ? '' : !h.ed ? 'move' : (h.ed.l && h.ed.t) || (h.ed.r && h.ed.b) ? 'nwse-resize' : (h.ed.r && h.ed.t) || (h.ed.l && h.ed.b) ? 'nesw-resize' : h.ed.l || h.ed.r ? 'ew-resize' : 'ns-resize';
+overlay.addEventListener('mousemove', (e) => { if (e.buttons) return; const h = effectRangeHit(e); if (h || overlay.dataset.rgcur) { overlay.style.cursor = rangeCursor(h); overlay.dataset.rgcur = h ? '1' : ''; } });
+function dragEffectRange(h, e) {
+  const { c, er } = h, W = project.width, H = project.height, MIN = 40, before = snapshot();
+  let moved = false;
+  const mm = (ev) => {
+    const [qx, qy] = stagePoint(ev), dx = qx - h.px, dy = qy - h.py;
+    let x0 = er.x, y0 = er.y, x1 = er.x + er.w, y1 = er.y + er.h;
+    if (!h.ed) { const mx = clamp(dx, -x0, W - x1), my = clamp(dy, -y0, H - y1); x0 += mx; x1 += mx; y0 += my; y1 += my; }
+    else {
+      if (h.ed.l) x0 = clamp(x0 + dx, 0, x1 - MIN); if (h.ed.r) x1 = clamp(x1 + dx, x0 + MIN, W);
+      if (h.ed.t) y0 = clamp(y0 + dy, 0, y1 - MIN); if (h.ed.b) y1 = clamp(y1 + dy, y0 + MIN, H);
+    }
+    c.range = { x: +(((x0 + x1) / 2 - W / 2) / (W / 2)).toFixed(4), y: +((H / 2 - (y0 + y1) / 2) / (H / 2)).toFixed(4), w: +((x1 - x0) / W).toFixed(4), h: +((y1 - y0) / H).toFixed(4) };
+    moved = true; requestDraw();
+  };
+  const up = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', up); if (moved) { commit(before); renderInspector(); } };
+  window.addEventListener('mousemove', mm); window.addEventListener('mouseup', up);
+}
 overlay.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
+  { const rh = effectRangeHit(e); if (rh) { e.preventDefault(); dragEffectRange(rh, e); return; } }
   { const mh = maskHandleAt(e); if (mh) { e.preventDefault(); dragMask(mh, e); return; } }
   const hd = handleAt(e);
   const [px, py] = stagePoint(e);
@@ -2821,7 +2857,7 @@ function effectRangeSec(c) {
     const sl = (k, l, mn, mx, v) => `<div class="prow"><div class="pl">${l}</div><div class="pc"><input type="range" data-rg="${k}" min="${mn}" max="${mx}" step="0.005" value="${v}"><span class="an-v" data-rgv="${k}">${Math.round(v * 100)}%</span></div></div>`;
     body += sl('x', '가로 위치', -1, 1, +r.x || 0) + sl('y', '세로 위치', -1, 1, +r.y || 0) + sl('w', '폭', 0.05, 1, r.w == null ? 1 : +r.w) + sl('h', '높이', 0.05, 1, r.h == null ? 1 : +r.h);
   }
-  body += `<div class="mini">${mode === 'main' ? '메인 영상이 화면에 차지하는 칸에만 걸려요. 템플릿 테두리·제목 칸은 그대로예요.' : mode === 'full' ? '효과 줄보다 아래 줄 화면 전체에 걸려요.' : '정한 칸 안에만 걸려요.'} 미리보기에 점선으로 보여요.</div>`;
+  body += `<div class="mini">${mode === 'main' ? '메인 영상 칸에만 걸려요. 템플릿(영상 창 틀)이 있으면 그 창 안으로만 — 템플릿 테두리·제목은 그대로예요.' : mode === 'full' ? '효과 줄보다 아래 줄 화면 전체에 걸려요.' : '정한 칸 안에만 걸려요.'} 미리보기 점선 칸을 끌면 옮겨지고, 가장자리·모서리를 끌면 크기가 바뀌어요(끌면 「직접 정하기」로).</div>`;
   return sec('efrange', '범위', body);
 }
 function bindEffectRange(c) {

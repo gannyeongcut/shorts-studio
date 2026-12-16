@@ -2804,10 +2804,9 @@ function seg(items) { return `<div class="seg">${items.map((s, i) => `<button cl
 
 function projectPane() {
   const d = R.projectDuration(project);
-  return `<div class="itabs"><button class="on">프로젝트</button></div>
-    <div class="ibody"><div class="empty-proj">
-      ${typeof ttsBlockHtml === 'function' ? `<h3>나레이션 만들기 <span class="mini" style="font-weight:400">ElevenLabs</span></h3>${ttsBlockHtml(null)}` : ''}
-      <details class="proj-more" ${localStorage.getItem('projMoreOpen') === '1' ? 'open' : ''}><summary>프로젝트 정보 · 한 번에 · 단축키</summary>
+  const hasTts = typeof ttsBlockHtml === 'function', tab = hasTts && localStorage.getItem('projTab') === 'tts' ? 'tts' : 'proj';
+  return `<div class="itabs"><button data-ptab="proj" class="${tab === 'proj' ? 'on' : ''}">프로젝트</button>${hasTts ? `<button data-ptab="tts" class="${tab === 'tts' ? 'on' : ''}">TTS</button>` : ''}</div>
+    <div class="ibody">${hasTts ? `<div class="ipane ${tab === 'tts' ? '' : 'hidden'}" data-ppane="tts">${ttsBlockHtml(null)}</div>` : ''}<div class="ipane ${tab === 'proj' ? '' : 'hidden'}" data-ppane="proj"><div class="empty-proj">
       <h3>${escapeHtml(root.name)}</h3>
       <div class="kv">
         <span class="k">비율</span><span>9:16</span>
@@ -2824,8 +2823,7 @@ function projectPane() {
         ${typeof keysHelpHtml === "function" ? keysHelpHtml() : ""}
       </div>
       <p class="mini" style="margin-top:14px">미리보기에서 끌면 위치, 모서리 손잡이는 크기, 아래 동그라미는 회전이에요. 휠은 크기, Shift+휠은 회전.</p>
-      </details>
-    </div></div>`;
+    </div></div></div>`;
 }
 
 function renderInspector() {
@@ -2835,7 +2833,7 @@ function renderInspector() {
     $('#pFxAll').onclick = () => applyTextFx(allTexts());
     $('#pSfxAll').onclick = () => normalizeSfx([]);
     $('#pPrune').onclick = () => { const b = snapshot(); const n = pruneEmptyTracks(); if (n) { commit(b); renderTimeline(); } toast(n ? `빈 트랙 ${n}개를 지웠어요` : '빈 트랙이 없어요'); };
-    { const d = insp.querySelector('.proj-more'); if (d) d.ontoggle = () => localStorage.setItem('projMoreOpen', d.open ? '1' : '0'); }
+    insp.querySelectorAll('[data-ptab]').forEach(b => b.onclick = () => { localStorage.setItem('projTab', b.dataset.ptab); insp.querySelectorAll('[data-ptab]').forEach(x => x.classList.toggle('on', x === b)); insp.querySelectorAll('[data-ppane]').forEach(x => x.classList.toggle('hidden', x.dataset.ppane !== b.dataset.ptab)); });
     if (typeof ttsBind === 'function') ttsBind(null);
     return;
   }

@@ -150,43 +150,81 @@ function ttsOldSubs(c) {
 
 // ── 화면 ──
 let ttsTargetId = null;   // 나레이션 클립 칸에서 열었으면 그 클립
+const ttsModelShort = (m) => String(m || '').replace(/^eleven_/, '').replace(/_/g, ' ').replace(/^multilingual /, 'multilingual ');
+function ttsVoiceSummary(v) {
+  if (!v) return '';
+  const a = [`모델 ${ttsModelShort(v.model)}`, `속도 ${+(+v.speed).toFixed(2)}`];
+  if (+v.tempo && +v.tempo !== 1) a.push(`만든 뒤 ${+v.tempo}배`);
+  a.push(v.squeeze ? '빈 곳 줄이기 켬' : '빈 곳 줄이기 끔');
+  return a.join(' · ');
+}
+function ttsEstimate(n, v) { const sp = v ? (+v.speed || 1) * (+v.tempo || 1) : 1; return n / 7.7 / sp; }   // 한국어 나레이션 실측 약 7.7자/초
+const ttsCountText = (text, v) => { const n = ttsSpoken(text || '').length; return `${n}자 · 약 ${ttsEstimate(n, v).toFixed(1)}초 · 크레딧 약 ${n}`; };
+const ttsCurVoice = () => { const vs = ttsVoices(); return vs.find(x => x.id === localStorage.getItem('ttsVoice')) || vs[0] || null; };
 function ttsBlockHtml(target) {
-  const vs = ttsVoices(), cur = localStorage.getItem('ttsVoice');
+  const vs = ttsVoices(), v = ttsCurVoice();
   if (target && ttsTargetId !== target.id) { ttsTargetId = target.id; TTS.text = target.ttsText || ttsOldSubs(target).sort((a, b) => a.start - b.start).map(x => x.text).join(' / '); TTS.res = null; TTS.pieces = null; }
   if (!target && ttsTargetId) { ttsTargetId = null; TTS.res = null; TTS.pieces = null; }
-  const n = ttsSpoken(TTS.text || '').length, r = TTS.res;
-  const old = target ? ttsOldSubs(target) : [];
+  const r = TTS.res, old = target ? ttsOldSubs(target) : [];
+  const rec = ttsRecent();
   return `<div class="tts">
-    <div class="tts-row"><span class="tts-l">목소리</span><select id="ttsVoice">${vs.length ? vs.map(v => `<option value="${v.id}" ${v.id === cur ? 'selected' : ''}>${escapeHtml(v.name || '이름 없음')}</option>`).join('') : '<option value="">(아직 없음 — + 로 추가)</option>'}</select>
-      <button class="kf-btn" id="ttsAdd" title="목소리 추가">+</button>${vs.length ? '<button class="kf-btn" id="ttsEdit" title="이 목소리 설정 · 키">설정</button>' : ''}</div>
-    <textarea id="ttsText" class="txt" rows="3" placeholder="문장을 쓰세요 — 「/」로 자막 조각을 나눌 수 있어요 (소리에는 안 들어가요)">${escapeHtml(TTS.text || '')}</textarea>
-    <div class="tts-row"><span class="mini" id="ttsCount">${n}자 · 크레딧 약 ${n}</span><span class="spacer"></span><button class="accent" id="ttsGo" ${TTS.busy ? 'disabled' : ''}>${TTS.busy ? '뽑는 중…' : (r ? '다시 뽑기' : '뽑기')}</button></div>
+    <div class="tts-h"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>나레이션 만들기</div>
+    <div class="tts-row"><span class="tts-l">목소리</span><select id="ttsVoice">${vs.length ? vs.map(x => `<option value="${x.id}" ${v && x.id === v.id ? 'selected' : ''}>${escapeHtml(x.name || '이름 없음')}</option>`).join('') : '<option value="">아직 없어요 — 「+ 추가」로 넣어 주세요</option>'}</select></div>
+    <div class="tts-sum">${v ? escapeHtml(ttsVoiceSummary(v)) + ' · ' : ''}${v ? '<a id="ttsEdit">설정</a> · ' : ''}<a id="ttsAdd">+ 추가</a></div>
+    <textarea id="ttsText" rows="2" placeholder="문장을 쓰세요 — 「/」로 자막 조각을 나눌 수 있어요 (소리에는 안 들어가요)">${escapeHtml(TTS.text || '')}</textarea>
+    <div class="tts-row"><span class="tts-cnt" id="ttsCount">${ttsCountText(TTS.text, v)}</span><span class="spacer"></span><button class="accent" id="ttsGo" ${TTS.busy ? 'disabled' : ''}>${TTS.busy ? '뽑는 중…' : '뽑기'}</button></div>
     ${r ? `<div class="tts-res">
-      <div class="tts-row"><button id="ttsPlay">▶ 듣기</button><span class="mini">${r.dur.toFixed(2)}초 · ${escapeHtml(r.voice || '')}</span></div>
-      <div class="mini">자막 조각 <span style="opacity:.7">(ElevenLabs 글자별 시각으로 나눔 · 고쳐도 소리는 그대로)</span></div>
+      <div class="tts-row" style="margin-top:0"><button class="tts-play" id="ttsPlay">▶ 듣기</button><span class="tts-cnt">${r.dur.toFixed(2)}초</span><span class="spacer"></span><button id="ttsAgain" ${TTS.busy ? 'disabled' : ''}>다시 뽑기</button></div>
+      <canvas class="tts-wave" id="ttsWave"></canvas>
+      <div class="tts-cnt" style="margin-top:8px">자막 조각 (ElevenLabs 글자별 시각으로 나눔 · 눌러서 고치기)</div>
       <div class="tts-pieces">${(TTS.pieces || []).map((p, i) => `<input class="tts-pc" data-i="${i}" value="${escapeHtml(p)}">`).join('')}</div>
-      <label class="chkrow"><input type="checkbox" id="ttsSubs" ${TTS.subs ? 'checked' : ''}> 자막도 같이 넣기 — <select id="ttsPreset">${TEXT_PRESETS.map(t => `<option ${t.name === TTS.preset ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}</select></label>
-      ${target ? `<label class="chkrow"><input type="checkbox" id="ttsRepSubs" ${TTS.replaceSubs ? 'checked' : ''}> 이 소리 구간의 자막 ${old.length}개도 지우고 바꾸기</label>` : ''}
-      <div class="tts-row"><span class="spacer"></span><button class="accent" id="ttsPut">${target ? '이 자리에 바꿔 넣기' : '재생선 자리에 넣기'}</button></div>
+      <div class="tts-row"><button class="tts-sw ${TTS.subs ? 'on' : ''}" id="ttsSubs"><span class="ksw ${TTS.subs ? 'on' : ''}"></span>자막도 같이 넣기</button><select id="ttsPreset" class="tts-preset" title="자막 모양">${TEXT_PRESETS.map(t => `<option ${t.name === TTS.preset ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}</select></div>
+      ${target ? `<label class="tts-sw2"><input type="checkbox" id="ttsRepSubs" ${TTS.replaceSubs ? 'checked' : ''}> 이 소리 구간의 자막 ${old.length}개도 지우고 바꾸기</label>` : ''}
+      <div class="tts-row tts-acts">${target
+        ? `<button class="accent" id="ttsRep">이 자리에 바꿔 넣기</button><button id="ttsPut">재생선 자리에 넣기</button>`
+        : `<button class="accent" id="ttsPut">재생선 자리에 넣기</button><button disabled title="나레이션 클립을 고르면 오디오 칸 아래 「나레이션 고치기」에서 바꿔 넣을 수 있어요">고른 나레이션 바꿔 넣기</button>`}</div>
     </div>` : ''}
-    ${(() => { const rec = ttsRecent(); return rec.length ? `<div class="mini" style="margin-top:10px">최근 뽑은 것 — 다시 넣어도 크레딧이 안 들어요</div><div class="tts-recent">${rec.slice(0, 8).map((x, i) => `<div class="tts-it"><button data-ttsplay="${i}">▶</button><span class="t" title="${escapeHtml(x.text)}">${escapeHtml(x.text)}</span><button data-ttsput="${i}">${target ? '바꿔 넣기' : '넣기'}</button></div>`).join('')}</div>` : ''; })()}
+    ${rec.length ? `<div class="tts-rh"><b>최근 뽑은 것</b> <span class="tts-cnt">— 다시 넣어도 크레딧 안 듦</span></div>
+      <div class="tts-recent">${rec.slice(0, 8).map((x, i) => `<div class="tts-it"><button class="tts-ib" data-ttsplay="${i}">▶</button><span class="t" title="${escapeHtml(x.text)}">${escapeHtml(ttsSpoken(x.text))}</span><button class="tts-ib" data-ttsput="${i}">${target ? '바꿔 넣기' : '넣기'}</button></div>`).join('')}</div>` : ''}
   </div>`;
+}
+// 파형: 뽑은 소리를 읽어 막대로 (파일마다 한 번만 계산)
+const ttsPeaks = new Map();
+async function ttsDrawWave(cv, file) {
+  if (!cv) return;
+  let pk = ttsPeaks.get(file);
+  if (!pk) {
+    try {
+      const ac = new (window.OfflineAudioContext || window.AudioContext)(1, 44100, 44100);
+      const buf = await ac.decodeAudioData(fs.readFileSync(file).buffer.slice(0));
+      const d = buf.getChannelData(0), N = 120, step = Math.max(1, Math.floor(d.length / N));
+      pk = []; for (let i = 0; i < N; i++) { let m = 0; for (let j = i * step; j < Math.min(d.length, (i + 1) * step); j += 4) m = Math.max(m, Math.abs(d[j])); pk.push(m); }
+      const mx = Math.max(0.01, ...pk); pk = pk.map(x => x / mx); ttsPeaks.set(file, pk);
+    } catch { return; }
+  }
+  const dpr = devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight; if (!w) return;
+  cv.width = w * dpr; cv.height = h * dpr; const g = cv.getContext('2d'); g.scale(dpr, dpr);
+  const bw = w / pk.length; g.fillStyle = '#2f8f99';
+  pk.forEach((p, i) => { const bh = Math.max(2, p * (h - 4)); g.fillRect(i * bw + 0.5, (h - bh) / 2, Math.max(1, bw - 1.5), bh); });
 }
 function ttsBind(target) {
   const q = (s) => insp.querySelector(s); if (!q('.tts')) return;
   const ta = q('#ttsText');
   ta.addEventListener('keydown', (e) => e.stopPropagation());
-  ta.addEventListener('input', () => { TTS.text = ta.value; const n = ttsSpoken(ta.value).length; q('#ttsCount').textContent = `${n}자 · 크레딧 약 ${n}`; });
-  q('#ttsVoice').onchange = (e) => localStorage.setItem('ttsVoice', e.target.value);
+  ta.addEventListener('input', () => { TTS.text = ta.value; q('#ttsCount').textContent = ttsCountText(ta.value, ttsCurVoice()); });
+  q('#ttsVoice').onchange = (e) => { localStorage.setItem('ttsVoice', e.target.value); renderInspector(); };
   q('#ttsAdd').onclick = () => ttsVoiceDialog(null);
-  if (q('#ttsEdit')) q('#ttsEdit').onclick = () => ttsVoiceDialog(ttsVoices().find(v => v.id === q('#ttsVoice').value));
+  if (q('#ttsEdit')) q('#ttsEdit').onclick = () => ttsVoiceDialog(ttsCurVoice());
   q('#ttsGo').onclick = () => { TTS.text = ta.value; ttsGenerate(); };
+  if (q('#ttsAgain')) q('#ttsAgain').onclick = () => { TTS.text = ta.value; ttsGenerate(); };
   if (q('#ttsPlay')) q('#ttsPlay').onclick = () => ttsPlay(TTS.res.file);
+  if (q('#ttsWave')) ttsDrawWave(q('#ttsWave'), TTS.res.file);
   insp.querySelectorAll('.tts-pc').forEach(inp => { inp.addEventListener('keydown', (e) => e.stopPropagation()); inp.addEventListener('input', () => { TTS.pieces[+inp.dataset.i] = inp.value; }); });
-  if (q('#ttsSubs')) q('#ttsSubs').onchange = (e) => { TTS.subs = e.target.checked; };
+  if (q('#ttsSubs')) q('#ttsSubs').onclick = () => { TTS.subs = !TTS.subs; q('#ttsSubs .ksw').classList.toggle('on', TTS.subs); };
   if (q('#ttsPreset')) q('#ttsPreset').onchange = (e) => { TTS.preset = e.target.value; localStorage.setItem('ttsPreset', TTS.preset); };
   if (q('#ttsRepSubs')) q('#ttsRepSubs').onchange = (e) => { TTS.replaceSubs = e.target.checked; };
-  if (q('#ttsPut')) q('#ttsPut').onclick = () => ttsInsert(TTS.res, target);
+  if (q('#ttsPut')) q('#ttsPut').onclick = () => ttsInsert(TTS.res, null);
+  if (q('#ttsRep')) q('#ttsRep').onclick = () => ttsInsert(TTS.res, target);
   const rec = ttsRecent();
   insp.querySelectorAll('[data-ttsplay]').forEach(b => b.onclick = () => ttsPlay(rec[+b.dataset.ttsplay].file));
   insp.querySelectorAll('[data-ttsput]').forEach(b => b.onclick = () => { const r = rec[+b.dataset.ttsput]; TTS.pieces = null; ttsInsert(r, target); });

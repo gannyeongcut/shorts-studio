@@ -597,3 +597,26 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .mk-n { white-space: nowrap; }
 .mk-link { background: none; border: 0; color: #777; cursor: pointer; padding: 0 2px; font-size: 12px; }
 .mk-link.on { color: var(--accent); }
+/* ── 색 고르기 단추·창 (캡컷식) ── */
+.cbtn { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 4px 0 3px; background: #141416; border: 1px solid #3a3a40; border-radius: 4px; cursor: pointer; vertical-align: middle; }
+.cbtn:hover { border-color: #5a5a62; }
+.cbtn-sw { width: 46px; height: 16px; border-radius: 2px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); }
+.cbtn .ic { width: 12px; height: 12px; color: #bbb; }
+.cpick { position: fixed; z-index: 1000; width: 232px; padding: 10px; background: #252528; border: 1px solid #3a3a40; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.55); color: #ddd; font-size: 12px; }
+.cp-sv { position: relative; height: 120px; border-radius: 5px; cursor: crosshair; }
+.cp-svdot { position: absolute; width: 12px; height: 12px; margin: -7px 0 0 -7px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.5); pointer-events: none; }
+.cp-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.cp-drop { flex: none; width: 26px; height: 26px; padding: 0; border-radius: 5px; background: #303035; border: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.cp-drop svg { flex: none; width: 16px; min-width: 16px; height: 16px; fill: #ddd; }
+.cp-drop:hover { background: #3c3c42; }
+.cpick.picking .cp-drop { background: var(--accent-dk); }
+.cp-hue { position: relative; flex: 1; height: 12px; border-radius: 6px; cursor: pointer; background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+.cp-huedot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.5); pointer-events: none; }
+.cp-lab { flex: none; width: 34px; padding: 4px 6px; background: #303035; border-radius: 4px; text-align: center; }
+.cp-hex { flex: 1; min-width: 0; padding: 4px 8px; background: #141416; border: 1px solid #3a3a40; border-radius: 4px; color: #fff; font: inherit; text-transform: uppercase; }
+.cp-sep { height: 1px; background: #38383d; margin: 10px 0 8px; }
+.cp-title { color: #aaa; margin: 6px 0 5px; }
+.cp-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+.cp-c, .cp-add { aspect-ratio: 1; border-radius: 3px; border: 1px solid rgba(255,255,255,.14); cursor: pointer; padding: 0; }
+.cp-c:hover { outline: 1.5px solid #fff; outline-offset: 1px; }
+.cp-add { background: #303035; color: #ccc; font-size: 14px; line-height: 1; }

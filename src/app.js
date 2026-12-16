@@ -2867,16 +2867,16 @@ function renderInspector() {
         ${prop('글자 크기', 'size', c.size)}
         <div class="prow inline"><div class="pl">패턴</div><div class="pc"><button id="iBold" class="tgl ${c.bold > 0 ? 'on' : ''}" title="굵게"><b>B</b></button><button id="iItalic" class="tgl ${c.italic ? 'on' : ''}" title="기울임"><i>I</i></button><button id="iUnder" class="tgl ${c.underline ? 'on' : ''}" title="밑줄 (글자 색 · 빛 번짐도 같이 받음, 강냉컷 전용)"><u>U</u></button>
           <span class="spacer"></span><button data-al="left" class="tgl ${c.align === 'left' ? 'on' : ''}">왼쪽</button><button data-al="center" class="tgl ${!c.align || c.align === 'center' ? 'on' : ''}">가운데</button><button data-al="right" class="tgl ${c.align === 'right' ? 'on' : ''}">오른쪽</button></div></div>
-        <div class="prow"><div class="pl">색상 <span class="mini">— 글자 일부를 드래그로 고르면 그 부분만</span></div><div class="swatches" id="iSw">${COLORS.map(([col, nm]) => `<div class="sw" title="${nm}" data-c="${col}" style="background:${col}"></div>`).join('')}<input type="color" id="iColor" value="${c.color || '#ffffff'}" title="다른 색"></div></div>
+        <div class="prow"><div class="pl">색상 <span class="mini">— 글자 일부를 드래그로 고르면 그 부분만</span></div><div class="swatches" id="iSw">${COLORS.map(([col, nm]) => `<div class="sw" title="${nm}" data-c="${col}" style="background:${col}"></div>`).join('')}${colorBtn('iColor', c.color || '#ffffff', '다른 색 고르기 (스포이드·내 색상)')}</div></div>
         ${prop('세로 늘리기', 'scaleY', c.scaleY == null ? 1 : c.scaleY)}
         ${prop('자간', 'letterSpacing', c.letterSpacing || 0)}
         ${prop('줄 간격', 'lineSpacing', c.lineSpacing || 0)}`) +
       sec('fx', '자막 효과', `<div class="row-btns"><button id="iFxPop">등장 효과</button><button id="iFxBang">등장 + 「!」 떨림</button><button id="iFxOff">효과 빼기</button></div>
         <div class="mini">쇼츠 도구(add_text_motion)와 같은 값: 등장 0.8배 → 1.08배(0.05초) → 제 크기(0.083초). 「!」가 있으면(분홍 빼고) 0.5초 한 바퀴 위치 떨림을 끝까지 반복.</div>
         <label class="chkrow"><input type="checkbox" id="iFitW" ${c.fitWidth ? 'checked' : ''}> 제목 폭 맞추기 — 가장 긴 줄이 화면 폭 95%가 되게 글자 크기 자동</label>`) +
-      sec('stroke', '테두리', c.stroke ? `<div class="prow inline"><div class="pl">색상</div><div class="pc"><input type="color" id="iStrokeC" value="${c.stroke.color}"></div></div>${prop('굵기', 'strokeW', c.stroke.w)}` : '', { check: !!c.stroke }) +
+      sec('stroke', '테두리', c.stroke ? `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iStrokeC', c.stroke.color || '#000000')}</div></div>${prop('굵기', 'strokeW', c.stroke.w)}` : '', { check: !!c.stroke }) +
       sec('shadow', '그림자', '', { check: !!c.shadow }) +
-      sec('tone2', '두 가지 색 (위·아래)', c.tone2 ? `<div class="prow inline"><div class="pl">다른 색</div><div class="pc"><input type="color" id="iT2Color" value="${c.tone2.color || '#ffffff'}"> <select id="iT2Side"><option value="bottom" ${c.tone2.side !== 'top' ? 'selected' : ''}>아래쪽에</option><option value="top" ${c.tone2.side === 'top' ? 'selected' : ''}>위쪽에</option></select></div></div>
+      sec('tone2', '두 가지 색 (위·아래)', c.tone2 ? `<div class="prow inline"><div class="pl">다른 색</div><div class="pc">${colorBtn('iT2Color', c.tone2.color || '#ffffff')} <select id="iT2Side"><option value="bottom" ${c.tone2.side !== 'top' ? 'selected' : ''}>아래쪽에</option><option value="top" ${c.tone2.side === 'top' ? 'selected' : ''}>위쪽에</option></select></div></div>
         <div class="prow inline"><div class="pl">경계 위치</div><div class="pc"><input type="range" id="iT2Line" ${c.tone2.em ? 'min="-0.6" max="0.6" step="0.01"' : 'min="-0.06" max="0.06" step="0.002"'} value="${c.tone2.line || 0}"></div></div>
         <div class="prow inline"><div class="pl">흐림</div><div class="pc"><input type="range" id="iT2Feather" ${c.tone2.em ? 'min="0" max="3" step="0.05"' : 'min="0" max="0.5" step="0.01"'} value="${c.tone2.feather || 0}"></div></div>
         <div class="mini">글자 가운데를 지나는 선 한쪽을 다른 색으로 — 테두리·그림자도 그쪽 모양으로 바꾸려면 프리셋에서 가져오세요.</div>` : '', { check: !!c.tone2 }) +
@@ -3070,7 +3070,14 @@ function bindInspector(c) {
     ta.addEventListener('change', () => { if (tb) { commit(tb); tb = null; renderTimeline(); } });
     ta.addEventListener('keydown', (e) => e.stopPropagation());
     insp.querySelectorAll('.sw').forEach(sw => sw.onclick = () => applyColor(c, ta, sw.dataset.c));
-    q('#iColor').addEventListener('change', (e) => applyColor(c, ta, e.target.value));
+    // 다른 색: 고르는 동안 바로 보이고, 창을 닫을 때 되돌리기 한 번으로
+    q('#iColor').onclick = (e) => {
+      const s0 = ta.selectionStart, e0 = ta.selectionEnd, b = snapshot(), spans0 = clone(c.spans || []), col0 = c.color;
+      openColorPicker(e.currentTarget, (c.color || '#ffffff'), {
+        input: (col) => { c.spans = clone(spans0); c.color = col0; paintTextColor(c, s0, e0, ta.value.length, col); requestDraw(); },
+        done: (changed) => { if (changed) { commit(b); renderInspector(); } }
+      });
+    };
     q('#iFont').onclick = (e) => { const btn = e.currentTarget; openFontPicker(btn, JSON.parse(btn.dataset.fonts), c.font, async (f) => { const b = snapshot(); c.font = f; await ensureFont(f); commit(b); renderInspector(); requestDraw(); }); };
     q('#iFontAdd').onclick = async () => { const got = await pickFonts(); if (!got.length) return; const b = snapshot(); for (const x of selClips().filter(x => x.type === 'text')) x.font = got[0]; commit(b); renderInspector(); requestDraw(); };
     act('#iItalic', () => c.italic = !c.italic);
@@ -3081,8 +3088,9 @@ function bindInspector(c) {
     q('#iFxOff').onclick = () => removeTextFx([c]);
     q('#iFitW').onchange = (e) => { const b = snapshot(); if (e.target.checked) { c.fitWidth = 0.95; fitTextWidth(c); } else delete c.fitWidth; commit(b); renderInspector(); requestDraw(); };
     act('[data-al]', (el) => c.align = el.dataset.al);
-    const sc = q('#iStrokeC'); if (sc) sc.onchange = () => { const b = snapshot(); c.stroke.color = sc.value; commit(b); requestDraw(); };
-    for (const [sel, key, num] of [['#iT2Color', 'color', false], ['#iT2Side', 'side', false], ['#iT2Line', 'line', true], ['#iT2Feather', 'feather', true]]) {
+    const sc = q('#iStrokeC'); if (sc) sc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.stroke.color || '#000000', { input: (col) => { c.stroke.color = col; requestDraw(); }, done: (ch) => { if (ch) { commit(b); renderInspector(); } } }); };
+    const t2 = q('#iT2Color'); if (t2) t2.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.tone2.color || '#ffffff', { input: (col) => { c.tone2.color = col; requestDraw(); }, done: (ch) => { if (ch) { commit(b); renderInspector(); } } }); };
+    for (const [sel, key, num] of [['#iT2Side', 'side', false], ['#iT2Line', 'line', true], ['#iT2Feather', 'feather', true]]) {
       const el = q(sel); if (!el) continue; let b0 = null;
       el.addEventListener('input', () => { if (!b0) b0 = snapshot(); c.tone2[key] = num ? +el.value : el.value; requestDraw(); });
       el.addEventListener('change', () => { if (!b0) b0 = snapshot(); c.tone2[key] = num ? +el.value : el.value; commit(b0); b0 = null; requestDraw(); });
@@ -3135,19 +3143,97 @@ function refreshInspectorKf() {
   insp.querySelectorAll('.kfn[data-g]').forEach(n => { n.innerHTML = kfNavInner(c, n.dataset.g.split(',')); });
   paintRanges(insp);
 }
+// ───────── 색 고르기 창 (캡컷식: 판 · 색상 띠 · 스포이드 · Hex · 내 색상) ─────────
+const colorBtn = (id, col, title = '색 고르기 (스포이드·내 색상)') => `<button class="cbtn" id="${id}" title="${title}"><span class="cbtn-sw" style="background:${col}"></span><svg class="ic"><use href="#i-chevdown"/></svg></button>`;
+const PICK_PRESETS = ['#000000', '#ffffff', '#7f7f7f', '#c3c3c3', '#fe0400', '#ff8e25', '#f9fe02', '#f4c70f', '#7dff6a', '#00b050', '#3ad7ff', '#0070c0', '#002060', '#7030a0', '#ff7ab8', '#ff2d95',
+  '#ffd1dc', '#ffe5b4', '#fff2a8', '#d9f2d0', '#cfe8ff', '#e3d5ff', '#8b4513', '#b22222', '#ff6347', '#ffa07a', '#ffdab9', '#40e0d0', '#1e90ff', '#9370db', '#2f2f2f', '#555555'];
+const hex2rgb = (h) => { h = h.replace('#', ''); if (h.length === 3) h = h.split('').map(x => x + x).join(''); const n = parseInt(h, 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const rgb2hex = (r, g, b) => '#' + [r, g, b].map(v => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0')).join('');
+function rgb2hsv(r, g, b) { r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; let h = 0; if (d) { h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; if (h < 0) h += 360; } return [h, mx ? d / mx : 0, mx]; }
+function hsv2rgb(h, s, v) { const f = (n) => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); }; return [f(5) * 255, f(3) * 255, f(1) * 255]; }
+const myColors = () => { try { return JSON.parse(localStorage.getItem('myColors') || '[]'); } catch { return []; } };
+let pickerClose = null, pickerAnchor = null;
+function openColorPicker(anchor, initial, { input, done }) {
+  if (pickerClose) { const same = pickerAnchor === anchor; pickerClose(); if (same) return; }   // 같은 단추를 다시 누르면 닫기
+  pickerAnchor = anchor;
+  const start = (initial || '#ffffff').toLowerCase();
+  let [h, sv, v] = rgb2hsv(...hex2rgb(start)), cur = start;
+  const el = document.createElement('div'); el.className = 'cpick';
+  el.innerHTML = `<div class="cp-sv"><div class="cp-svdot"></div></div>
+    <div class="cp-row"><button class="cp-drop" title="스포이드 — 화면 어디서든 색을 찍어 와요 (Esc = 취소)"><svg viewBox="0 0 24 24"><path d="M20.7 5.6l-2.3-2.3a1 1 0 0 0-1.4 0l-3.1 3.1-1.4-1.4-1.4 1.4 1.4 1.4L4 16.3V20h3.7l8.5-8.5 1.4 1.4 1.4-1.4-1.4-1.4 3.1-3.1a1 1 0 0 0 0-1.4zM6.9 18H6v-.9l8-8 .9.9z"/></svg></button><div class="cp-hue"><div class="cp-huedot"></div></div></div>
+    <div class="cp-row"><span class="cp-lab">Hex</span><input class="cp-hex" maxlength="7" spellcheck="false"></div>
+    <div class="cp-sep"></div>
+    <div class="cp-title">내 색상 <span class="mini">(우클릭 = 빼기)</span></div>
+    <div class="cp-grid cp-mine"></div>
+    <div class="cp-title">기본 색</div>
+    <div class="cp-grid cp-pre">${PICK_PRESETS.map(col => `<button class="cp-c" data-c="${col}" style="background:${col}" title="${col}"></button>`).join('')}</div>`;
+  document.body.appendChild(el);
+  const r = anchor.getBoundingClientRect(), pr = el.getBoundingClientRect();
+  el.style.left = clamp(r.right - pr.width, 6, innerWidth - pr.width - 6) + 'px';
+  el.style.top = (r.bottom + 6 + pr.height > innerHeight ? Math.max(6, r.top - pr.height - 6) : r.bottom + 6) + 'px';
+  const svEl = el.querySelector('.cp-sv'), svDot = el.querySelector('.cp-svdot'), hueEl = el.querySelector('.cp-hue'), hueDot = el.querySelector('.cp-huedot'), hexEl = el.querySelector('.cp-hex');
+  const paint = (fromHex) => {
+    svEl.style.background = `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${h}, 100%, 50%))`;
+    svDot.style.left = sv * 100 + '%'; svDot.style.top = (1 - v) * 100 + '%'; svDot.style.background = cur;
+    hueDot.style.left = h / 360 * 100 + '%'; hueDot.style.background = `hsl(${h}, 100%, 50%)`;
+    if (!fromHex && document.activeElement !== hexEl) hexEl.value = cur.slice(1).toUpperCase();
+    const sw = anchor.querySelector('.cbtn-sw'); if (sw) sw.style.background = cur;
+  };
+  const set = (col, fromHex) => { col = col.toLowerCase(); if (col === cur && !fromHex) { paint(); return; } cur = col; paint(fromHex); input(cur); };
+  const fromHsv = () => set(rgb2hex(...hsv2rgb(h, sv, v)));
+  const setHex = (col) => { [h, sv, v] = rgb2hsv(...hex2rgb(col)); set(col); };
+  const drag = (area, fn) => area.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const go = (ev) => { const b = area.getBoundingClientRect(); fn(clamp((ev.clientX - b.left) / b.width, 0, 1), clamp((ev.clientY - b.top) / b.height, 0, 1)); };
+    go(e);
+    const up = () => { window.removeEventListener('mousemove', go); window.removeEventListener('mouseup', up); };
+    window.addEventListener('mousemove', go); window.addEventListener('mouseup', up);
+  });
+  drag(svEl, (x, y) => { sv = x; v = 1 - y; fromHsv(); });
+  drag(hueEl, (x) => { h = x * 360; fromHsv(); });
+  hexEl.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') hexEl.blur(); if (e.key === 'Escape') close(); });
+  hexEl.addEventListener('input', () => { const t = hexEl.value.replace(/[^0-9a-f]/gi, ''); if (t.length === 6 || t.length === 3) { const col = '#' + (t.length === 3 ? t.split('').map(x => x + x).join('') : t); [h, sv, v] = rgb2hsv(...hex2rgb(col)); set(rgb2hex(...hex2rgb(col)), true); } });
+  hexEl.addEventListener('focus', () => hexEl.select());
+  el.querySelector('.cp-drop').onclick = async () => {
+    if (!window.EyeDropper) { toast('이 판에서는 스포이드를 쓸 수 없어요'); return; }
+    try { el.classList.add('picking'); const r2 = await new EyeDropper().open(); setHex(r2.sRGBHex.length === 7 ? r2.sRGBHex : rgb2hex(...(r2.sRGBHex.match(/\d+/g) || [0, 0, 0]).map(Number))); }
+    catch { } finally { el.classList.remove('picking'); }
+  };
+  const mineEl = el.querySelector('.cp-mine');
+  const renderMine = () => {
+    const list = myColors();
+    mineEl.innerHTML = `<button class="cp-add" title="지금 색을 내 색상에 넣기">+</button>` + list.map(col => `<button class="cp-c" data-c="${col}" style="background:${col}" title="${col}"></button>`).join('');
+    mineEl.querySelector('.cp-add').onclick = () => { const l = myColors().filter(x => x !== cur); l.unshift(cur); localStorage.setItem('myColors', JSON.stringify(l.slice(0, 40))); renderMine(); };
+    mineEl.querySelectorAll('.cp-c').forEach(b => b.oncontextmenu = (e) => { e.preventDefault(); localStorage.setItem('myColors', JSON.stringify(myColors().filter(x => x !== b.dataset.c))); renderMine(); });
+  };
+  renderMine();
+  el.addEventListener('click', (e) => { const b = e.target.closest('.cp-c'); if (b) setHex(b.dataset.c); });
+  const outside = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) close(); };
+  const esc = (e) => { if (e.key === 'Escape' && !el.classList.contains('picking')) { e.stopImmediatePropagation(); e.preventDefault(); close(); } };   // 편집 단축키(Esc = 선택 풀기)까지 안 가게
+  function close() {
+    if (!el.isConnected) return;
+    el.remove(); window.removeEventListener('mousedown', outside, true); window.removeEventListener('keydown', esc, true); pickerClose = null; pickerAnchor = null;
+    done(cur !== start);
+  }
+  setTimeout(() => { window.addEventListener('mousedown', outside, true); window.addEventListener('keydown', esc, true); });
+  pickerClose = close;
+  paint();
+  return close;
+}
+function paintTextColor(c, s, e, len, col) {   // 고른 부분만(없으면 전체) 색 바꾸기
+  if (s === e || (s === 0 && e === len)) { c.color = col; c.spans = []; return; }
+  let spans = [];
+  for (const sp of c.spans || []) {
+    if (sp.e <= s || sp.s >= e) spans.push(sp);
+    else { if (sp.s < s) spans.push({ ...sp, e: s }); if (sp.e > e) spans.push({ ...sp, s: e }); }
+  }
+  if (col.toLowerCase() !== (c.color || '#ffffff').toLowerCase()) spans.push({ s, e, color: col });
+  c.spans = spans.sort((a, b) => a.s - b.s);
+}
 function applyColor(c, ta, col) {
   const b = snapshot();
   const s = ta.selectionStart, e = ta.selectionEnd;
-  if (s === e || (s === 0 && e === ta.value.length)) { c.color = col; c.spans = []; }
-  else {
-    let spans = [];
-    for (const sp of c.spans || []) {
-      if (sp.e <= s || sp.s >= e) spans.push(sp);
-      else { if (sp.s < s) spans.push({ ...sp, e: s }); if (sp.e > e) spans.push({ ...sp, s: e }); }
-    }
-    if (col.toLowerCase() !== (c.color || '#ffffff').toLowerCase()) spans.push({ s, e, color: col });
-    c.spans = spans.sort((a, b) => a.s - b.s);
-  }
+  paintTextColor(c, s, e, ta.value.length, col);
   commit(b); requestDraw();
   ta.focus(); ta.setSelectionRange(s, e);
 }
@@ -4680,6 +4766,7 @@ $('#mediaEmpty').onclick = () => $('#btnImport').click();
   drag($('#hsplit'), (ev) => save('--tl-h', clamp(innerHeight - ev.clientY - 4, 180, innerHeight - 300) + 'px'));
 })();
 window.addEventListener('keydown', (e) => {
+  if (pickerClose) { if (e.key === 'Escape') { pickerClose(); return; } }   // 색 고르기 창이 떠 있으면 Esc 는 창만 닫음
   if (homeOpen) { if (e.key === 'F12') ipcRenderer.send('toggle-devtools'); return; }
   const tag = (e.target.tagName || '').toLowerCase();
   if ((tag === 'input' && e.target.type !== 'range' && e.target.type !== 'checkbox') || tag === 'textarea' || tag === 'select') return;

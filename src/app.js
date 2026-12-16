@@ -1168,6 +1168,10 @@ function drawOverlay() {
   drawLoading();
   if (player.playing) return;
   for (const c of selClips()) {
+    if (c.type === 'effect' && selection.length === 1) {   // 효과가 걸리는 칸 (점선)
+      const sr = stageRectIn(), W = project.width, H = project.height, k = sr.w / W, er = R.effectRect(c, project, T(), sourceFor, W, H) || { x: 0, y: 0, w: W, h: H };
+      octx.save(); octx.setLineDash([6, 4]); octx.strokeStyle = '#22d3df'; octx.lineWidth = 1.5; octx.strokeRect(sr.ox + er.x * k, sr.oy + er.y * k, er.w * k, er.h * k); octx.restore();
+    }
     const g = selGeom(c); if (!g) continue;
     octx.strokeStyle = '#ffffff'; octx.lineWidth = 1.2;
     octx.beginPath(); g.corners.forEach(([x, y], i) => i ? octx.lineTo(x, y) : octx.moveTo(x, y)); octx.closePath(); octx.stroke();
@@ -2808,6 +2812,33 @@ function maskPaneHtml(c, KN) {
   return h + sec('mask', '마스크 설정', rows, { reset: true });
 }
 function segBar(items, on) { return `<div class="seg">${items.map((s, i) => `<button data-segi="${i}" class="${i === on ? 'on' : ''}">${s}</button>`).join('')}</div>`; }
+// ── 효과 범위: 메인 영상 칸(기본) · 화면 전체 · 직접 정하기 (render.js effectRect)
+function effectRangeSec(c) {
+  const r = c.range, mode = r === 'full' ? 'full' : r && typeof r === 'object' ? 'custom' : 'main';
+  const o = (v, l) => `<option value="${v}" ${mode === v ? 'selected' : ''}>${l}</option>`;
+  let body = `<div class="prow inline"><div class="pl">걸리는 곳</div><div class="pc"><select id="iRange">${o('main', '메인 영상 칸')}${o('full', '화면 전체')}${o('custom', '직접 정하기')}</select></div></div>`;
+  if (mode === 'custom') {
+    const sl = (k, l, mn, mx, v) => `<div class="prow"><div class="pl">${l}</div><div class="pc"><input type="range" data-rg="${k}" min="${mn}" max="${mx}" step="0.005" value="${v}"><span class="an-v" data-rgv="${k}">${Math.round(v * 100)}%</span></div></div>`;
+    body += sl('x', '가로 위치', -1, 1, +r.x || 0) + sl('y', '세로 위치', -1, 1, +r.y || 0) + sl('w', '폭', 0.05, 1, r.w == null ? 1 : +r.w) + sl('h', '높이', 0.05, 1, r.h == null ? 1 : +r.h);
+  }
+  body += `<div class="mini">${mode === 'main' ? '메인 영상이 화면에 차지하는 칸에만 걸려요. 템플릿 테두리·제목 칸은 그대로예요.' : mode === 'full' ? '효과 줄보다 아래 줄 화면 전체에 걸려요.' : '정한 칸 안에만 걸려요.'} 미리보기에 점선으로 보여요.</div>`;
+  return sec('efrange', '범위', body);
+}
+function bindEffectRange(c) {
+  const sel = insp.querySelector('#iRange'); if (!sel) return;
+  sel.onchange = () => {
+    const b = snapshot(), v = sel.value;
+    if (v === 'main') delete c.range; else if (v === 'full') c.range = 'full';
+    else { const W = project.width, H = project.height, er = R.effectRect({ ...c, range: undefined }, project, T(), sourceFor, W, H) || { x: 0, y: 0, w: W, h: H };
+      c.range = { x: +(((er.x + er.w / 2) - W / 2) / (W / 2)).toFixed(3), y: +((H / 2 - (er.y + er.h / 2)) / (H / 2)).toFixed(3), w: +(er.w / W).toFixed(3), h: +(er.h / H).toFixed(3) }; }   // 직접: 지금 메인 영상 칸에서 시작
+    commit(b); renderInspector(); requestDraw();
+  };
+  let before = null;
+  insp.querySelectorAll('[data-rg]').forEach(inp => {
+    inp.oninput = () => { if (!before) before = snapshot(); c.range = { ...c.range, [inp.dataset.rg]: +inp.value }; insp.querySelector(`[data-rgv="${inp.dataset.rg}"]`).textContent = Math.round(inp.value * 100) + '%'; requestDraw(); };
+    inp.onchange = () => { if (before) { commit(before); before = null; } };
+  });
+}
 // ── 글자 애니메이션 탭 (인·아웃) — 그리는 건 render.js(TEXT_ANIMS), 개인 파일이 registerTextAnim 으로 더 넣을 수 있음(내 전용 표시)
 let animSide = 'in', animTileRaf = 0, animPrevTimer = 0;
 const ANIM_TILE = { w: 144, h: 96, sample: '이거 실화', loop: 2.6, dur: 1.2 };
@@ -3024,7 +3055,7 @@ function renderInspector() {
     if (!E) panes.push(['effect', '효과', seg(['기본']) + sec('efnone', fxName, `<p class="mini">이 컴퓨터에는 「${escapeHtml(c.fx || '')}」 효과가 없어서 아무것도 안 그려져요. (효과는 개인 파일 my-effects.js 에 있어요)</p>`)]);
     else {
       const ui = E.ui && E.ui.length ? E.ui : [{ title: '값', props: Object.keys(E.def || {}).map(key => ({ key, label: key, min: 0, max: 1, step: 0.01, dec: 2 })) }];
-      panes.push(['effect', '효과', seg(['기본']) + ui.map((g, gi) => sec('ef' + gi, gi ? g.title : fxName + ' — ' + g.title, g.props.map(u => prop(escapeHtml(u.label), efProp(u), R.effVal(c, u.key))).join('') + (gi === ui.length - 1 ? tail : ''))).join('')]);
+      panes.push(['effect', '효과', seg(['기본']) + effectRangeSec(c) + ui.map((g, gi) => sec('ef' + gi, gi ? g.title : fxName + ' — ' + g.title, g.props.map(u => prop(escapeHtml(u.label), efProp(u), R.effVal(c, u.key))).join('') + (gi === ui.length - 1 ? tail : ''))).join('')]);
     }
   }
   let cur = inspTab[c.type];
@@ -3039,6 +3070,7 @@ function renderInspector() {
   });
   bindInspector(c);
   if (c.type === 'text') bindAnimPane(c);
+  if (c.type === 'effect') bindEffectRange(c);
   { const r = insp.querySelector('#iEfReset'); if (r) r.onclick = () => { const b = snapshot(); delete c.eff; commit(b); renderInspector(); requestDraw(); }; }
   if (c.type === 'audio' && typeof ttsBind === 'function') ttsBind(c);
   paintRanges(insp);

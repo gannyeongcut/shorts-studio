@@ -134,6 +134,13 @@ function waitFramesReady(ms) {
     setTimeout(tick, 60);
   });
 }
+// 효과 범위: 'main'·null = 메인 영상 칸(기본), 'full' = 화면 전체, {x,y,w,h} = 직접 (가운데 -1~1·y 위가 +, 폭·높이 화면 대비 0~1)
+function setRange(c, r) {
+  if (r == null || r === 'main') delete c.range;
+  else if (r === 'full') c.range = 'full';
+  else if (typeof r === 'object') c.range = { x: +r.x || 0, y: +r.y || 0, w: Math.max(0.02, Math.min(1, r.w == null ? 1 : +r.w)), h: Math.max(0.02, Math.min(1, r.h == null ? 1 : +r.h)) };
+  else throw new Error('range 는 "main"·"full"·{x,y,w,h} 중 하나');
+}
 function clipSummary(c) {
   const tr = trackById(c.track) || {}, m = mediaById(c.mediaId);
   const o = { id: c.id, type: c.type, track: tr.name || c.track, main: !!tr.main, start: r3(c.start), end: r3(c.start + c.dur), dur: r3(c.dur) };
@@ -142,7 +149,7 @@ function clipSummary(c) {
   if (c.type === 'video' || c.type === 'audio') { o.in = r3(c.in || 0); if ((c.speed || 1) !== 1) o.speed = r3(c.speed); if (c.volume != null && c.volume !== 1) o.volume = r3(c.volume); if (c.noAudio) o.noAudio = true; }
   if (c.type !== 'audio' && c.type !== 'effect') { o.x = r3(c.x || 0); o.y = r3(c.y || 0); o.scale = r3(c.scale == null ? 1 : c.scale); }
   if (c.type === 'text' && c.anim) o.anim = c.anim;
-  if (c.type === 'effect') { o.fx = c.fx; o.name = (R.EFFECTS[c.fx] || {}).name; if (c.eff && Object.keys(c.eff).length) o.eff = c.eff; }
+  if (c.type === 'effect') { o.fx = c.fx; o.name = (R.EFFECTS[c.fx] || {}).name; o.range = c.range || 'main'; if (c.eff && Object.keys(c.eff).length) o.eff = c.eff; }
   if (c.type === 'compound') { o.clips = (c.clips || []).length; o.inner = allClipsDeep(c.clips || []).filter(x => x.type === 'text').map(x => ({ id: x.id, text: x.text })); }   // 안쪽 글자는 set 으로 고칠 수 있음
   const k = Object.keys(c.kfs || {}).filter(g => (c.kfs[g] || []).length); if (k.length) o.keyframes = k;
   return o;
@@ -217,6 +224,7 @@ function applyOp(op, out) {
           if (a.in || a.out) c.anim = a; else delete c.anim;
         }
       }
+      if (op.range !== undefined && c.type === 'effect') setRange(c, op.range);
       if (op.eff && c.type === 'effect') { const d = ((R.EFFECTS[c.fx] || {}).def || {}); c.eff = c.eff || {}; for (const k of Object.keys(d)) if (op.eff[k] !== undefined) { if (op.eff[k] === null) delete c.eff[k]; else c.eff[k] = +op.eff[k]; } }   // 효과 값 (null = 기본값으로)
       for (const f of ['muted', 'noAudio']) if (op[f] != null) c[f] = !!op[f];
       if (op.in != null) c.in = Math.max(0, +op.in);
@@ -257,6 +265,7 @@ function applyOp(op, out) {
       const c = placeEffectClip(fx, center, dur, tr);
       if (tr && overlaps(c, tr.id)) { project.clips = project.clips.filter(x => x !== c); throw new Error(`트랙 ${tr.name} 의 그 시각에 다른 클립이 있어요`); }
       if (op.eff && typeof op.eff === 'object') { c.eff = {}; for (const k of Object.keys(E.def)) if (op.eff[k] != null) c.eff[k] = +op.eff[k]; }
+      if (op.range !== undefined) setRange(c, op.range);
       out.push(c.id); break;
     }
     case 'text_fx': {   // 자막 등장 효과(앱 「등장 효과」 버튼과 같음): {op, ids, pop?(기본 true), bang?(기본 true, 「!」 떨림), remove?(true 면 효과 빼기)}

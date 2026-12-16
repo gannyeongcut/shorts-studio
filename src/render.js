@@ -583,7 +583,9 @@ const fxCv = (i, w, h) => { const cv = fxPool[i] || (fxPool[i] = document.create
 function seeded(seed) { let s = (seed >>> 0) || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
 const strHash = (str) => { let x = 2166136261; for (let i = 0; i < str.length; i++) { x ^= str.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; };
 // 아래 줄 그림이 실제로 있는 사각형 (위아래 검은 칸 빼고) — 작게 줄여 읽음
+let fxRange = null;   // 효과 범위 칸(캔버스 픽셀) — 효과가 그림 자리를 찾을 때 이 칸을 씀
 function pictureRect(src, w, h) {
+  if (fxRange) return { ...fxRange };
   const sw = 108, sh = 192, [c, g] = fxCv(4, sw, sh);
   g.drawImage(src, 0, 0, sw, sh);
   let d; try { d = g.getImageData(0, 0, sw, sh).data; } catch { return { x: 0, y: 0, w, h }; }
@@ -594,10 +596,50 @@ function pictureRect(src, w, h) {
   return { x: Math.floor(x0 * kx), y: Math.floor(y0 * ky), w: Math.ceil((x1 - x0 + 1) * kx), h: Math.ceil((y1 - y0 + 1) * ky) };
 }
 const FX = { fxCv, effVal, seeded, strHash, pictureRect };
-function drawEffect(ctx, clip, lt) {
+// 효과 범위 (clip.range): 없음·'main' = 메인 영상이 화면에 차지하는 칸(템플릿 테두리·제목 칸은 그대로), 'full' = 화면 전체,
+//   { x, y, w, h } = 직접 정한 칸 (가운데 x,y 는 -1~1·y 위가 +, w,h 는 화면 대비 0~1). 결과 = 프로젝트 px 칸, 화면 전체면 null
+function effectRect(clip, project, t, getSource, W, H) {
+  const r = clip.range;
+  if (r === 'full') return null;
+  if (r && typeof r === 'object') {
+    const w = clamp01(r.w == null ? 1 : +r.w) * W, h = clamp01(r.h == null ? 1 : +r.h) * H, cx = W / 2 + (+r.x || 0) * W / 2, cy = H / 2 - (+r.y || 0) * H / 2;
+    return { x: cx - w / 2, y: cy - h / 2, w, h };
+  }
+  const main = project.tracks.find(tr => tr.main);
+  const mc = main && project.clips.find(c => c.track === main.id && c.type !== 'audio' && isActive(c, t));
+  if (!mc || mc.type === 'compound' || mc.type === 'text') return null;
+  const s = getSource(mc); if (!s || !s.w || !s.h) return null;
+  const tf = transformAt(mc, t), cr = cropOf(mc);
+  let sw = s.w, sh = s.h; if (cr) { sw *= 1 - cr.l - cr.r; sh *= 1 - cr.t - cr.b; }
+  const k = Math.min(W / sw, H / sh) * tf.scale, dw = sw * k, dh = sh * k, [cx, cy] = clipCenter(W, H, tf), a = (tf.rot || 0) * Math.PI / 180;
+  const bw = Math.abs(dw * Math.cos(a)) + Math.abs(dh * Math.sin(a)), bh = Math.abs(dw * Math.sin(a)) + Math.abs(dh * Math.cos(a));
+  return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
+}
+let rangeCv = null;
+function drawEffect(ctx, clip, lt, rect) {
   const E = EFFECTS[clip.fx], cv = ctx.canvas;
   if (!E || typeof E.draw !== 'function' || !cv.width || !cv.height) return;
+  let R = null;
+  if (rect && typeof document !== 'undefined') {   // 칸(캔버스 픽셀)으로 바꿔 잘라 냄 — 화면을 거의 다 덮으면 전체로
+    const M = ctx.getTransform(), x0 = Math.max(0, Math.round(M.a * rect.x + M.e)), y0 = Math.max(0, Math.round(M.d * rect.y + M.f));
+    const x1 = Math.min(cv.width, Math.round(M.a * (rect.x + rect.w) + M.e)), y1 = Math.min(cv.height, Math.round(M.d * (rect.y + rect.h) + M.f));
+    if (x1 - x0 < 2 || y1 - y0 < 2) return;
+    if (x0 > 1 || y0 > 1 || x1 < cv.width - 1 || y1 < cv.height - 1) R = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+  if (R) {   // 효과 전 그림을 두었다가, 칸 밖은 원래대로 되돌림
+    if (!rangeCv) rangeCv = document.createElement('canvas');
+    if (rangeCv.width !== cv.width || rangeCv.height !== cv.height) { rangeCv.width = cv.width; rangeCv.height = cv.height; }
+    const g = rangeCv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'copy'; g.globalAlpha = 1; g.drawImage(cv, 0, 0); g.globalCompositeOperation = 'source-over';
+  }
+  fxRange = R;
   try { E.draw(ctx, clip, lt); } catch (e) { console.warn('효과 그리기 실패', clip.fx, e); }
+  fxRange = null;
+  if (R) {
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
+    ctx.beginPath(); ctx.rect(0, 0, cv.width, cv.height); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip('evenodd');
+    ctx.clearRect(0, 0, cv.width, cv.height); ctx.drawImage(rangeCv, 0, 0);
+    ctx.restore();
+  }
 }
 
 function renderFrame(ctx, project, t, getSource, opts = {}) {
@@ -618,7 +660,7 @@ function renderFrame(ctx, project, t, getSource, opts = {}) {
     for (const clip of clips) {
       if (clip.type === 'audio') continue;
       const tf = transformAt(clip, t);
-      if (clip.type === 'effect') { drawEffect(ctx, clip, t - clip.start); continue; }   // 아래 줄들을 다 그린 뒤라 그 그림에만 걸림
+      if (clip.type === 'effect') { drawEffect(ctx, clip, t - clip.start, effectRect(clip, project, t, pre ? (c) => getSource({ ...c, id: pre + c.id }) : getSource, W, H)); continue; }   // 아래 줄들을 다 그린 뒤라 그 그림에만 걸림
       if (clip.type === 'text') drawText(ctx, clip, tf, W, H, t - clip.start);
       else if (clip.type === 'compound') drawCompound(ctx, clip, tf, t, getSource, opts, W, H);
       else {
@@ -650,4 +692,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { effectRect, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

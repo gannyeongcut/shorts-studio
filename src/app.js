@@ -2867,7 +2867,7 @@ function renderInspector() {
         ${prop('글자 크기', 'size', c.size)}
         <div class="prow inline"><div class="pl">패턴</div><div class="pc"><button id="iBold" class="tgl ${c.bold > 0 ? 'on' : ''}" title="굵게"><b>B</b></button><button id="iItalic" class="tgl ${c.italic ? 'on' : ''}" title="기울임"><i>I</i></button><button id="iUnder" class="tgl ${c.underline ? 'on' : ''}" title="밑줄 (글자 색 · 빛 번짐도 같이 받음, 강냉컷 전용)"><u>U</u></button>
           <span class="spacer"></span><button data-al="left" class="tgl ${c.align === 'left' ? 'on' : ''}">왼쪽</button><button data-al="center" class="tgl ${!c.align || c.align === 'center' ? 'on' : ''}">가운데</button><button data-al="right" class="tgl ${c.align === 'right' ? 'on' : ''}">오른쪽</button></div></div>
-        <div class="prow"><div class="pl">색상 <span class="mini">— 글자 일부를 드래그로 고르면 그 부분만</span></div><div class="swatches" id="iSw">${COLORS.map(([col, nm]) => `<div class="sw" title="${nm}" data-c="${col}" style="background:${col}"></div>`).join('')}${colorBtn('iColor', c.color || '#ffffff', '다른 색 고르기 (스포이드·내 색상)')}</div></div>
+        <div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iColor', c.color || '#ffffff', '색 고르기 — 글자 일부를 드래그로 골라 두면 그 부분만 바뀌어요 (스포이드·내 색상)')}</div></div>
         ${prop('세로 늘리기', 'scaleY', c.scaleY == null ? 1 : c.scaleY)}
         ${prop('자간', 'letterSpacing', c.letterSpacing || 0)}
         ${prop('줄 간격', 'lineSpacing', c.lineSpacing || 0)}`) +
@@ -3069,7 +3069,6 @@ function bindInspector(c) {
     ta.addEventListener('input', () => { if (!tb) tb = snapshot(); c.spans = adjustSpans(c.spans || [], oldText, ta.value); c.text = ta.value; oldText = ta.value; if (c.fitWidth) fitTextWidth(c); requestDraw(); });
     ta.addEventListener('change', () => { if (tb) { commit(tb); tb = null; renderTimeline(); } });
     ta.addEventListener('keydown', (e) => e.stopPropagation());
-    insp.querySelectorAll('.sw').forEach(sw => sw.onclick = () => applyColor(c, ta, sw.dataset.c));
     // 다른 색: 고르는 동안 바로 보이고, 창을 닫을 때 되돌리기 한 번으로
     q('#iColor').onclick = (e) => {
       const s0 = ta.selectionStart, e0 = ta.selectionEnd, b = snapshot(), spans0 = clone(c.spans || []), col0 = c.color;
@@ -3229,13 +3228,6 @@ function paintTextColor(c, s, e, len, col) {   // 고른 부분만(없으면 전
   }
   if (col.toLowerCase() !== (c.color || '#ffffff').toLowerCase()) spans.push({ s, e, color: col });
   c.spans = spans.sort((a, b) => a.s - b.s);
-}
-function applyColor(c, ta, col) {
-  const b = snapshot();
-  const s = ta.selectionStart, e = ta.selectionEnd;
-  paintTextColor(c, s, e, ta.value.length, col);
-  commit(b); requestDraw();
-  ta.focus(); ta.setSelectionRange(s, e);
 }
 // 글자를 고치면 색 구간도 따라 움직이게
 function adjustSpans(spans, oldT, newT) {

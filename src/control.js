@@ -141,7 +141,7 @@ function clipSummary(c) {
   if (m) o.media = m.name;
   if (c.type === 'video' || c.type === 'audio') { o.in = r3(c.in || 0); if ((c.speed || 1) !== 1) o.speed = r3(c.speed); if (c.volume != null && c.volume !== 1) o.volume = r3(c.volume); if (c.noAudio) o.noAudio = true; }
   if (c.type !== 'audio') { o.x = r3(c.x || 0); o.y = r3(c.y || 0); o.scale = r3(c.scale == null ? 1 : c.scale); }
-  if (c.type === 'compound') o.clips = (c.clips || []).length;
+  if (c.type === 'compound') { o.clips = (c.clips || []).length; o.inner = allClipsDeep(c.clips || []).filter(x => x.type === 'text').map(x => ({ id: x.id, text: x.text })); }   // 안쪽 글자는 set 으로 고칠 수 있음
   const k = Object.keys(c.kfs || {}).filter(g => (c.kfs[g] || []).length); if (k.length) o.keyframes = k;
   return o;
 }
@@ -154,6 +154,15 @@ function putTextFx(c, opts) {
   if (fx.scale.length) c.kfs.scale = fx.scale;
   if (fx.pos) c.kfs.pos = fx.pos;
   c.fx = fx.pos ? 'bang' : 'pop';
+}
+// 템플릿(복합 클립) 안쪽 클립 찾기: { clip, parent(가장 바깥 복합 클립) }
+function innerClip(id) {
+  for (const top of project.clips) {
+    if (!top.clips) continue;
+    const hit = allClipsDeep(top.clips).find(x => x.id === id);
+    if (hit) return { clip: hit, parent: top };
+  }
+  return null;
 }
 function findTrack(v) { return project.tracks.find(t => t.id === v || t.name === v); }
 // 소리·영상 파일: 경로로 미디어 찾기, 바뀐 파일 다시 재기 (add_audio · reload_media · open)
@@ -184,12 +193,15 @@ async function probeFile(f) {
   return pr;
 }
 function applyOp(op, out) {
-  const get = (id) => { const c = project.clips.find(x => x.id === id); if (!c) throw new Error('없는 클립: ' + id); return c; };
+  const get = (id) => { const c = project.clips.find(x => x.id === id); if (!c) throw new Error(innerClip(id) ? `${id} 는 템플릿(복합 클립) ${innerClip(id).parent.id} 안의 클립이에요 — 안쪽 클립은 set 으로 글자·모양·위치만 고칠 수 있어요` : '없는 클립: ' + id); return c; };
   switch (op.op) {
     case 'set': {
-      const c = get(op.id), tr = trackById(c.track) || {};
+      const inner = project.clips.some(x => x.id === op.id) ? null : innerClip(op.id);   // 템플릿(복합 클립) 안쪽: 글자·모양·위치만
+      if (inner && op.parent && inner.parent.id !== op.parent) throw new Error(`${op.id} 는 ${op.parent} 가 아니라 ${inner.parent.id} 안에 있어요`);
+      if (inner) { const bad = ['track', 'start', 'dur', 'speed', 'in'].filter(k => op[k] != null); if (bad.length) throw new Error(`템플릿 안쪽 클립 ${op.id} 는 ${bad.join('·')} 를 못 바꿔요 (바깥 ${inner.parent.id} 를 고치세요)`); }
+      const c = inner ? inner.clip : get(op.id), tr = inner ? {} : (trackById(c.track) || {});
       if (op.track != null) { const t = findTrack(op.track); if (!t) throw new Error('없는 트랙: ' + op.track); c.track = t.id; }
-      if (op.text != null) c.text = String(op.text);
+      if (op.text != null) { const nt = String(op.text); if (c.type === 'text') c.spans = adjustSpans(c.spans || [], c.text || '', nt); c.text = nt; if (c.fitWidth) fitTextWidth(c); }   // 부분 색 범위를 글자에 맞춰 옮기고, 제목 폭 맞추기면 크기 다시
       for (const f of ['color', 'size', 'font', 'opacity', 'rot']) if (op[f] != null) c[f] = op[f];
       for (const f of ['muted', 'noAudio']) if (op[f] != null) c[f] = !!op[f];
       if (op.in != null) c.in = Math.max(0, +op.in);
@@ -203,7 +215,7 @@ function applyOp(op, out) {
         c.x = (c.x || 0) + dx; c.y = (c.y || 0) + dy;
       }
       if (op.scale != null) { const s = +op.scale, base = c.scale == null ? 1 : c.scale; if (c.kfs && c.kfs.scale && c.kfs.scale.length && base) c.kfs.scale = c.kfs.scale.map(k => ({ ...k, v: k.v * s / base })); c.scale = s; }
-      out.push(c.id); break;
+      out.push(inner ? inner.parent.id : c.id); break;
     }
     case 'shift': { for (const id of op.ids) { const c = get(id); c.start = Math.max(0, c.start + (+op.by)); out.push(id); } break; }
     case 'split': {

@@ -2806,6 +2806,8 @@ function projectPane() {
   const d = R.projectDuration(project);
   return `<div class="itabs"><button class="on">프로젝트</button></div>
     <div class="ibody"><div class="empty-proj">
+      ${typeof ttsBlockHtml === 'function' ? `<h3>나레이션 만들기 <span class="mini" style="font-weight:400">ElevenLabs</span></h3>${ttsBlockHtml(null)}` : ''}
+      <details class="proj-more" ${localStorage.getItem('projMoreOpen') === '1' ? 'open' : ''}><summary>프로젝트 정보 · 한 번에 · 단축키</summary>
       <h3>${escapeHtml(root.name)}</h3>
       <div class="kv">
         <span class="k">비율</span><span>9:16</span>
@@ -2822,6 +2824,7 @@ function projectPane() {
         ${typeof keysHelpHtml === "function" ? keysHelpHtml() : ""}
       </div>
       <p class="mini" style="margin-top:14px">미리보기에서 끌면 위치, 모서리 손잡이는 크기, 아래 동그라미는 회전이에요. 휠은 크기, Shift+휠은 회전.</p>
+      </details>
     </div></div>`;
 }
 
@@ -2832,6 +2835,8 @@ function renderInspector() {
     $('#pFxAll').onclick = () => applyTextFx(allTexts());
     $('#pSfxAll').onclick = () => normalizeSfx([]);
     $('#pPrune').onclick = () => { const b = snapshot(); const n = pruneEmptyTracks(); if (n) { commit(b); renderTimeline(); } toast(n ? `빈 트랙 ${n}개를 지웠어요` : '빈 트랙이 없어요'); };
+    { const d = insp.querySelector('.proj-more'); if (d) d.ontoggle = () => localStorage.setItem('projMoreOpen', d.open ? '1' : '0'); }
+    if (typeof ttsBind === 'function') ttsBind(null);
     return;
   }
   if (cs.length > 1) {
@@ -2908,8 +2913,8 @@ function renderInspector() {
         ${prop('페이드 인', 'fadeIn', c.fadeIn || 0).replace('max="3"', `max="${fmax}"`)}
         ${prop('페이드 아웃', 'fadeOut', c.fadeOut || 0).replace('max="3"', `max="${fmax}"`)}
         <div class="row-btns"><button id="iNorm" title="이 클립 소리 크기를 재서 −14 LUFS 로 볼륨을 맞춰요. 여러 클립을 함께 고르면 서로 같은 크기가 돼요.">음량 맞추기</button>${c.type === 'audio' ? '<button id="iSfx" title="효과음 최대 순간 음량을 대사 평균 음량 −3dB 로 맞춰요 (쇼츠 add_sfx 규칙)">효과음으로 맞추기</button>' : ''}</div>`, { reset: true, kf: KN('volume') }) +
-      sec('audact', '작업', `<div class="row-btns"><button id="iMute">${c.muted ? '소리 켜기' : '소리 끄기'}</button>${c.type === 'video' ? '<button id="iDetach">오디오 분리</button><button id="iSlowA">슬로+원래 소리</button>' : ''}</div>${c.muted ? '<div class="mini">이 클립은 소리가 꺼져 있어요.</div>' : ''}`)]);
-    ;
+      sec('audact', '작업', `<div class="row-btns"><button id="iMute">${c.muted ? '소리 켜기' : '소리 끄기'}</button>${c.type === 'video' ? '<button id="iDetach">오디오 분리</button><button id="iSlowA">슬로+원래 소리</button>' : ''}</div>${c.muted ? '<div class="mini">이 클립은 소리가 꺼져 있어요.</div>' : ''}`)
+      + (c.type === 'audio' && typeof ttsBlockHtml === 'function' ? sec('tts', '나레이션 고치기 (ElevenLabs)', ttsBlockHtml(c)) : '')]);
   }
   if (c.type === 'video' || c.type === 'audio') {
     const sp = c.speed || 1, srcLen = c.dur * sp;
@@ -2934,6 +2939,7 @@ function renderInspector() {
     renderTimeline();   // 속도 탭이면 컷 양 끝이 속도 손잡이로 바뀜
   });
   bindInspector(c);
+  if (c.type === 'audio' && typeof ttsBind === 'function') ttsBind(c);
   paintRanges(insp);
 }
 // 슬라이더 채움 표시 (--p)

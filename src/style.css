@@ -620,3 +620,20 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .cp-c, .cp-add { aspect-ratio: 1; border-radius: 3px; border: 1px solid rgba(255,255,255,.14); cursor: pointer; padding: 0; }
 .cp-c:hover { outline: 1.5px solid #fff; outline-offset: 1px; }
 .cp-add { background: #303035; color: #ccc; font-size: 14px; line-height: 1; }
+/* ── 나레이션 만들기 (ElevenLabs) ── */
+.tts { margin-bottom: 14px; }
+.tts-row { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.tts-l { width: 44px; color: #aaa; flex: none; }
+.tts select { flex: 1; min-width: 0; }
+.tts textarea.txt { width: 100%; box-sizing: border-box; margin: 4px 0; }
+.tts-res { background: #26262a; border: 1px solid #3a3a40; border-radius: 7px; padding: 8px 10px; margin-top: 6px; }
+.tts-pieces { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 8px; }
+.tts-pc { background: #4a3577; border: 1px solid #6a52a0; border-radius: 3px; padding: 3px 6px; color: #fff; font: inherit; font-size: 12px; width: auto; field-sizing: content; min-width: 30px; }
+.tts-recent { margin-top: 4px; }
+.tts-it { display: flex; align-items: center; gap: 6px; padding: 4px 0; border-top: 1px solid #2e2e33; }
+.tts-it .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #ccc; }
+.tts-it button { padding: 2px 8px; }
+.proj-more { margin-top: 6px; border-top: 1px solid #333; padding-top: 8px; }
+.proj-more summary { cursor: pointer; color: #999; margin-bottom: 6px; }
+.tts-box { width: 470px; max-height: 88vh; overflow: auto; }
+.tts-box .row input[type=number] { width: 80px; }

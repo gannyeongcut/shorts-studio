@@ -97,11 +97,15 @@ for (const kind of Object.keys(LIB_KINDS)) {
   $('#libSearch-' + kind).addEventListener('input', () => renderLib(kind));
   $('#libSearch-' + kind).addEventListener('keydown', (e) => e.stopPropagation());
   // 이 보관함 화면에 파일을 끌어 놓으면 보관함으로 (프로젝트 미디어가 아니라)
+  // 받는 칸 = 보관함 화면 전체(목록 아래 빈 곳 포함, .lib-view 가 창 높이를 채움). 안쪽 줄을 지날 때 깜박이지 않게 들어오고 나간 수를 셈
   const view = $('#view-lib-' + kind);
-  view.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); view.classList.add('drop'); } });
-  view.addEventListener('dragleave', () => view.classList.remove('drop'));
+  view.dataset.dropMsg = `어디에 놓아도 내 ${LIB_KINDS[kind].label}에 추가`;
+  let depth = 0;
+  view.addEventListener('dragenter', (e) => { if (e.dataTransfer.types.includes('Files')) { depth++; view.classList.add('drop'); } });
+  view.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; view.classList.add('drop'); } });
+  view.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; view.classList.remove('drop'); } });
   view.addEventListener('drop', (e) => {
-    view.classList.remove('drop');
+    depth = 0; view.classList.remove('drop');
     if (!e.dataTransfer.files.length) return;
     e.preventDefault(); e.stopPropagation();
     addToLib(kind, [...e.dataTransfer.files].map(f => (webUtils && webUtils.getPathForFile) ? webUtils.getPathForFile(f) : f.path).filter(Boolean));

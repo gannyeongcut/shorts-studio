@@ -1,0 +1,6 @@
+{
+  "appId": "com.kangcut.mobile",
+  "appName": "강냉컷",
+  "webDir": "www",
+  "android": { "allowMixedContent": true }
+}

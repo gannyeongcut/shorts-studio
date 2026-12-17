@@ -380,6 +380,11 @@ async function rpc(method, p) {
       return lines.slice(-(+p.limit || 50));
     }
     case 'save': { needOpen(); writeProjectFiles(false); return { file: filePath }; }
+    case 'export_phone': {   // 폰 앱용 파일(.kangcut.zip) — 앱 「메뉴 → 폰으로 보내기」와 같음. 끝날 때까지 기다림(영상 길이에 따라 수십 초~몇 분)
+      needOpen();
+      const out = p.out ? path.resolve(String(p.out)) : path.join(PATHS.videos, (root.name || '프로젝트').replace(/[\\/:*?"<>|]/g, '_') + '.kangcut.zip');
+      return await exportForPhone(out);
+    }
     case 'open': {
       const list = listProjects(), q = String(p.name || '');
       const hit = list.find(x => x.name === q) || list.find(x => (x.name || '').includes(q));

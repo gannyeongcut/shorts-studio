@@ -63,6 +63,40 @@ async function ttsSqueeze(src, dst, over, keep, db) {
 }
 const ttsMove = (t, cuts) => { let sh = 0; for (const [a, b] of cuts) { if (t >= b) sh += b - a; else if (t > a) return a - sh; } return t - sh; };
 
+// 받은 원본 소리(raw)를 배속·빈 곳 줄이기 해서 file 로 — 원본은 남겨 두어 배속을 다시 바꿔도 크레딧이 안 듦
+async function ttsProcess(raw, rs, re, tempo, sq, file) {
+  let cur = raw, cs = rs.slice(), ce = re.slice(); const tmp = [];
+  if (tempo && tempo !== 1) {   // 음 높이 그대로 빠르게·느리게
+    const t2 = file.replace(/\.mp3$/, '.t.mp3'); tmp.push(t2);
+    await run(['-v', 'error', '-y', '-i', cur, '-af', atempoChain(tempo), '-b:a', '128k', t2]);
+    cs = cs.map(x => x / tempo); ce = ce.map(x => x / tempo); cur = t2;
+  }
+  if (sq) {
+    const t3 = file.replace(/\.mp3$/, '.s.mp3'); tmp.push(t3);
+    const cuts = await ttsSqueeze(cur, t3, sq.over, sq.keep, sq.db);
+    cs = cs.map(x => ttsMove(x, cuts)); ce = ce.map(x => ttsMove(x, cuts)); cur = t3;
+  }
+  fs.copyFileSync(cur, file);
+  for (const f of tmp) { try { fs.unlinkSync(f); } catch { } }
+  return { starts: cs, ends: ce, dur: (await probe(file)).duration };
+}
+// 뽑은 나레이션의 배속만 바꿈 (새 파일로 — 이미 넣은 클립은 그대로)
+let ttsTempoJob = 0;
+async function ttsRespeed(tempo) {
+  const r = TTS.res; if (!r || !r.raw || !fs.existsSync(r.raw)) return;
+  tempo = Math.min(2, Math.max(0.5, Math.round(tempo * 100) / 100));
+  if (Math.abs(tempo - (r.tempo || 1)) < 0.001) return;
+  const job = ++ttsTempoJob;
+  const file = r.raw.replace(/\.raw\.mp3$/, '') + '.x' + String(tempo).replace('.', '_') + '.mp3';
+  try {
+    const out = await ttsProcess(r.raw, r.rawStarts, r.rawEnds, tempo, r.sq, file);
+    if (job !== ttsTempoJob || TTS.res !== r) return;
+    TTS.res = { ...r, file, dur: out.dur, starts: out.starts, ends: out.ends, tempo };
+    const rec = [TTS.res, ...ttsRecent().filter(x => x.file !== file && x.raw !== r.raw && x.file !== r.file)].slice(0, 20);
+    ttsWriteJson('tts-recent.json', rec);
+  } catch (e) { toast('배속을 못 바꿨어요 — ' + e.message, 6000); }
+  if (job === ttsTempoJob) ttsRerender();
+}
 async function ttsGenerate() {
   const v = ttsVoices().find(x => x.id === localStorage.getItem('ttsVoice')) || ttsVoices()[0];
   if (!v) { toast('먼저 「목소리 추가」로 목소리를 넣어 주세요'); return; }
@@ -77,21 +111,9 @@ async function ttsGenerate() {
     fs.writeFileSync(raw, Buffer.from(res.audio_base64, 'base64'));
     const al = res.alignment || res.normalized_alignment || {};
     let chars = al.characters || [], cs = al.character_start_times_seconds || [], ce = al.character_end_times_seconds || [];
-    let cur = raw;
-    if (+v.tempo && +v.tempo !== 1) {   // 만든 뒤 빠르게 (음 높이 그대로) — v3 등 속도 칸이 안 먹는 모델용
-      const t2 = path.join(dir, id + '.t.mp3');
-      await run(['-v', 'error', '-y', '-i', cur, '-af', atempoChain(+v.tempo), '-b:a', '128k', t2]);
-      cs = cs.map(x => x / v.tempo); ce = ce.map(x => x / v.tempo); cur = t2;
-    }
-    if (v.squeeze) {
-      const t3 = path.join(dir, id + '.s.mp3');
-      const cuts = await ttsSqueeze(cur, t3, +v.over, +v.keep, +v.db);
-      cs = cs.map(x => ttsMove(x, cuts)); ce = ce.map(x => ttsMove(x, cuts)); cur = t3;
-    }
-    fs.copyFileSync(cur, file);
-    for (const f of [raw, path.join(dir, id + '.t.mp3'), path.join(dir, id + '.s.mp3')]) { try { if (f !== file) fs.unlinkSync(f); } catch { } }
-    const dur = (await probe(file)).duration;
-    TTS.res = { file, text, spoken, voice: v.name, dur, chars, starts: cs, ends: ce };
+    const sq = v.squeeze ? { over: +v.over, keep: +v.keep, db: +v.db } : null, tempo = +v.tempo || 1;
+    const out = await ttsProcess(raw, cs, ce, tempo, sq, file);
+    TTS.res = { file, text, spoken, voice: v.name, dur: out.dur, chars, starts: out.starts, ends: out.ends, raw, rawStarts: cs, rawEnds: ce, rawDur: (await probe(raw)).duration, sq, tempo };
     TTS.pieces = ttsSplit(text);
     const rec = [TTS.res, ...ttsRecent().filter(r => r.file !== file)].slice(0, 20);
     ttsWriteJson('tts-recent.json', rec);
@@ -174,7 +196,7 @@ function ttsBlockHtml(target) {
     <textarea id="ttsText" rows="2" placeholder="문장을 쓰세요 — 「/」로 자막 조각을 나눌 수 있어요 (소리에는 안 들어가요)">${escapeHtml(TTS.text || '')}</textarea>
     <div class="tts-row"><span class="tts-cnt" id="ttsCount">${ttsCountText(TTS.text, v)}</span><span class="spacer"></span><button class="accent" id="ttsGo" ${TTS.busy ? 'disabled' : ''}>${TTS.busy ? '뽑는 중…' : '뽑기'}</button></div>
     ${r ? `<div class="tts-res">
-      <div class="tts-row" style="margin-top:0"><button class="tts-play" id="ttsPlay">▶ 듣기</button><span class="tts-cnt">${r.dur.toFixed(2)}초</span><span class="spacer"></span><button id="ttsAgain" ${TTS.busy ? 'disabled' : ''}>다시 뽑기</button></div>
+      <div class="tts-row" style="margin-top:0"><button class="tts-play" id="ttsPlay">▶ 듣기</button><span class="tts-cnt" id="ttsDur">${r.dur.toFixed(2)}초</span>${r.raw ? `<span class="tts-spd"><span class="tts-cnt">배속</span><input type="range" id="ttsTempo" min="0.5" max="2" step="0.01" value="${r.tempo || 1}"><input type="number" id="ttsTempoN" min="0.5" max="2" step="0.01" value="${+(r.tempo || 1).toFixed(2)}"><span class="tts-cnt">×</span></span>` : '<span class="spacer"></span>'}<button id="ttsAgain" ${TTS.busy ? 'disabled' : ''}>다시 뽑기</button></div>
       <canvas class="tts-wave" id="ttsWave"></canvas>
       <div class="tts-cnt" style="margin-top:8px">자막 조각 (ElevenLabs 글자별 시각으로 나눔 · 눌러서 고치기)</div>
       <div class="tts-pieces">${(TTS.pieces || []).map((p, i) => `<input class="tts-pc" data-i="${i}" value="${escapeHtml(p)}">`).join('')}</div>
@@ -219,6 +241,14 @@ function ttsBind(target) {
   if (q('#ttsAgain')) q('#ttsAgain').onclick = () => { TTS.text = ta.value; ttsGenerate(); };
   if (q('#ttsPlay')) q('#ttsPlay').onclick = () => ttsPlay(TTS.res.file);
   if (q('#ttsWave')) ttsDrawWave(q('#ttsWave'), TTS.res.file);
+  if (q('#ttsTempo')) {
+    const rg = q('#ttsTempo'), nm = q('#ttsTempoN'), r = TTS.res;
+    const show = (t) => { q('#ttsDur').textContent = (Math.abs(t - (r.tempo || 1)) < 0.001 ? r.dur.toFixed(2) : '약 ' + (r.dur * (r.tempo || 1) / t).toFixed(2)) + '초'; };
+    rg.addEventListener('input', () => { nm.value = +(+rg.value).toFixed(2); show(+rg.value); });
+    rg.addEventListener('change', () => ttsRespeed(+rg.value));
+    nm.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') nm.blur(); });
+    nm.addEventListener('change', () => { const t = +nm.value; if (!(t >= 0.5 && t <= 2)) { nm.value = +(r.tempo || 1).toFixed(2); return; } rg.value = t; show(t); ttsRespeed(t); });
+  }
   insp.querySelectorAll('.tts-pc').forEach(inp => { inp.addEventListener('keydown', (e) => e.stopPropagation()); inp.addEventListener('input', () => { TTS.pieces[+inp.dataset.i] = inp.value; }); });
   if (q('#ttsSubs')) q('#ttsSubs').onclick = () => { TTS.subs = !TTS.subs; q('#ttsSubs .ksw').classList.toggle('on', TTS.subs); };
   if (q('#ttsPreset')) q('#ttsPreset').onchange = (e) => { TTS.preset = e.target.value; localStorage.setItem('ttsPreset', TTS.preset); };

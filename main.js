@@ -50,30 +50,41 @@ if (EXPORT_MODE) {
   // 한 번에 하나만 실행 (다운로드·바탕화면 두 exe를 같이 켜면 같은 프로젝트를 서로 덮어쓰게 됨) → 이미 켜져 있으면 그 창을 앞으로 + 명령줄을 넘김
   if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
   app.on('second-instance', (_e, argv) => {
-    if (!win) return;
-    if (win.isMinimized()) win.restore(); win.show(); win.focus();
+    const w = BrowserWindow.getFocusedWindow() || lastFocused || win;
+    if (!w || w.isDestroyed()) return;
+    if (w.isMinimized()) w.restore(); w.show(); w.focus();
     const a = parseCli(argv.slice(1));
-    if (a.open || a.new) win.webContents.send('cli', a); else win.webContents.send('second-instance');
+    if (a.open || a.new) w.webContents.send('cli', a); else w.webContents.send('second-instance');
   });
 }
 
-let win;
-function createWindow() {
-  win = new BrowserWindow({
+// 창 여러 개 (2026-12-18): 처음 창(win) + 클로드가 다른 프로젝트를 열 때 새 창. 한 프로젝트는 한 창에만 열림(창마다 control/<창>.json 으로 서로 확인)
+let win, lastFocused = null;
+const openFor = new Map();   // webContents.id → 새 창이 열 프로젝트 폴더
+const W = (e) => BrowserWindow.fromWebContents(e.sender) || win;
+function createWindow(openFolder) {
+  const first = !win;
+  const w = new BrowserWindow({
     width: 1600, height: 960, minWidth: 1200, minHeight: 720, show: !EXPORT_MODE,
     backgroundColor: '#17181c',
     title: '강냉컷',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     webPreferences: { nodeIntegration: true, contextIsolation: false, webSecurity: false, backgroundThrottling: false }
   });
+  if (first) win = w;
+  if (openFolder) openFor.set(w.webContents.id, openFolder);
+  w.on('focus', () => { lastFocused = w; });
+  w.on('closed', () => { if (lastFocused === w) lastFocused = null; if (win === w) win = BrowserWindow.getAllWindows()[0] || null; });
+  if (!first) { const [x, y] = (BrowserWindow.getFocusedWindow() || win).getPosition(); w.setPosition(x + 40, y + 40); }
   Menu.setApplicationMenu(null);
   // Ctrl+PrintScreen = 미리보기 화면 저장 (PrintScreen 은 페이지에 keydown 이 안 오는 경우가 있어 여기서도 잡음)
-  win.webContents.on('before-input-event', (_e, input) => { if (input.key === 'PrintScreen' && input.control) win.webContents.send('snapshot'); });
-  win.loadFile(path.join(__dirname, 'src', 'index.html'));
+  w.webContents.on('before-input-event', (_e, input) => { if (input.key === 'PrintScreen' && input.control) w.webContents.send('snapshot'); });
+  w.loadFile(path.join(__dirname, 'src', 'index.html'));
   if (EXPORT_MODE) {
     win.webContents.on('console-message', (_e, _l, msg) => { if (/^\[export\]/.test(msg)) console.log(msg); });
   }
-  if (process.env.SHORTS_TEST) {
+  if (process.env.SHORTS_TEST && !first) w.webContents.on('console-message', (_e, _l, msg) => console.log('[page2]', msg));
+  if (process.env.SHORTS_TEST && first) {
     // 개발용 자동 시험
     win.webContents.on('console-message', (_e, _l, msg) => console.log('[page]', msg));
     win.webContents.once('did-finish-load', async () => {
@@ -82,45 +93,50 @@ function createWindow() {
         console.log('[test-result]', JSON.stringify(r));
         if (process.env.SHORTS_SHOT) { const img = await win.webContents.capturePage(); fs.writeFileSync(process.env.SHORTS_SHOT, img.toJPEG(85)); }
       } catch (e) { console.log('[test-error]', e && e.message); }
-      win.__allowClose = true; app.quit();
+      BrowserWindow.getAllWindows().forEach(x => { x.__allowClose = true; }); app.quit();
     });
   }
-  win.on('close', (e) => {
-    if (win.__allowClose) return;
+  w.on('close', (e) => {
+    if (w.__allowClose) return;
     e.preventDefault();
-    win.webContents.send('want-close');
+    w.webContents.send('want-close');
   });
+  return w;
 }
 
 ipcMain.handle('open-files', async (_e, opts) => {
-  const r = await dialog.showOpenDialog(win, opts);
+  const r = await dialog.showOpenDialog(W(_e), opts);
   return r.canceled ? [] : r.filePaths;
 });
 ipcMain.handle('save-file', async (_e, opts) => {
-  const r = await dialog.showSaveDialog(win, opts);
+  const r = await dialog.showSaveDialog(W(_e), opts);
   return r.canceled ? null : r.filePath;
 });
 ipcMain.handle('confirm', async (_e, opts) => {
-  const r = await dialog.showMessageBox(win, opts);
+  const r = await dialog.showMessageBox(W(_e), opts);
   return r.response;
 });
-ipcMain.handle('paths', () => ({
+ipcMain.handle('paths', (e) => ({
   userData: app.getPath('userData'),
   resources: app.isPackaged ? process.resourcesPath : path.join(__dirname, 'vendor'),
   videos: app.getPath('videos'),
   desktop: app.getPath('desktop'),
-  cli: CLI,
+  cli: W(e) === win && !W(e).__cliUsed ? (W(e).__cliUsed = true, CLI) : {},
+  openFolder: openFor.get(e.sender.id) || null,
+  winId: W(e).id,
   isPackaged: app.isPackaged
 }));
+ipcMain.handle('new-window', (_e, folder) => createWindow(folder).id);
+ipcMain.on('focus-window', (_e, id) => { const w = BrowserWindow.fromId(+id); if (!w) return; if (w.isMinimized()) w.restore(); w.show(); w.focus(); });
 // 앱 전체 메모리 (모든 프로세스 합, MB) — 성능 측정용
 ipcMain.handle('mem', () => Math.round(app.getAppMetrics().reduce((a, p) => a + (p.memory.workingSetSize || 0), 0) / 1024));
-ipcMain.on('export-done', (_e, code) => { win.__allowClose = true; try { fs.rmSync(app.getPath('userData'), { recursive: true, force: true }); } catch { } app.exit(code || 0); });
-ipcMain.on('really-close', () => { win.__allowClose = true; win.close(); });
+ipcMain.on('export-done', (_e, code) => { W(_e).__allowClose = true; try { fs.rmSync(app.getPath('userData'), { recursive: true, force: true }); } catch { } app.exit(code || 0); });
+ipcMain.on('really-close', (e) => { const w = W(e); w.__allowClose = true; w.close(); });
 ipcMain.on('show-item', (_e, p) => shell.showItemInFolder(p));
 ipcMain.on('open-path', (_e, p) => { shell.openPath(p); });
 ipcMain.handle('free-space', (_e, p) => { try { const s = fs.statfsSync(p); return s.bavail * s.bsize; } catch { return -1; } });
 ipcMain.handle('trash', async (_e, p) => { try { await shell.trashItem(p); return true; } catch { return false; } });
-ipcMain.on('toggle-devtools', () => win.webContents.toggleDevTools());
+ipcMain.on('toggle-devtools', (e) => W(e).webContents.toggleDevTools());
 
-app.whenReady().then(createWindow);
+app.whenReady().then(() => createWindow());
 app.on('window-all-closed', () => app.quit());

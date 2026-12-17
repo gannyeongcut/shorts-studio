@@ -385,13 +385,17 @@ async function rpc(method, p) {
       const out = p.out ? path.resolve(String(p.out)) : path.join(PATHS.videos, (root.name || '프로젝트').replace(/[\\/:*?"<>|]/g, '_') + '.kangcut.zip');
       return await exportForPhone(out);
     }
+    case 'whoami': return ctlInfo();
+    case 'find_project': { const h = findProjectHit(p); return { name: h.name, folder: h.folder }; }
+    case 'new_window': { const h = findProjectHit(p); return { win: await ipcRenderer.invoke('new-window', h.folder), folder: h.folder }; }
+    case 'claude_bind': { claudeFolder = projFolder; updateTitle(); ctlPublish(); return ctlInfo(); }
     case 'open': {
-      const list = listProjects(), q = String(p.name || '');
-      const hit = list.find(x => x.name === q) || list.find(x => (x.name || '').includes(q));
-      if (!hit) throw new Error('그런 이름의 프로젝트가 없어요: ' + q);
+      const hit = findProjectHit(p);
+      const other = otherWindowWith(hit.folder);
+      if (other) throw new Error('그 프로젝트는 다른 강냉컷 창(' + other.win + ')에 열려 있어요');
       // 홈 목록의 프로젝트는 그 폴더를 그대로 엶 (openProject 는 바깥 .ssp 가져오기라 사본이 하나씩 생겼음)
       if (!homeOpen && dirty && projFolder) writeProjectFiles(true);
-      await openProjectFolder(hit);
+      await openProjectFolder(hit, true);
       // 여는 김에 파일이 바뀐 소리·영상(길이가 달라진 것)을 다시 잼
       const refreshed = [];
       for (const m of project.media) {
@@ -422,9 +426,50 @@ async function rpc(method, p) {
     default: throw new Error('모르는 명령: ' + method);
   }
 }
+// ── 창 여러 개 (2026-12-18): 창마다 userData/control/w<창 번호>.json 에 {port, token, 창, 프로젝트 폴더, 마지막으로 앞에 온 때}.
+//    MCP 서버는 open 한 프로젝트의 창을 기억해 그 창에만 명령. 같은 프로젝트는 한 창에서만 열림(다른 창이면 그 창을 앞으로).
+//    옛 control.json 도 한 창(먼저 쓴 창, 그 창이 닫히면 남은 창)이 계속 적음 — 예전 MCP 서버용
+let ctlToken = null, ctlWinFile = null, ctlLast = '', ctlFocus = Date.now(), claudeFolder = null;
+const ctlDir = () => path.join(PATHS.userData, 'control');
+const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const sameFolder = (a, b) => !!a && !!b && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+function ctlInfo() { return { win: PATHS.winId, pid: process.pid, folder: homeOpen ? null : projFolder, name: homeOpen ? null : (root && root.name), home: !!homeOpen, claude: !homeOpen && sameFolder(claudeFolder, projFolder), focus: ctlFocus }; }
+function ctlWindows() {   // 살아 있는 다른 창까지 전부
+  const out = []; let names = [];
+  try { names = fs.readdirSync(ctlDir()); } catch { return out; }
+  for (const n of names) {
+    if (!/^w\d+\.json$/.test(n)) continue;
+    try { const j = JSON.parse(fs.readFileSync(path.join(ctlDir(), n), 'utf8')); if (pidAlive(j.pid)) out.push(j); else fs.unlinkSync(path.join(ctlDir(), n)); } catch { }
+  }
+  return out;
+}
+function otherWindowWith(folder) { return ctlWindows().find(w => w.win !== PATHS.winId && sameFolder(w.folder, folder)) || null; }
+function findProjectHit(p) {
+  const list = listProjects();
+  if (p.folder) { const h = list.find(x => sameFolder(x.folder, p.folder)); if (h) return h; throw new Error('그 폴더의 프로젝트가 없어요: ' + p.folder); }
+  const q = String(p.name || '');
+  const hit = list.find(x => x.name === q) || list.find(x => (x.name || '').includes(q));
+  if (!hit) throw new Error('그런 이름의 프로젝트가 없어요: ' + q);
+  return hit;
+}
+function ctlPublish() {
+  if (!ctl || !ctl.address()) return;
+  const info = { ...ctlInfo(), port: ctl.address().port, token: ctlToken, started: ctlStarted };
+  const s = JSON.stringify(info);
+  if (s !== ctlLast) { try { fs.mkdirSync(ctlDir(), { recursive: true }); fs.writeFileSync(ctlWinFile, s); ctlLast = s; } catch { } }
+}
+function ctlLegacy() {
+  if (!ctl || !ctl.address()) return;
+  const info = { port: ctl.address().port };
+  // 옛 control.json: 없거나 그 창이 꺼졌으면 이 창이 맡음
+  let cur = null; try { cur = JSON.parse(fs.readFileSync(ctlFile, 'utf8')); } catch { }
+  if (!cur || !pidAlive(cur.pid) || (cur.pid === process.pid && cur.port !== info.port)) { try { fs.writeFileSync(ctlFile, JSON.stringify({ port: info.port, token: ctlToken, pid: process.pid, win: PATHS.winId, started: ctlStarted })); } catch { } }
+}
+let ctlStarted = new Date().toISOString();
+window.addEventListener('focus', () => { ctlFocus = Date.now(); ctlPublish(); });
 function startControl() {
   if (ctl || (PATHS.cli && PATHS.cli.exportIn)) return;
-  const token = ctlCrypto.randomBytes(24).toString('hex');
+  const token = ctlToken = ctlCrypto.randomBytes(24).toString('hex');
   ctl = ctlHttp.createServer((req, res) => {
     const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
     if (req.headers.origin) return send(403, { ok: false, error: 'origin' });            // 웹페이지에서 오는 요청은 막음
@@ -440,10 +485,12 @@ function startControl() {
   });
   ctl.listen(0, '127.0.0.1', () => {
     ctlFile = path.join(PATHS.userData, 'control.json');
-    try { fs.writeFileSync(ctlFile, JSON.stringify({ port: ctl.address().port, token, pid: process.pid, started: new Date().toISOString() })); } catch (e) { console.warn(e); }
+    ctlWinFile = path.join(ctlDir(), 'w' + PATHS.winId + '.json');
+    ctlPublish(); ctlLegacy(); setInterval(() => { ctlPublish(); ctlLegacy(); }, 1000);
   });
 }
 window.addEventListener('beforeunload', () => {
+  try { if (ctlWinFile) fs.unlinkSync(ctlWinFile); } catch { }
   try { if (ctlFile && JSON.parse(fs.readFileSync(ctlFile, 'utf8')).pid === process.pid) fs.unlinkSync(ctlFile); } catch { }
 });
 (function waitPaths() { if (PATHS.resources) startControl(); else setTimeout(waitPaths, 200); })();

@@ -139,6 +139,9 @@ function updateTitle() {
   const nm = root ? root.name : '';
   $('#projName').textContent = nm + (dirty ? ' •' : '');
   $('#playerName').textContent = '— ' + nm;
+  // 창 제목 = 작업 표시줄에서 창 구별 (창 여러 개)
+  document.title = homeOpen || !root ? '강냉컷' : '강냉컷 — ' + nm + (typeof claudeFolder !== 'undefined' && claudeFolder && projFolder && claudeFolder === projFolder ? ' · 클로드 작업 중' : '');
+  if (typeof ctlPublish === 'function') ctlPublish();   // 창 목록 파일도 바로 (다른 세션이 이 창을 홈 화면으로 잘못 보지 않게)
 }
 function afterLoad() {
   setTimeout(ensureAudioProxies, 300);
@@ -4160,7 +4163,11 @@ function backupProject(force) {
 setInterval(() => { if (!homeOpen) backupProject(false); }, 60000);
 
 function resetEditorState() { dirty = false; undoStack.length = 0; redoStack.length = 0; selection = []; time = 0; player.pause(); player.resetAll(); }
-async function openProjectFolder(p) {
+async function openProjectFolder(p, viaClaude) {
+  // 한 프로젝트는 한 창에서만 (두 창이 같은 파일을 서로 덮어쓰지 않게) — 다른 창에 열려 있으면 그 창을 앞으로
+  const other = typeof otherWindowWith === 'function' && otherWindowWith(p.folder);
+  if (other) { ipcRenderer.send('focus-window', other.win); toast('「' + p.name + '」은(는) 다른 창에 열려 있어요 — 그 창을 앞으로 가져왔어요', 4000); return false; }
+  if (!viaClaude) claudeFolder = null;
   let data;
   try { data = deserialize(fs.readFileSync(p.file, 'utf8')); } catch (e) { toast('프로젝트를 열 수 없어요'); return; }
   data.name = p.name;
@@ -4190,6 +4197,7 @@ async function openProject(f) {
   pruneEmptyTracks(data);
   data.sourceSsp = src;
   const same = listProjects().find(p => p.source && p.source.toLowerCase() === src.toLowerCase());
+  if (same && typeof otherWindowWith === 'function' && otherWindowWith(same.folder)) { ipcRenderer.send('focus-window', otherWindowWith(same.folder).win); toast('그 프로젝트는 다른 창에 열려 있어요 — 그 창을 닫거나 홈으로 간 뒤 다시 해 주세요', 5000); return; }
   if (same) {
     projFolder = same.folder; backupProject(true);
     setRoot(data); if (!root.name || root.name === '새 프로젝트') root.name = same.name;
@@ -4210,7 +4218,7 @@ async function goHome() {
   projFolder = null; showHome();
 }
 function showEditor() { homeOpen = false; $('#home').classList.add('hidden'); requestDraw(); }
-function showHome() { homeOpen = true; $('#home').classList.remove('hidden'); renderHome(); }
+function showHome() { homeOpen = true; $('#home').classList.remove('hidden'); renderHome(); updateTitle(); }
 // ── 홈 폴더 (작품별 정리) — userData/folders.json: { folders: [{id, name}], map: { 프로젝트id: 폴더id } } ──
 let homeFolder = null;          // 지금 보는 폴더 (null = 홈: 전부)
 const foldersFile = () => path.join(PATHS.userData, 'folders.json');
@@ -5141,5 +5149,6 @@ bootWhenReady(async function boot() {
   importLegacyAutosave();
   showHome();
   if (PATHS.cli && (PATHS.cli.open || PATHS.cli.new)) setTimeout(() => handleCli(PATHS.cli), 300);
+  if (PATHS.openFolder) { const h = listProjects().find(x => sameFolder(x.folder, PATHS.openFolder)); if (h) await openProjectFolder(h, true); }   // 클로드가 새 창으로 연 프로젝트
   window.__shorts = { player, hitTest, insideBox, clipBox, stagePoint, opaqueAt, renderTimeline, applyTextFx, normalizeSfx, fitTextWidth, pruneEmptyTracks, openProject, handleCli, isSfxClip, normalizeClips, saveSnapshot, get pps() { return pps; }, exportToCapcut, buildCapcutDraft, pickCapcutBase, capcutRunning, mergeClips, convertCapcut, listCapcutDrafts, showCapcutPicker, goHome, newProjectFromHome, openProjectFolder, listProjects, renderHome, get homeOpen() { return homeOpen; }, get project() { return project; }, set project(p) { setRoot(p); afterLoad(); }, get root() { return root; }, makeCompound, unwrapCompound, enterCompound, exitCompound, exportVideo, importFiles, applyTemplate, TEMPLATES: () => TEMPLATES, seek, addTextClip, TEXT_PRESETS, splitAt, setSel: (s) => { selection = s; renderTimeline(); renderInspector(); }, detachAudio, setSpeed };
 });

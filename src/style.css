@@ -236,6 +236,7 @@ textarea.txt { width: 100%; height: 76px; resize: vertical; font-size: 14px; bac
 .modal-box { background: #232325; border: 1px solid #333336; border-radius: 10px; padding: 20px 22px; width: 440px; }
 .modal-box h2 { margin: 0 0 16px; font-size: 15px; }
 .modal-box .row { display: grid; grid-template-columns: 90px 1fr; align-items: center; margin-bottom: 10px; }
+.attr-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 13px; cursor: pointer; }
 .modal-box .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .warn { color: #ffb44d; font-size: 12px; min-height: 16px; }
 .progress .bar { height: 6px; background: #111; border-radius: 3px; overflow: hidden; margin: 10px 0 6px; }

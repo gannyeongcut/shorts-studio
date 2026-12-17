@@ -999,7 +999,7 @@ const player = {
   },
   play() {
     if (this.playing) return;
-    if (time >= R.projectDuration(project) - frame()) time = 0;
+    if (time >= R.projectDuration(project) - frame() * 1.5) time = 0;   // 끝(마지막 칸)에서 누르면 처음부터
     this.ctx().resume();
     this.playing = true; this.t0 = performance.now(); this.time0 = time;
     this.follow = true; autoSL = tlScroll.scrollLeft;   // 재생을 누를 때마다 화면 따라가기 다시 켬
@@ -2524,6 +2524,67 @@ function matchLength() {
   commit(before); renderTimeline(); renderInspector(); requestDraw();
   toast(`영상 속도를 ×${v.speed.toFixed(3)} 로 맞췄어요`);
 }
+// ── 특성 복사·붙여넣기: 클립 하나의 꾸밈(위치·마스크·글자 모양 등)만 다른 클립들에 옮김 — 내용·길이·속도는 그대로 ──
+const ATTR_GROUPS = [
+  { id: 'pos', name: '위치·크기·회전·뒤집기', keys: ['x', 'y', 'scale', 'scaleY', 'rot', 'flipX'], types: ['video', 'image', 'text', 'compound'] },
+  { id: 'opacity', name: '투명도', keys: ['opacity'], types: ['video', 'image', 'text', 'compound'] },
+  { id: 'mask', name: '마스크', keys: ['masks', 'mask', 'maskOff'], types: ['video', 'image', 'compound'] },
+  { id: 'crop', name: '자르기', keys: ['crop'], types: ['video', 'image'] },
+  { id: 'text', name: '글자 모양 (글꼴·색·테두리·그림자·간격·정렬)', keys: ['font', 'size', 'color', 'italic', 'bold', 'underline', 'letterSpacing', 'lineSpacing', 'maxWidth', 'align', 'stroke', 'shadow', 'tone2', 'special', 'fitWidth', 'noFit'], types: ['text'] },
+  { id: 'anim', name: '애니메이션·글자 효과', keys: ['anim', 'fx', 'vfx'], types: ['text'] },
+  { id: 'kfs', name: '키프레임', keys: ['kfs'], types: ['video', 'image', 'text', 'compound', 'audio'] },
+  { id: 'audio', name: '음량·음소거·페이드', keys: ['volume', 'muted', 'fadeIn', 'fadeOut'], types: ['video', 'audio', 'compound'] }
+];
+let attrClip = null;
+const attrPick = () => { const d = { pos: true, opacity: true, mask: true, crop: true, text: true, anim: true, kfs: false, audio: true }; try { return { ...d, ...JSON.parse(localStorage.getItem('attrPick') || '{}') }; } catch { return d; } };
+function copyAttrs() {
+  const cs = selClips(); if (cs.length !== 1) { toast('특성 복사는 클립 하나를 골라야 해요'); return; }
+  attrClip = clone(cs[0]); toast('특성 복사 — 다른 클립을 고르고 Ctrl+Alt+V', 2000);
+}
+// 붙일 수 있는 묶음: 복사한 클립과 고른 클립 중 하나라도 같이 가진 것
+const attrGroupsFor = (cs) => attrClip ? ATTR_GROUPS.filter(g => g.types.includes(attrClip.type) && cs.some(c => g.types.includes(c.type))) : [];
+function pasteAttrs(pick) {
+  if (!attrClip) { toast('먼저 클립 하나에서 특성 복사 (Ctrl+Alt+C)'); return; }
+  const cs = selClips().filter(c => !isLocked(c) && c.id !== attrClip.id); if (!cs.length) { toast('특성을 붙일 클립을 골라 주세요'); return; }
+  pick = pick || attrPick();
+  const gs = attrGroupsFor(cs).filter(g => pick[g.id]); if (!gs.length) { toast('붙일 특성이 없어요 — Ctrl+Alt+Shift+V 로 골라 주세요'); return; }
+  const before = snapshot(); let n = 0;
+  for (const c of cs) {
+    let did = false;
+    for (const g of gs) {
+      if (!g.types.includes(c.type)) continue;
+      if (g.id === 'kfs') {   // 클립 시작 기준 — 붙일 클립 끝을 넘는 건 버림
+        const k = attrClip.kfs ? clone(attrClip.kfs) : null;
+        if (k) for (const p of Object.keys(k)) { if (Array.isArray(k[p])) { k[p] = k[p].filter(x => !(x.t > c.dur + 1e-6)); if (!k[p].length) delete k[p]; } }
+        if (k && Object.keys(k).length) c.kfs = k; else delete c.kfs;
+      } else for (const key of g.keys) { if (attrClip[key] === undefined) delete c[key]; else c[key] = clone(attrClip[key]); }
+      did = true;
+    }
+    if (did) n++;
+  }
+  if (!n) { toast('붙일 수 있는 특성이 없어요'); return; }
+  commit(before); renderTimeline(); renderInspector(); requestDraw();
+  toast(`클립 ${n}개에 특성 붙여넣기 (${gs.map(g => g.name.split(' (')[0]).join(', ')})`, 2500);
+}
+function pasteAttrsDialog() {
+  if (!attrClip) { toast('먼저 클립 하나에서 특성 복사 (Ctrl+Alt+C)'); return; }
+  const cs = selClips().filter(c => !isLocked(c) && c.id !== attrClip.id); if (!cs.length) { toast('특성을 붙일 클립을 골라 주세요'); return; }
+  const gs = attrGroupsFor(cs), pick = attrPick();
+  if (!gs.length) { toast('이 클립에는 붙일 수 있는 특성이 없어요'); return; }
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="modal-box"><h2>특성 붙여넣기 — 클립 ${cs.length}개</h2>
+    ${gs.map(g => `<label class="attr-row"><input type="checkbox" data-g="${g.id}" ${pick[g.id] ? 'checked' : ''}> ${g.name}</label>`).join('')}
+    <div class="mini" style="margin-top:8px">고른 대로 기억해서 다음 Ctrl+Alt+V 는 창 없이 바로 붙여요.</div>
+    <div class="btns"><button class="c">취소</button><button class="accent o">붙여넣기</button></div></div>`;
+  document.body.appendChild(m);
+  const close = () => m.remove();
+  m.querySelector('.c').onclick = close;
+  m.addEventListener('mousedown', (e) => { if (e.target === m) close(); });
+  m.querySelector('.o').onclick = () => {
+    const p = attrPick(); m.querySelectorAll('[data-g]').forEach(x => { p[x.dataset.g] = x.checked; });
+    localStorage.setItem('attrPick', JSON.stringify(p)); close(); pasteAttrs(p);
+  };
+}
 function copySel() { if (selection.length) { clipboard = clone(selClips()); toast(selection.length + '개 복사'); } }
 function pasteClips() {
   if (!clipboard || !clipboard.length) return;
@@ -2749,6 +2810,9 @@ function openClipMenu(x, y) {
     ['복사', 'Ctrl+C', true, copySel],
     ['잘라내기', 'Ctrl+X', true, () => { copySel(); deleteSel(); }],
     ['붙여넣기', 'Ctrl+V', !!(clipboard && clipboard.length), pasteClips],
+    ['특성 복사', 'Ctrl+Alt+C', !!one, copyAttrs],
+    ['특성 붙여넣기', 'Ctrl+Alt+V', !!attrClip, () => pasteAttrs()],
+    ['특성 골라 붙여넣기…', 'Ctrl+Alt+Shift+V', !!attrClip, pasteAttrsDialog],
     ['삭제', 'Delete', true, deleteSel],
     '-',
     ['분할', 'S', onPlayhead, splitAt],

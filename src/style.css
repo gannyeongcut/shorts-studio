@@ -495,7 +495,9 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .lib-row button { background: none; padding: 2px 4px; color: #cfcfd3; }
 .lib-row .lib-rm { font-size: 11px; color: #8a8c93; }
 .lib-row.playing .lib-play { color: #22d3df; }
-.lib-view.drop { outline: 2px dashed #22d3df; outline-offset: -6px; }
+.lib-view { min-height: 100%; position: relative; box-sizing: border-box; }
+.lib-view.drop { outline: 2px dashed #22d3df; outline-offset: -2px; border-radius: 6px; }
+.lib-view.drop::after { content: attr(data-drop-msg); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(34, 211, 223, .08); color: #22d3df; font-size: 13px; border-radius: 6px; pointer-events: none; }
 
 /* 자막 프리셋 묶음 · 그린 미리보기 */
 .tp-group { grid-column: 1 / -1; font-size: 12px; color: #9a9ca3; margin: 8px 0 0; }

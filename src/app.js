@@ -32,9 +32,9 @@ let pps = 80;                     // 초당 픽셀
 // ── 설정 (메뉴 > 설정) ──
 const SETTINGS_DEF = {
   panSens: { label: '스페이스+끌기 이동 민감도', min: 0.2, max: 5, step: 0.1, def: 1, unit: '배', help: '스페이스를 누른 채 타임라인을 끌 때 아래 스크롤바가 마우스보다 얼마나 움직이나 (1 = 마우스와 똑같이)' },
-  nudge1: { label: '방향키 이동 거리', min: 1, max: 50, step: 1, def: 1, unit: 'px', help: '영상·자막을 고르고 방향키를 누를 때 움직이는 픽셀 (1080×1920 기준)' },
-  nudge5: { label: 'Ctrl + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 5, unit: 'px', help: 'Ctrl을 누른 채 방향키' },
-  nudge10: { label: 'Shift + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 10, unit: 'px', help: 'Shift를 누른 채 방향키' },
+  nudge1: { label: 'Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 1, unit: 'px', help: '영상·자막을 고르고 Alt+방향키를 누를 때 움직이는 픽셀 (1080×1920 기준)' },
+  nudge5: { label: 'Ctrl + Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 5, unit: 'px', help: 'Ctrl·Alt를 누른 채 ↑↓ (← →는 클립 맨 앞·끝으로 재생선)' },
+  nudge10: { label: 'Shift + Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 10, unit: 'px', help: 'Shift·Alt를 누른 채 방향키' },
   zoomSens: { label: 'Ctrl+휠 확대 민감도', min: 5, max: 100, step: 1, def: 25, unit: '%', help: '휠 한 칸에 컷 길이가 몇 % 늘어나거나 줄어드나 (기본 25%)' }
 };
 const setting = (k) => { const v = parseFloat(localStorage.getItem('set.' + k)); return isFinite(v) ? v : SETTINGS_DEF[k].def; };
@@ -1533,6 +1533,16 @@ function curGroupVal(c, g) {
 }
 // 값 바꾸기: 그 값에 키프레임이 있으면 재생 위치의 키프레임을 만들거나 고침, 없으면 기본값을 고침
 // ── 방향키로 고른 영상·자막 위치 옮기기 (1px, Ctrl 5px, Shift 10px — 1080×1920 기준 픽셀) ──
+// Z / X = 고른 클립 하나의 같은 줄 이전·다음 클립으로 고르기 바꾸기. 재생선은 그대로, 여러 개·안 골랐으면 아무것도 안 함
+function selectNeighbor(dir) {
+  if (selection.length !== 1) return;
+  const cur = project.clips.find(c => c.id === selection[0]); if (!cur) return;
+  const row = project.clips.filter(c => c.track === cur.track && !isLocked(c)).sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1));
+  const i = row.indexOf(cur), nx = row[i + dir]; if (i < 0 || !nx) return;
+  selection = [nx.id]; renderTimeline(); renderInspector(); requestDraw();
+  const x0 = nx.start * pps, x1 = clipEnd(nx) * pps, w = tlScroll.clientWidth;   // 화면 밖이면 타임라인만 그쪽으로 (재생선은 안 움직임)
+  if (x1 < tlScroll.scrollLeft || x0 > tlScroll.scrollLeft + w) tlScroll.scrollLeft = Math.max(0, x0 - w / 2);
+}
 const nudgeTargets = () => selection.map(id => project.clips.find(c => c.id === id)).filter(c => c && c.type !== 'audio');
 let nudgeBefore = null, nudgeTimer = 0;
 function nudgeSel(k, step) {
@@ -4994,14 +5004,14 @@ window.addEventListener('keydown', (e) => {
   if (runShortcut(e)) return;                       // 바꿀 수 있는 단축키 (keys.js — 자판 위치로 판단)
   const k = e.key.toLowerCase();
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat && !spaceDown) { spaceDown = true; spaceDragged = false; document.body.classList.add('space-pan'); } }
-  else if (e.altKey && !e.ctrlKey && (k === 'arrowleft' || k === 'arrowright') && selClips().length) {   // Alt+← → = 고른 클립의 맨 앞·맨 끝으로 재생선
+  else if (e.altKey && e.ctrlKey && (k === 'arrowleft' || k === 'arrowright') && selClips().length) {   // Ctrl+Alt+← → = 고른 클립의 맨 앞·맨 끝으로 재생선
     e.preventDefault(); if (player.playing) player.pause();
     const cs = selClips(), t = k === 'arrowleft' ? Math.min(...cs.map(c => c.start)) : Math.max(...cs.map(clipEnd));
     seek(t);
     const x = t * pps, w = tlScroll.clientWidth;
     if (x < tlScroll.scrollLeft + 20 || x > tlScroll.scrollLeft + w - 20) tlScroll.scrollLeft = Math.max(0, x - w / 2);
   }
-  else if (k.startsWith('arrow') && nudgeTargets().length) { e.preventDefault(); nudgeSel(k, setting(e.shiftKey ? 'nudge10' : e.ctrlKey ? 'nudge5' : 'nudge1')); }
+  else if (e.altKey && k.startsWith('arrow')) { e.preventDefault(); if (nudgeTargets().length) nudgeSel(k, setting(e.shiftKey ? 'nudge10' : e.ctrlKey ? 'nudge5' : 'nudge1')); }   // Alt+방향키 = 고른 영상·자막 옮기기 (그냥 방향키는 늘 재생선)
   else if (k === 'arrowleft') { e.preventDefault(); seek(time - (e.shiftKey ? 1 : frame())); }
   else if (k === 'arrowright') { e.preventDefault(); seek(time + (e.shiftKey ? 1 : frame())); }
   else if (k === 'escape' && scopePath.length) exitCompound();   // 복합 클립 안이면 Esc 한 번에 바깥으로

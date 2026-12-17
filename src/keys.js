@@ -30,6 +30,8 @@ const KEY_ACTIONS = [
   { id: 'cut', label: '잘라내기', keys: ['Ctrl+X'], run: () => { copySel(); deleteSel(); } },
   { id: 'paste', label: '붙여넣기', keys: ['Ctrl+V'], run: () => pasteClips() },
   { id: 'selectAll', label: '클립 전부 고르기', keys: ['Ctrl+A'], run: () => { selection = project.clips.filter(c => !isLocked(c)).map(c => c.id); renderTimeline(); renderInspector(); toast(`클립 ${selection.length}개를 골랐어요`, 1500); } },
+  { id: 'prevClip', label: '같은 줄 이전 클립 고르기 (하나 골랐을 때, 재생선 그대로)', keys: ['Z'], run: () => selectNeighbor(-1) },
+  { id: 'nextClip', label: '같은 줄 다음 클립 고르기 (하나 골랐을 때, 재생선 그대로)', keys: ['X'], run: () => selectNeighbor(1) },
   { id: 'keyframe', label: '키프레임 넣기·빼기', keys: ['K'], run: () => toggleKeyframe() },
   { id: 'fit', label: '화면 꽉 채우기', keys: ['F'], run: () => fitSel('cover') },
   { id: 'note', label: '메모 남기기', keys: ['M'], run: () => addNoteHere() },
@@ -56,9 +58,9 @@ const KEY_ACTIONS = [
 ];
 // 바꿀 수 없는 키 (안내에만 보임)
 const FIXED_KEYS = [
-  ['← →', '한 프레임 (Shift: 1초) — 클립을 안 골랐을 때'],
-  ['방향키', '고른 영상·자막 이동 (기본 1px · Ctrl 5px · Shift 10px — 거리는 설정에서)'],
-  ['Alt+← →', '고른 클립의 맨 앞 / 맨 끝으로 재생선'],
+  ['← →', '재생선 한 프레임 (Shift: 1초) — 클립을 골랐어도 늘 재생선'],
+  ['Alt+방향키', '고른 영상·자막 이동 (기본 1px · Shift 10px · Ctrl+↑↓ 5px — 거리는 설정에서)'],
+  ['Ctrl+Alt+← →', '고른 클립의 맨 앞 / 맨 끝으로 재생선'],
   ['Space + 끌기', '타임라인 좌우 이동'],
   ['Esc', '복합 클립에서 나오기 · 고르기 풀기'],
   ['끌기 / Shift / Ctrl', '사각형으로 고르기 / 더하기 / Ctrl은 알아서(안 골라진 게 있으면 더하기, 전부 골라진 것이면 빼기)'],
@@ -69,7 +71,7 @@ const FIXED_KEYS = [
   ['더블클릭', '자막 → 글자 고치기 · 복합 클립 → 안으로'],
   ['F12', '개발자 도구'],
 ];
-const RESERVED = new Set(['Esc', 'F12', 'Ctrl+Shift+I', 'Ctrl+R', 'Ctrl+Shift+R', ...['Left', 'Right', 'Up', 'Down'].flatMap(d => ['', 'Ctrl+', 'Shift+', 'Ctrl+Shift+', 'Alt+'].map(m => m + 'Arrow' + d))]);
+const RESERVED = new Set(['Esc', 'F12', 'Ctrl+Shift+I', 'Ctrl+R', 'Ctrl+Shift+R', ...['Left', 'Right', 'Up', 'Down'].flatMap(d => ['', 'Ctrl+', 'Shift+', 'Ctrl+Shift+', 'Alt+', 'Ctrl+Alt+', 'Alt+Shift+'].map(m => m + 'Arrow' + d))]);
 
 function loadKeymap() {
   let saved = {}; try { saved = JSON.parse(localStorage.getItem('keymap') || '{}'); } catch { }

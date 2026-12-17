@@ -387,7 +387,9 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   const passes = [];
   if (strokeW) passes.push('stroke');
   passes.push('fill');
-  passes.forEach((pass, pi) => {
+  // 그림자를 여러 번 겹쳐 빛 번짐을 진하게 (clip.shadow.repeat, 기본 1) — 첫 단계(테두리가 있으면 테두리, 없으면 글자)에만
+  const rep = sh && sh.repeat > 1 ? Math.min(6, Math.round(sh.repeat)) : 1;
+  passes.forEach((pass, pi) => { for (let ri = 0; ri < (pi === 0 && rep > 1 ? rep + 1 : 1); ri++)   // 겹친 뒤 마지막 한 번은 그림자 없이(겹친 빛이 글자 위를 물들이지 않게)
     lines.forEach((line, li) => {
       const ly = -blockH / 2 + lineH * (li + 0.5);
       const lw = ctx.measureText(line.text).width;
@@ -395,7 +397,7 @@ function drawTextOnce(ctx, clip, tf, W, H) {
       ctx.save();
       ctx.translate(0, ly);
       if (clip.italic) ctx.transform(1, 0, -ITALIC_SKEW, 1, 0, 0);
-      if (sh && pi === 0) {
+      if (sh && pi === 0 && !(rep > 1 && ri === rep)) {
         ctx.shadowColor = hexToRgba(sh.color || '#000000', sh.alpha == null ? 0.8 : sh.alpha);
         ctx.shadowBlur = (sh.blur || 0) * px;
         const d = (sh.dist || 0) * px * 0.03;
@@ -440,6 +442,13 @@ function drawTextOnce(ctx, clip, tf, W, H) {
           if (clip.bold > 0) { ctx.strokeStyle = run.color; ctx.lineWidth = clip.bold * px * STROKE_K * 2; ctx.strokeText(run.text, x, 0); }   // 굵게: 같은 색 얇은 테두리로 획을 두껍게 (CapCut bold_width)
           ctx.fillText(run.text, x, 0);
           x += ctx.measureText(run.text).width;
+        }
+        // 밑줄(clip.underline = { w: 굵기, gap: 줄 가운데에서 선 가운데까지, 둘 다 글자 크기 배수, color? }) — 글자와 같은 그림자(빛 번짐)를 받음
+        const ul = clip.underline;
+        if (ul) {
+          const uw = Math.max(1, (ul.w == null ? 0.04 : ul.w) * px), uy = (ul.gap == null ? 0.57 : ul.gap) * px;
+          ctx.fillStyle = ul.color || clip.color || '#ffffff';
+          ctx.fillRect(x0, uy - uw / 2, x - x0, uw);
         }
       }
       ctx.restore();

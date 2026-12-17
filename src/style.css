@@ -91,7 +91,7 @@ body { display: grid; grid-template-rows: 34px minmax(0,1fr) 5px var(--tl-h); gr
 .tpl-btn:hover .fx-box { border-color: #4a4a4f; }
 #textPresetList { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
 .preset-btn { display: flex; flex-direction: column; align-items: stretch; text-align: center; padding: 0; background: none; }
-.preset-btn .sample-box { background: #0b0b0c; border-radius: 5px; height: 62px; display: flex; align-items: center; justify-content: center; border: 2px solid transparent; }
+.preset-btn .sample-box { position: relative; background: #0b0b0c; border-radius: 5px; height: 62px; display: flex; align-items: center; justify-content: center; border: 2px solid transparent; }
 .preset-btn:hover .sample-box { border-color: #4a4a4f; }
 .preset-btn .sample { font-size: 19px; font-style: italic; font-weight: 700; -webkit-text-stroke: 1px #000; paint-order: stroke fill; white-space: nowrap; overflow: hidden; }
 .preset-btn .desc { color: #bdbdc2; font-size: 11px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

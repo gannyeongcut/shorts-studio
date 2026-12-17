@@ -729,10 +729,12 @@ const TEXT_PRESETS = [
 ];
 // 추가 자막 프리셋 (assets/presets/text-presets.json — CapCut 「나의 사전 설정7」에서 옮긴 것 등)
 let TEXT_PRESETS_EXTRA = [];
+const MINE = new WeakSet();   // 개인 파일(userData my-text-presets.json · my-templates.json)에서 온 자막 사전 설정·템플릿 → 「내 전용」 표시 (저장하는 값엔 안 들어감)
+const mineBadge = '<span class="an-mine">내 전용</span>';
 function loadTextPresetsExtra() {
   try { TEXT_PRESETS_EXTRA = JSON.parse(fs.readFileSync(path.join(ASSETS, 'presets', 'text-presets.json'), 'utf8')); } catch { TEXT_PRESETS_EXTRA = []; }
   // 내 자막 프리셋: userData/my-text-presets.json (저장소 밖 개인 파일, 내 템플릿 my-templates.json 과 짝)
-  try { TEXT_PRESETS_EXTRA = TEXT_PRESETS_EXTRA.concat(JSON.parse(fs.readFileSync(path.join(PATHS.userData, 'my-text-presets.json'), 'utf8'))); } catch { }
+  try { const mine = JSON.parse(fs.readFileSync(path.join(PATHS.userData, 'my-text-presets.json'), 'utf8')); mine.forEach(t => t && typeof t === 'object' && MINE.add(t)); TEXT_PRESETS_EXTRA = TEXT_PRESETS_EXTRA.concat(mine); } catch { }
 }
 function presetSample(tp, cv) {
   // 실제 자막 그리기(render.js)로 미리보기 — 글꼴·테두리·그림자·두 가지 색이 그대로 보임
@@ -755,6 +757,7 @@ function renderTextPresets() {
       b.title = tp.desc || '';
       const cv = document.createElement('canvas'); cv.width = 260; cv.height = 110; cv.className = 'sample-cv';
       const sb = document.createElement('div'); sb.className = 'sample-box'; sb.appendChild(cv); b.appendChild(sb);
+      if (MINE.has(tp)) { sb.insertAdjacentHTML('beforeend', mineBadge); b.title = (b.title ? b.title + ' — ' : '') + '내 전용(개인 파일 my-text-presets.json)'; }
       b.insertAdjacentHTML('beforeend', `<div class="desc">${escapeHtml(tp.name)}</div>`);
       b.onclick = () => addTextClip(tp);
       box.appendChild(b);
@@ -790,7 +793,7 @@ function addTextClip(tp) {
 let TEMPLATES = [];
 function loadTemplates() {
   try { TEMPLATES = JSON.parse(fs.readFileSync(path.join(ASSETS, 'presets', 'presets.json'), 'utf8')); } catch { TEMPLATES = []; }
-  try { TEMPLATES = TEMPLATES.concat(JSON.parse(fs.readFileSync(path.join(PATHS.userData, 'my-templates.json'), 'utf8'))); } catch { }
+  try { const mine = JSON.parse(fs.readFileSync(path.join(PATHS.userData, 'my-templates.json'), 'utf8')); mine.forEach(t => t && typeof t === 'object' && MINE.add(t)); TEMPLATES = TEMPLATES.concat(mine); } catch { }
 }
 function renderTemplates() {
   const box = $('#templateList'); box.innerHTML = '';
@@ -801,10 +804,11 @@ function renderTemplates() {
     const tbox = document.createElement('div'); tbox.className = 'tpl-box';
     const cv = document.createElement('canvas'); cv.width = 108; cv.height = 192;
     tbox.appendChild(cv);
-    tbox.insertAdjacentHTML('beforeend', `<span class="dur">${tp.layers.length}개</span>`);
+    tbox.insertAdjacentHTML('beforeend', `<span class="dur">${tp.layers.length}개</span>` + (MINE.has(tp) ? mineBadge : ''));
     b.appendChild(tbox);
     const info = document.createElement('div'); info.className = 'tn'; info.textContent = tp.name;
     b.title = `${tp.name} · ${tp.layers.length}개 레이어 · ${tp.layers.filter(l => l.type === 'text').map(l => (l.text || '').split('\n')[0]).filter(s => s.trim()).slice(0, 2).join(' / ')}`;
+    if (MINE.has(tp)) b.title += ' — 내 전용(개인 파일 my-templates.json)';
     b.appendChild(info);
     b.onclick = () => applyTemplate(tp);
     box.appendChild(b);

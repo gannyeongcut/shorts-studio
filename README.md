@@ -69,7 +69,7 @@ src/
   style.css        화면 꾸밈
 mcp/server.js      Claude MCP 서버 (의존 패키지 없음)
 assets/            아이콘, 사전 설정 이미지·값
-test/              성능 측정(bench.js), 글자 그리기 비교(render_test.js)
+test/              성능 측정(bench.js), 글자 그리기 비교(render_test.js), 소리 당겨짐 시험(node test/audio_offset_test.js)
 tools/             CapCut 사전 설정 → 강냉컷 값 바꾸는 스크립트
 설명서.md          사용법 (사용자용)
 SSP_FORMAT.md      프로젝트 파일(.ssp) 형식 — 바깥 도구가 프로젝트를 만들 때 기준

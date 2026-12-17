@@ -4646,6 +4646,9 @@ async function exportVideo(out, opt, setP) {
   }
   let args;
   if (labels.length) {
+    // 0초부터 전체 길이의 무음을 늘 첫 소리로 — 원본 중간(in>0)에서 자른 소리를 뒤로 밀면 adelay 가 앞 무음에 시각을 안 붙이고(NOPTS),
+    // 그 줄이 amix 첫 입력이면 출력 시각이 통째로 어긋나 소리가 당겨지고 끝이 잘림(친구 제보·재현 2026-12-17)
+    parts.unshift(`anullsrc=r=48000:cl=stereo,atrim=end=${total.toFixed(4)}[asil]`); labels.unshift('[asil]');
     const script = parts.join(';\n') + `;\n${labels.join('')}amix=inputs=${labels.length}:normalize=0:dropout_transition=0,apad,atrim=end=${total.toFixed(4)}${atempoChain(SP).map(x => ',' + x).join('')}[aout]`;
     const sf = path.join(tmpDir, 'filter.txt'); fs.writeFileSync(sf, script);
     args = ['-hide_banner', '-loglevel', 'error', '-y'];

@@ -4779,7 +4779,7 @@ function setPlayRate(r) {
 }
 $('#btnRate').onclick = () => {
   const r = $('#btnRate').getBoundingClientRect();
-  const items = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map(v => [(v === player.rate ? '✓ ' : '') + v + '×', '', true, () => setPlayRate(v)]);
+  const items = [0.25, 0.5, 0.75, 1, 1.1, 1.25, 1.5, 2].map(v => [(v === player.rate ? '✓ ' : '') + v + '×', '', true, () => setPlayRate(v)]);
   popMenu(items, r.left, r.top - 4);
   const m = $('#clipMenu'); m.style.top = Math.max(6, r.top - m.getBoundingClientRect().height - 4) + 'px';
 };

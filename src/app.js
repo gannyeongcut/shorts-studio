@@ -729,7 +729,11 @@ const TEXT_PRESETS = [
 ];
 // 추가 자막 프리셋 (assets/presets/text-presets.json — CapCut 「나의 사전 설정7」에서 옮긴 것 등)
 let TEXT_PRESETS_EXTRA = [];
-function loadTextPresetsExtra() { try { TEXT_PRESETS_EXTRA = JSON.parse(fs.readFileSync(path.join(ASSETS, 'presets', 'text-presets.json'), 'utf8')); } catch { TEXT_PRESETS_EXTRA = []; } }
+function loadTextPresetsExtra() {
+  try { TEXT_PRESETS_EXTRA = JSON.parse(fs.readFileSync(path.join(ASSETS, 'presets', 'text-presets.json'), 'utf8')); } catch { TEXT_PRESETS_EXTRA = []; }
+  // 내 자막 프리셋: userData/my-text-presets.json (저장소 밖 개인 파일, 내 템플릿 my-templates.json 과 짝)
+  try { TEXT_PRESETS_EXTRA = TEXT_PRESETS_EXTRA.concat(JSON.parse(fs.readFileSync(path.join(PATHS.userData, 'my-text-presets.json'), 'utf8'))); } catch { }
+}
 function presetSample(tp, cv) {
   // 실제 자막 그리기(render.js)로 미리보기 — 글꼴·테두리·그림자·두 가지 색이 그대로 보임
   const W = 1080, H = 1920, k = cv.width / W, g = cv.getContext('2d');

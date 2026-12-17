@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>강냉컷</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<!-- 홈: 가져온 프로젝트 목록 -->
+<section id="home">
+  <header class="top"><b>강냉컷</b><span class="sp"></span><label class="btn acc">가져오기<input id="pick" type="file" accept="*/*" hidden></label></header>
+  <p class="hint">PC 강냉컷 「메뉴 → 폰으로 보내기」로 만든 <b>.kangcut.zip</b> 파일을 폰에 옮긴 뒤 「가져오기」로 여세요.</p>
+  <div id="plist"></div>
+</section>
+
+<!-- 편집 화면 -->
+<section id="ed" class="hidden">
+  <header class="top">
+    <button id="bBack" class="ic" aria-label="홈으로">‹</button>
+    <span id="pname" class="pname"></span>
+    <button id="bUndo" class="ic" aria-label="되돌리기">↶</button>
+    <button id="bRedo" class="ic" aria-label="다시">↷</button>
+    <button id="bSend" class="btn acc">PC로 보내기</button>
+  </header>
+  <div id="pvbox"><canvas id="pv"></canvas></div>
+  <div class="ctl"><span id="tcur">00:00.0</span><button id="bPlay" class="play" aria-label="재생">▶</button><span id="tdur">00:00.0</span></div>
+  <div id="tlw"><div id="tl"><div id="tlIn"></div></div><div id="ph"></div></div>
+  <nav id="tools"></nav>
+</section>
+
+<div id="sheet" class="hidden"><div class="sh-in"><div class="sh-top"><b id="shTitle"></b><span class="sp"></span><button id="shClose" class="btn">닫기</button></div><div id="shBody"></div></div></div>
+<div id="toast" class="hidden"></div>
+
+<script src="render.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

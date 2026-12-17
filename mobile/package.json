@@ -1,0 +1,20 @@
+{
+  "name": "kangcut-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "description": "강냉컷 폰 앱 (안드로이드) — PC 강냉컷 src/render.js 를 그대로 써서 같은 화면",
+  "scripts": {
+    "copy": "node -e \"require('fs').copyFileSync('../src/render.js','www/render.js')\"",
+    "sync": "npm run copy && npx cap sync android",
+    "apk": "npm run sync && cd android && gradlew.bat assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
+    "@capacitor/filesystem": "^7.1.9",
+    "@capacitor/share": "^7.0.4"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.11"
+  }
+}

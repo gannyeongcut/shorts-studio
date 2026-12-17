@@ -166,7 +166,7 @@ function mediaLen(clip) {
 }
 function maxDur(clip) {
   if (clip.type === 'compound') return R.innerDuration(clip) - (clip.in || 0);
-  if (clip.type === 'text' || clip.type === 'image') return Infinity;
+  if (clip.type === 'text' || clip.type === 'image' || clip.type === 'effect') return Infinity;
   return (mediaLen(clip) - clip.in) / (clip.speed || 1);
 }
 
@@ -729,7 +729,11 @@ const TEXT_PRESETS = [
 ];
 // 추가 자막 프리셋 (assets/presets/text-presets.json — CapCut 「나의 사전 설정7」에서 옮긴 것 등)
 let TEXT_PRESETS_EXTRA = [];
-function loadTextPresetsExtra() { try { TEXT_PRESETS_EXTRA = JSON.parse(fs.readFileSync(path.join(ASSETS, 'presets', 'text-presets.json'), 'utf8')); } catch { TEXT_PRESETS_EXTRA = []; } }
+function loadTextPresetsExtra() {
+  try { TEXT_PRESETS_EXTRA = JSON.parse(fs.readFileSync(path.join(ASSETS, 'presets', 'text-presets.json'), 'utf8')); } catch { TEXT_PRESETS_EXTRA = []; }
+  // 내 자막 프리셋: userData/my-text-presets.json (저장소 밖 개인 파일, 내 템플릿 my-templates.json 과 짝)
+  try { TEXT_PRESETS_EXTRA = TEXT_PRESETS_EXTRA.concat(JSON.parse(fs.readFileSync(path.join(PATHS.userData, 'my-text-presets.json'), 'utf8'))); } catch { }
+}
 function presetSample(tp, cv) {
   // 실제 자막 그리기(render.js)로 미리보기 — 글꼴·테두리·그림자·두 가지 색이 그대로 보임
   const W = 1080, H = 1920, k = cv.width / W, g = cv.getContext('2d');
@@ -1168,6 +1172,14 @@ function drawOverlay() {
   drawLoading();
   if (player.playing) return;
   for (const c of selClips()) {
+    if (c.type === 'effect' && selection.length === 1) {   // 효과가 걸리는 칸 (점선)
+      const sr = stageRectIn(), W = project.width, H = project.height, k = sr.w / W, er = R.effectRect(c, project, T(), sourceFor, W, H) || { x: 0, y: 0, w: W, h: H };
+      const rx = sr.ox + er.x * k, ry = sr.oy + er.y * k, rw = er.w * k, rh = er.h * k;
+      octx.save(); octx.setLineDash([6, 4]); octx.strokeStyle = '#22d3df'; octx.lineWidth = 1.5; octx.strokeRect(rx, ry, rw, rh); octx.setLineDash([]);
+      octx.fillStyle = '#fff'; octx.strokeStyle = '#22d3df';   // 끌 수 있는 손잡이 (모서리·변 가운데)
+      for (const [hx, hy] of [[0, 0], [0.5, 0], [1, 0], [0, 0.5], [1, 0.5], [0, 1], [0.5, 1], [1, 1]]) { octx.beginPath(); octx.rect(rx + hx * rw - 4, ry + hy * rh - 4, 8, 8); octx.fill(); octx.stroke(); }
+      octx.restore();
+    }
     const g = selGeom(c); if (!g) continue;
     octx.strokeStyle = '#ffffff'; octx.lineWidth = 1.2;
     octx.beginPath(); g.corners.forEach(([x, y], i) => i ? octx.lineTo(x, y) : octx.moveTo(x, y)); octx.closePath(); octx.stroke();
@@ -1358,8 +1370,40 @@ overlay.addEventListener('mousemove', (e) => {
   if (h) { overlay.style.cursor = h.h === 'rot' ? 'default' : (h.h % 2 ? 'nesw-resize' : 'nwse-resize'); return; }   // 회전 손잡이도 기본 화살표
   overlay.style.cursor = 'default';   // 요소 위에서도 기본 화살표 (4방향 화살표는 안 씀 — 2026-12-14 사용자)
 });
+// ── 효과 범위 끌기: 효과 클립 하나를 골랐을 때 미리보기 점선 칸 안을 끌면 옮기고, 가장자리·모서리를 끌면 크기
+function effectRangeHit(e) {
+  if (selection.length !== 1 || player.playing) return null;
+  const c = selClips()[0]; if (!c || c.type !== 'effect' || isLocked(c)) return null;
+  const W = project.width, H = project.height, er = R.effectRect(c, project, T(), sourceFor, W, H) || { x: 0, y: 0, w: W, h: H };
+  const [px, py] = stagePoint(e), sr = stageRectIn(), tol = 9 * W / sr.w;
+  if (px < er.x - tol || px > er.x + er.w + tol || py < er.y - tol || py > er.y + er.h + tol) return null;
+  const ed = { l: Math.abs(px - er.x) < tol, r: Math.abs(px - (er.x + er.w)) < tol, t: Math.abs(py - er.y) < tol, b: Math.abs(py - (er.y + er.h)) < tol };
+  const edge = ed.l || ed.r || ed.t || ed.b;
+  if (!edge && (px < er.x || px > er.x + er.w || py < er.y || py > er.y + er.h)) return null;
+  return { c, er, ed: edge ? ed : null, px, py };
+}
+const rangeCursor = (h) => !h ? '' : !h.ed ? 'move' : (h.ed.l && h.ed.t) || (h.ed.r && h.ed.b) ? 'nwse-resize' : (h.ed.r && h.ed.t) || (h.ed.l && h.ed.b) ? 'nesw-resize' : h.ed.l || h.ed.r ? 'ew-resize' : 'ns-resize';
+overlay.addEventListener('mousemove', (e) => { if (e.buttons) return; const h = effectRangeHit(e); if (h || overlay.dataset.rgcur) { overlay.style.cursor = rangeCursor(h); overlay.dataset.rgcur = h ? '1' : ''; } });
+function dragEffectRange(h, e) {
+  const { c, er } = h, W = project.width, H = project.height, MIN = 40, before = snapshot();
+  let moved = false;
+  const mm = (ev) => {
+    const [qx, qy] = stagePoint(ev), dx = qx - h.px, dy = qy - h.py;
+    let x0 = er.x, y0 = er.y, x1 = er.x + er.w, y1 = er.y + er.h;
+    if (!h.ed) { const mx = clamp(dx, -x0, W - x1), my = clamp(dy, -y0, H - y1); x0 += mx; x1 += mx; y0 += my; y1 += my; }
+    else {
+      if (h.ed.l) x0 = clamp(x0 + dx, 0, x1 - MIN); if (h.ed.r) x1 = clamp(x1 + dx, x0 + MIN, W);
+      if (h.ed.t) y0 = clamp(y0 + dy, 0, y1 - MIN); if (h.ed.b) y1 = clamp(y1 + dy, y0 + MIN, H);
+    }
+    c.range = { x: +(((x0 + x1) / 2 - W / 2) / (W / 2)).toFixed(4), y: +((H / 2 - (y0 + y1) / 2) / (H / 2)).toFixed(4), w: +((x1 - x0) / W).toFixed(4), h: +((y1 - y0) / H).toFixed(4) };
+    moved = true; requestDraw();
+  };
+  const up = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', up); if (moved) { commit(before); renderInspector(); } };
+  window.addEventListener('mousemove', mm); window.addEventListener('mouseup', up);
+}
 overlay.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
+  { const rh = effectRangeHit(e); if (rh) { e.preventDefault(); dragEffectRange(rh, e); return; } }
   { const mh = maskHandleAt(e); if (mh) { e.preventDefault(); dragMask(mh, e); return; } }
   const hd = handleAt(e);
   const [px, py] = stagePoint(e);
@@ -1563,16 +1607,18 @@ const mapKfs = (kfs, fn) => kfs ? Object.fromEntries(Object.entries(kfs).map(([g
 // ───────────────────────── 타임라인 ─────────────────────────
 const tlRows = $('#tlRows'), tlRuler = $('#tlRuler'), tlInner = $('#tlInner'), tlScroll = $('#tlScroll'), tlHeads = $('#tlHeads');
 // 트랙 종류별 높이 (글자 트랙은 얇게, 메인 영상은 두껍게)
-const ROW_HS = { main: 56, video: 56, text: 26, audio: 52 };   // 캡컷 캡처 실측: 클립 높이 글자 21·영상 51·오디오 48 + 줄 사이 4
+const ROW_HS = { main: 56, video: 56, text: 26, audio: 52, effect: 26 };   // 캡컷 캡처 실측: 클립 높이 글자 21·영상 51·오디오 48 + 줄 사이 4
 function trackKind(tr) {
   if (tr.main) return 'main';
   const cs = clipsOn(tr.id);
   if (cs.length) {
     if (cs.every(c => c.type === 'text')) return 'text';
     if (cs.every(c => c.type === 'audio')) return 'audio';
+    if (cs.every(c => c.type === 'effect')) return 'effect';
     return 'video';
   }
   const s = tr.id + tr.name;
+  if (tr.effect) return 'effect';
   if (/^aud|오디오|나레이션|효과음/.test(s)) return 'audio';
   if (/^txt|글자/.test(s)) return 'text';
   return 'video';
@@ -1627,12 +1673,12 @@ function renderTimeline() {
     const kind = trackKind(tr), H = ROW_HS[kind];
     const h = document.createElement('div'); h.className = 'thead' + (tr.main ? ' main' : '') + (tr.locked ? ' locked' : '') + (H < 30 ? ' short' : '');
     h.style.height = H + 'px';
-    const ty = kind === 'text' ? 'text' : kind === 'audio' ? 'music' : 'film';
+    const ty = kind === 'text' ? 'text' : kind === 'audio' ? 'music' : kind === 'effect' ? 'fx' : 'film';
     h.title = tr.name + (tr.main ? ' (메인 트랙)' : '');
     h.innerHTML = `<span class="nm">${escapeHtml(tr.name)}</span>${icon(ty, 'ty')}
       <button class="lk${tr.locked ? ' on' : ''}" data-a="lock" title="${tr.locked ? '잠금 풀기' : '이 줄 잠그기 — 고르기·끌기·당기기에서 빠짐'}">${icon(tr.locked ? 'lock' : 'unlock')}</button>
       <button class="${tr.hidden ? 'off' : ''}" data-a="eye" title="${tr.hidden ? '보이기' : '숨기기'}">${icon(tr.hidden ? 'eyeoff' : 'eye')}</button>
-      ${kind !== 'text' ? `<button class="${tr.muted ? 'off' : ''}${(tr.volume ?? 1) !== 1 ? ' adj' : ''}" data-a="mute" title="${tr.muted ? '소리 켜기' : '이 줄 소리 끄기'} · 우클릭 = 줄 볼륨 (지금 ${Math.round((tr.volume ?? 1) * 100)}%)">${icon(tr.muted ? 'volx' : 'vol')}</button>` : ''}
+      ${kind !== 'text' && kind !== 'effect' ? `<button class="${tr.muted ? 'off' : ''}${(tr.volume ?? 1) !== 1 ? ' adj' : ''}" data-a="mute" title="${tr.muted ? '소리 켜기' : '이 줄 소리 끄기'} · 우클릭 = 줄 볼륨 (지금 ${Math.round((tr.volume ?? 1) * 100)}%)">${icon(tr.muted ? 'volx' : 'vol')}</button>` : ''}
       <button data-a="more" title="트랙 메뉴">${icon('more')}</button>`;
     const mb = h.querySelector('[data-a="mute"]');
     if (mb) mb.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); openTrackVol(tr, mb); };
@@ -1696,7 +1742,7 @@ function clipEl(c) {
   d.style.left = c.start * pps + 'px';
   d.style.width = Math.max(4, c.dur * pps) + 'px';
   const m = mediaById(c.mediaId);
-  let name = c.type === 'text' ? (c.text || '').replace(/\n/g, ' ') : (c.name || (m ? m.name : '?'));
+  let name = c.type === 'text' ? (c.text || '').replace(/\n/g, ' ') : c.type === 'effect' ? (c.name || (R.EFFECTS[c.fx] || {}).name || '효과') : (c.name || (m ? m.name : '?'));
   if (c.type === 'compound') d.innerHTML = `<div class="cmp-body"></div>`;
   const sub = clipSub(c);
   if (speedHandleOn(c)) d.classList.add('spd');
@@ -2716,6 +2762,12 @@ const P = {
   maskRound: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 }
 };
 const fmtV = (k, m) => (+P[k].v(m)).toFixed(P[k].dec);
+// 효과 클립 값 막대: 효과(개인 파일 my-effects.js)가 ui 로 알려 준 값마다 P['ef_<key>'] 를 그때그때 만듦
+function efProp(u) {
+  const k = 'ef_' + u.key;
+  P[k] = { min: u.min, max: u.max, step: u.step || 1, unit: u.unit || '', dec: u.dec ?? 0, v: u.pct ? (m => m * 100) : (m => m), m: u.pct ? (v => v / 100) : u.int ? (v => Math.round(v)) : (v => v) };
+  return k;
+}
 const SPEED_MIN = 0.1, SPEED_MAX = 10;
 const spToPos = (s) => (Math.log10(clamp(s, SPEED_MIN, SPEED_MAX)) + 1) / 2 * 1000;
 const posToSp = (p) => +Math.pow(10, p / 1000 * 2 - 1).toFixed(2);
@@ -2800,6 +2852,115 @@ function maskPaneHtml(c, KN) {
   return h + sec('mask', '마스크 설정', rows, { reset: true });
 }
 function segBar(items, on) { return `<div class="seg">${items.map((s, i) => `<button data-segi="${i}" class="${i === on ? 'on' : ''}">${s}</button>`).join('')}</div>`; }
+// ── 효과 범위: 메인 영상 칸(기본) · 화면 전체 · 직접 정하기 (render.js effectRect)
+function effectRangeSec(c) {
+  const r = c.range, mode = r === 'full' ? 'full' : r && typeof r === 'object' ? 'custom' : 'main';
+  const o = (v, l) => `<option value="${v}" ${mode === v ? 'selected' : ''}>${l}</option>`;
+  let body = `<div class="prow inline"><div class="pl">걸리는 곳</div><div class="pc"><select id="iRange">${o('main', '메인 영상 칸')}${o('full', '화면 전체')}${o('custom', '직접 정하기')}</select></div></div>`;
+  if (mode === 'custom') {
+    const sl = (k, l, mn, mx, v) => `<div class="prow"><div class="pl">${l}</div><div class="pc"><input type="range" data-rg="${k}" min="${mn}" max="${mx}" step="0.005" value="${v}"><span class="an-v" data-rgv="${k}">${Math.round(v * 100)}%</span></div></div>`;
+    body += sl('x', '가로 위치', -1, 1, +r.x || 0) + sl('y', '세로 위치', -1, 1, +r.y || 0) + sl('w', '폭', 0.05, 1, r.w == null ? 1 : +r.w) + sl('h', '높이', 0.05, 1, r.h == null ? 1 : +r.h);
+  }
+  body += `<div class="mini">${mode === 'main' ? '메인 영상 칸에만 걸려요. 템플릿(영상 창 틀)이 있으면 그 창 안으로만 — 템플릿 테두리·제목은 그대로예요.' : mode === 'full' ? '효과 줄보다 아래 줄 화면 전체에 걸려요.' : '정한 칸 안에만 걸려요.'} 미리보기 점선 칸을 끌면 옮겨지고, 가장자리·모서리를 끌면 크기가 바뀌어요(끌면 「직접 정하기」로).</div>`;
+  return sec('efrange', '범위', body);
+}
+function bindEffectRange(c) {
+  const sel = insp.querySelector('#iRange'); if (!sel) return;
+  sel.onchange = () => {
+    const b = snapshot(), v = sel.value;
+    if (v === 'main') delete c.range; else if (v === 'full') c.range = 'full';
+    else { const W = project.width, H = project.height, er = R.effectRect({ ...c, range: undefined }, project, T(), sourceFor, W, H) || { x: 0, y: 0, w: W, h: H };
+      c.range = { x: +(((er.x + er.w / 2) - W / 2) / (W / 2)).toFixed(3), y: +((H / 2 - (er.y + er.h / 2)) / (H / 2)).toFixed(3), w: +(er.w / W).toFixed(3), h: +(er.h / H).toFixed(3) }; }   // 직접: 지금 메인 영상 칸에서 시작
+    commit(b); renderInspector(); requestDraw();
+  };
+  let before = null;
+  insp.querySelectorAll('[data-rg]').forEach(inp => {
+    inp.oninput = () => { if (!before) before = snapshot(); c.range = { ...c.range, [inp.dataset.rg]: +inp.value }; insp.querySelector(`[data-rgv="${inp.dataset.rg}"]`).textContent = Math.round(inp.value * 100) + '%'; requestDraw(); };
+    inp.onchange = () => { if (before) { commit(before); before = null; } };
+  });
+}
+// ── 글자 애니메이션 탭 (인·아웃) — 그리는 건 render.js(TEXT_ANIMS), 개인 파일이 registerTextAnim 으로 더 넣을 수 있음(내 전용 표시)
+let animSide = 'in', animTileRaf = 0, animPrevTimer = 0;
+const ANIM_TILE = { w: 144, h: 96, sample: '이거 실화', loop: 2.6, dur: 1.2 };
+function animPaneHtml(c) {
+  const side = animSide, a = c.anim || {}, cur = a[side] || '';
+  const list = Object.entries(R.TEXT_ANIMS).filter(([, s]) => s.side === side || s.side === 'both');
+  const none = '<svg class="ic" viewBox="0 0 24 24" style="width:22px;height:22px;color:#8a8a90"><circle cx="12" cy="12" r="8"/><path d="M6.4 6.4l11.2 11.2"/></svg>';
+  const tiles = [['', { name: '없음' }], ...list].map(([k, s]) => `<button class="an-tile ${k === cur ? 'on' : ''}" data-an="${k}" title="${escapeHtml(s.name)}${s.mine ? ' — 내 전용(개인 파일 my-effects.js)' : ''}"><div class="an-box">${k ? '<canvas></canvas>' : none}${s.mine ? '<span class="an-mine">내 전용</span>' : ''}</div><div class="an-nm">${escapeHtml(s.name)}</div></button>`).join('');
+  const spec = cur && R.TEXT_ANIMS[cur];
+  const dk = side === 'in' ? 'inDur' : 'outDur', dv = +(a[dk] == null ? R.ANIM_DEF[dk] : a[dk]);
+  const curCh = a.cursor == null ? R.ANIM_DEF.cursor : a.cursor;
+  let ctl = '';
+  if (spec) {
+    ctl += `<div class="prow"><div class="pl">길이</div><div class="pc"><input type="range" id="iAnDur" min="0.1" max="${Math.max(0.2, Math.min(5, c.dur)).toFixed(2)}" step="0.05" value="${dv}"><span class="an-v" id="iAnDurV">${dv.toFixed(2)}초</span></div></div>`;
+    if (spec.cursor) ctl += `<div class="prow inline"><div class="pl">커서</div><div class="pc"><select id="iAnCur"><option value="_" ${curCh === '_' ? 'selected' : ''}>_</option><option value="|" ${curCh === '|' ? 'selected' : ''}>|</option><option value="" ${curCh === '' ? 'selected' : ''}>없음</option></select><label class="chkrow" style="margin:0 0 0 12px"><input type="checkbox" id="iAnBlink" ${a.blink !== false ? 'checked' : ''}> 다 친 뒤 깜박임</label></div></div>`;
+    ctl += `<div class="mini">글꼴·색·테두리는 「텍스트」 탭 값 그대로 따라가요.${spec.mine ? ' 이 애니메이션은 개인 파일에 있어서 이 컴퓨터에서만 보여요.' : ''}</div>`;
+  }
+  return segBar(['인', '아웃'], side === 'in' ? 0 : 1).replace(/data-segi=/g, 'data-anside=') + `<div class="an-grid">${tiles}</div>${ctl ? `<div class="an-ctl">${ctl}</div>` : ''}`;
+}
+function animDurs(c) {
+  const a = c.anim || {}, I = a.in && R.TEXT_ANIMS[a.in], O = a.out && R.TEXT_ANIMS[a.out];
+  let i = I ? (a.inDur == null ? R.ANIM_DEF.inDur : +a.inDur) : 0, o = O ? (a.outDur == null ? R.ANIM_DEF.outDur : +a.outDur) : 0;
+  if (i + o > c.dur && c.dur > 0) { const r = c.dur / (i + o); i *= r; o *= r; }
+  return { i, o };
+}
+// 고르면 그 부분만 한 번 재생해서 보여 줌
+function previewAnim(c, side) {
+  clearTimeout(animPrevTimer);
+  const { i, o } = animDurs(c);
+  if (side === 'in' ? !i : !o) return;
+  const t0 = side === 'in' ? c.start : Math.max(c.start, c.start + c.dur - o - 0.3), t1 = side === 'in' ? Math.min(c.start + c.dur, c.start + i + 0.5) : c.start + c.dur - frame();
+  seek(t0); player.play();
+  animPrevTimer = setTimeout(() => { if (player.playing) { player.pause(); seek(t1); } }, Math.max(100, (t1 - t0) * 1000));
+}
+function bindAnimPane(c) {
+  const pane = insp.querySelector('[data-pane="anim"]'); if (!pane) return;
+  pane.querySelectorAll('[data-anside]').forEach(b => b.onclick = () => { animSide = +b.dataset.anside ? 'out' : 'in'; renderInspector(); });
+  const setAnim = (fn, preview) => {
+    const before = snapshot(); c.anim = Object.assign({}, c.anim || {}); fn(c.anim);
+    for (const k of Object.keys(c.anim)) if (c.anim[k] == null) delete c.anim[k];
+    if (!c.anim.in && !c.anim.out) delete c.anim;
+    commit(before); renderInspector(); requestDraw();
+    if (preview) previewAnim(c, animSide);
+  };
+  pane.querySelectorAll('.an-tile').forEach(b => b.onclick = () => setAnim(a => { a[animSide] = b.dataset.an || null; }, !!b.dataset.an));
+  const dur = pane.querySelector('#iAnDur');
+  if (dur) {
+    const dk = animSide === 'in' ? 'inDur' : 'outDur';
+    let before = null;
+    dur.oninput = () => { if (!before) before = snapshot(); c.anim[dk] = +dur.value; pane.querySelector('#iAnDurV').textContent = (+dur.value).toFixed(2) + '초'; requestDraw(); };
+    dur.onchange = () => { if (before) { commit(before); before = null; } previewAnim(c, animSide); };
+  }
+  const cs = pane.querySelector('#iAnCur'); if (cs) cs.onchange = () => setAnim(a => { a.cursor = cs.value; });
+  const bl = pane.querySelector('#iAnBlink'); if (bl) bl.onchange = () => setAnim(a => { a.blink = bl.checked ? null : false; });
+  startAnimTiles(c, pane);
+}
+// 탭 칸 미리보기: 탭이 보이는 동안 전부 계속 움직임 (고른 자막의 글꼴·색 그대로)
+function startAnimTiles(c, pane) {
+  cancelAnimationFrame(animTileRaf);
+  const cvs = [...pane.querySelectorAll('.an-tile canvas')];
+  if (!cvs.length) return;
+  const T_ = ANIM_TILE, VW = 1080, VH = VW * T_.h / T_.w, side = animSide, a = c.anim || {};
+  const tf = { x: 0, y: 0, scale: 1, rot: 0, opacity: 1 };
+  const base = { type: 'text', id: 'antile', text: T_.sample, font: c.font, color: c.color, stroke: c.stroke, shadow: c.shadow, bold: c.bold, italic: c.italic, letterSpacing: c.letterSpacing, underline: c.underline, maxWidth: 3, size: 10, dur: T_.loop };
+  const m = document.createElement('canvas').getContext('2d'), b = R.textBounds(m, base, tf, VW, VH);
+  base.size = Math.min(10 * VW * 0.78 / Math.max(1, b.w), 10 * VH * 0.5 / Math.max(1, b.h));
+  const items = cvs.map(cv => { cv.width = T_.w; cv.height = T_.h; const k = cv.closest('.an-tile').dataset.an;
+    return { g: cv.getContext('2d'), clip: { ...base, anim: side === 'in' ? { in: k, inDur: T_.dur, cursor: a.cursor, blink: a.blink } : { out: k, outDur: T_.dur, cursor: a.cursor, blink: a.blink } } }; });
+  const t0 = performance.now();
+  const loop = (now) => {
+    if (!pane.isConnected) return;
+    if (!pane.classList.contains('hidden')) {
+      const t = ((now - t0) / 1000) % T_.loop;
+      for (const it of items) {
+        it.g.setTransform(1, 0, 0, 1, 0, 0); it.g.clearRect(0, 0, T_.w, T_.h); it.g.setTransform(T_.w / VW, 0, 0, T_.w / VW, 0, 0);
+        try { R.drawText(it.g, it.clip, tf, VW, VH, t); } catch (e) { }
+      }
+    }
+    animTileRaf = requestAnimationFrame(loop);
+  };
+  animTileRaf = requestAnimationFrame(loop);
+}
 function seg(items) { return `<div class="seg">${items.map((s, i) => `<button class="${i === 0 ? 'on' : ''}">${s}</button>`).join('')}</div>`; }
 
 function projectPane() {
@@ -2884,6 +3045,7 @@ function renderInspector() {
         <div class="prow inline"><div class="pl">흐림</div><div class="pc"><input type="range" id="iT2Feather" ${c.tone2.em ? 'min="0" max="3" step="0.05"' : 'min="0" max="0.5" step="0.01"'} value="${c.tone2.feather || 0}"></div></div>
         <div class="mini">글자 가운데를 지나는 선 한쪽을 다른 색으로 — 테두리·그림자도 그쪽 모양으로 바꾸려면 프리셋에서 가져오세요.</div>` : '', { check: !!c.tone2 }) +
       transformSec()]);
+    panes.push(['anim', '애니메이션', animPaneHtml(c)]);
   } else if (c.type === 'video' || c.type === 'image' || c.type === 'compound') {
     const maskPane = maskPaneHtml(c, KN);
     const segIdx = segSel[c.type] || 0;
@@ -2926,6 +3088,16 @@ function renderInspector() {
       <div class="mini">음 높이는 그대로 두고 빠르기만 바뀌어요.</div>
       ${(trackById(c.track) || {}).main ? `<label class="chkrow" style="margin-top:12px"><input type="checkbox" id="iRipple" ${rippleOn() ? 'checked' : ''}> 길이가 바뀌면 뒤쪽 자막·소리도 같이 당기기 <span class="mini">(메인 트랙)</span></label><label class="chkrow"><input type="checkbox" id="iStretch" ${stretchSubsOn() ? 'checked' : ''}> 컷 안쪽 자막도 같은 비율로 늘리기·줄이기</label>` : ''}`]);
   }
+  if (c.type === 'effect') {
+    const E = R.EFFECTS[c.fx], fxName = (E && E.name) || c.fx || '효과', trName = escapeHtml((trackById(c.track) || {}).name || '효과');
+    const tail = `<div class="row-btns"><button id="iEfReset">기본값으로</button></div>
+        <p class="mini">${E && E.note ? escapeHtml(E.note) + ' ' : ''}「${trName}」 줄보다 <b>아래 줄</b>에만 걸려요. 자막 줄을 위에 두면 자막은 그대로예요.</p>`;
+    if (!E) panes.push(['effect', '효과', seg(['기본']) + sec('efnone', fxName, `<p class="mini">이 컴퓨터에는 「${escapeHtml(c.fx || '')}」 효과가 없어서 아무것도 안 그려져요. (효과는 개인 파일 my-effects.js 에 있어요)</p>`)]);
+    else {
+      const ui = E.ui && E.ui.length ? E.ui : [{ title: '값', props: Object.keys(E.def || {}).map(key => ({ key, label: key, min: 0, max: 1, step: 0.01, dec: 2 })) }];
+      panes.push(['effect', '효과', seg(['기본']) + effectRangeSec(c) + ui.map((g, gi) => sec('ef' + gi, gi ? g.title : fxName + ' — ' + g.title, g.props.map(u => prop(escapeHtml(u.label), efProp(u), R.effVal(c, u.key))).join('') + (gi === ui.length - 1 ? tail : ''))).join('')]);
+    }
+  }
   let cur = inspTab[c.type];
   if (!panes.some(p => p[0] === cur)) cur = panes[0][0];
   insp.innerHTML = `<div class="itabs">${panes.map(([k, l]) => `<button data-it="${k}" class="${k === cur ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -2937,6 +3109,9 @@ function renderInspector() {
     renderTimeline();   // 속도 탭이면 컷 양 끝이 속도 손잡이로 바뀜
   });
   bindInspector(c);
+  if (c.type === 'text') bindAnimPane(c);
+  if (c.type === 'effect') bindEffectRange(c);
+  { const r = insp.querySelector('#iEfReset'); if (r) r.onclick = () => { const b = snapshot(); delete c.eff; commit(b); renderInspector(); requestDraw(); }; }
   if (c.type === 'audio' && typeof ttsBind === 'function') ttsBind(c);
   paintRanges(insp);
 }
@@ -2969,6 +3144,7 @@ function bindInspector(c) {
   const setVal = (k, mv) => {
     if (GROUP_OF[k]) setProp(c, { [k]: mv });
     else if (k === 'strokeW') { if (c.stroke) c.stroke.w = mv; }
+    else if (k.startsWith('ef_')) { c.eff = c.eff || {}; c.eff[k.slice(3)] = +mv; }
     else if (k.startsWith('crop')) { c.crop = c.crop || { l: 0, r: 0, t: 0, b: 0 }; const f = { cropL: 'l', cropR: 'r', cropT: 't', cropB: 'b' }[k], other = { l: 'r', r: 'l', t: 'b', b: 't' }[f]; c.crop[f] = clamp(mv, 0, 0.95 - (c.crop[other] || 0)); }
     else if (k.startsWith('mask')) {
       const m = activeMask(c);
@@ -4474,6 +4650,9 @@ async function exportVideo(out, opt, setP) {
   }
   let args;
   if (labels.length) {
+    // 0초부터 전체 길이의 무음을 늘 첫 소리로 — 원본 중간(in>0)에서 자른 소리를 뒤로 밀면 adelay 가 앞 무음에 시각을 안 붙이고(NOPTS),
+    // 그 줄이 amix 첫 입력이면 출력 시각이 통째로 어긋나 소리가 당겨지고 끝이 잘림(친구 제보·재현 2026-12-17)
+    parts.unshift(`anullsrc=r=48000:cl=stereo,atrim=end=${total.toFixed(4)}[asil]`); labels.unshift('[asil]');
     const script = parts.join(';\n') + `;\n${labels.join('')}amix=inputs=${labels.length}:normalize=0:dropout_transition=0,apad,atrim=end=${total.toFixed(4)}${atempoChain(SP).map(x => ',' + x).join('')}[aout]`;
     const sf = path.join(tmpDir, 'filter.txt'); fs.writeFileSync(sf, script);
     args = ['-hide_banner', '-loglevel', 'error', '-y'];
@@ -4607,7 +4786,7 @@ function setPlayRate(r) {
 }
 $('#btnRate').onclick = () => {
   const r = $('#btnRate').getBoundingClientRect();
-  const items = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map(v => [(v === player.rate ? '✓ ' : '') + v + '×', '', true, () => setPlayRate(v)]);
+  const items = [0.25, 0.5, 0.75, 1, 1.1, 1.25, 1.5, 2].map(v => [(v === player.rate ? '✓ ' : '') + v + '×', '', true, () => setPlayRate(v)]);
   popMenu(items, r.left, r.top - 4);
   const m = $('#clipMenu'); m.style.top = Math.max(6, r.top - m.getBoundingClientRect().height - 4) + 'px';
 };
@@ -4683,12 +4862,57 @@ function openTrackMenu(tr, anchor) {
   });
 }
 // 맨 위 모서리 「+ 줄 추가」: 글자 = 템플릿 바로 아래 · 영상 = 메인 영상 바로 위 · 오디오 = 맨 아래
+// ── 효과 클립 ── 효과 줄은 기본으로 메인 영상 줄 바로 위 → 자막·제목·그림은 위에 남아 효과가 안 걸림
+function effectTrackAt() { const i = project.tracks.findIndex(t => t.main); return i < 0 ? 0 : i; }
+const isEffectTrack = (tr) => tr && trackKind(tr) === 'effect';
+// 넣기만 (되돌리기 기록·다시 그리기는 부르는 쪽) — MCP add_effect 도 씀
+function placeEffectClip(fx, center, dur, track) {
+  const E = R.EFFECTS[fx]; if (!E) throw new Error('없는 효과: ' + fx + ' (있는 것: ' + Object.keys(R.EFFECTS).join(', ') + ')');
+  dur = Math.max(1 / fps(), +(dur || E.dur));
+  const start = Math.max(0, +(center - dur / 2).toFixed(4));
+  const c = { id: 'c' + uid(), type: 'effect', fx, start, dur, in: 0, speed: 1 };
+  let tr = track || project.tracks.find(t => isEffectTrack(t) && !t.locked && !overlaps({}, t.id, start, dur));
+  if (!tr) { tr = { id: 'tr' + uid(), name: '효과', effect: true }; project.tracks.splice(effectTrackAt(), 0, tr); }
+  c.track = tr.id;
+  project.clips.push(c);
+  return c;
+}
+function addEffectClip(fx, at) {
+  if (!R.EFFECTS[fx]) return null;
+  const before = snapshot();
+  const c = placeEffectClip(fx, at ?? time);
+  selection = [c.id];
+  commit(before); renderTimeline(); renderInspector(); requestDraw();
+  return c;
+}
+// 개인 효과 파일: userData/my-effects.js (저장소 밖 — 효과는 이 컴퓨터에만). module.exports = (R) => { R.registerEffect(key, spec) }
+function loadMyEffects() {
+  const f = path.join(PATHS.userData, 'my-effects.js');
+  if (!fs.existsSync(f)) return;
+  try { delete require.cache[require.resolve(f)]; const fn = require(f); if (typeof fn === 'function') fn(R); }
+  catch (e) { console.warn(e); reportError('my-effects.js', e); setTimeout(() => toast('개인 효과 파일(my-effects.js)을 못 읽었어요: ' + (e.message || e), 6000), 1500); }
+}
+const hasEffects = () => Object.keys(R.EFFECTS).length > 0;
+function renderEffects() {
+  const tabBtn = document.querySelector('.tabs [data-tab="effect"]');
+  if (tabBtn) tabBtn.classList.toggle('hidden', !hasEffects());   // 효과가 없는 컴퓨터에서는 「효과」 탭을 숨김
+  const box = $('#effectList'); if (!box) return; box.innerHTML = '';
+  for (const [k, E] of Object.entries(R.EFFECTS)) {
+    const b = document.createElement('button'); b.className = 'tpl-btn';
+    b.title = `${E.name} · ${E.dur}초 · 재생 위치를 가운데로 들어가요`;
+    b.innerHTML = `<div class="fx-box">${escapeHtml(E.name)}</div><div class="tn">${escapeHtml(E.name)} · ${E.dur}s</div>`;
+    b.onclick = () => addEffectClip(k);
+    box.appendChild(b);
+  }
+}
 function addTrack(kind) {
   const b = snapshot(), trs = project.tracks;
-  const name = kind === 'audio' ? '오디오' : kind === 'text' ? '글자' : '영상';
+  const name = kind === 'audio' ? '오디오' : kind === 'text' ? '글자' : kind === 'effect' ? '효과' : '영상';
   const nt = { id: 'tr' + uid(), name };
+  if (kind === 'effect') nt.effect = true;
   let at;
   if (kind === 'audio') at = trs.length;
+  else if (kind === 'effect') at = effectTrackAt();
   else if (kind === 'video') { at = trs.findIndex(t => t.main); if (at < 0) at = 0; }
   else {   // 맨 위 템플릿 줄들 바로 아래
     const total = R.projectDuration(project);
@@ -4703,7 +4927,7 @@ function addTrack(kind) {
 }
 $('#tlAddTrack button').onclick = (e) => {
   const r = e.currentTarget.getBoundingClientRect();
-  popMenu([['글자 줄', '', true, () => addTrack('text')], ['영상 줄', '', true, () => addTrack('video')], ['오디오 줄', '', true, () => addTrack('audio')]], r.left, r.bottom + 2);
+  popMenu([['글자 줄', '', true, () => addTrack('text')], ['영상 줄', '', true, () => addTrack('video')], ...(hasEffects() ? [['효과 줄', '', true, () => addTrack('effect')]] : []), ['오디오 줄', '', true, () => addTrack('audio')]], r.left, r.bottom + 2);
 };
 // 메인 트랙 자석 · 스냅
 function updateMagnetBtn() { const mt = project.tracks.find(t => t.main); $('#tMagnet').classList.toggle('on', !!(mt && mt.magnet)); }
@@ -4854,6 +5078,7 @@ document.addEventListener('drop', (e) => {
 const bootWhenReady = (fn) => (document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', fn, { once: true }) : setTimeout(fn, 0));
 bootWhenReady(async function boot() {
   PATHS = await ipcRenderer.invoke('paths');
+  loadMyEffects();
   const bundled = path.join(PATHS.resources, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
   FFMPEG = fs.existsSync(bundled) ? bundled : 'ffmpeg';
   scanFonts();
@@ -4862,7 +5087,7 @@ bootWhenReady(async function boot() {
   if (PATHS.cli && PATHS.cli.exportIn) { setRoot(newProject()); loadTemplates(); requestAnimationFrame(loop); await runHeadlessExport(PATHS.cli); return; }
   setRoot(newProject());
   loadTemplates(); loadTextPresetsExtra();
-  renderTextPresets(); renderTemplates();
+  renderTextPresets(); renderTemplates(); renderEffects();
   afterLoad(); updateTitle();
   requestAnimationFrame(loop);
   importLegacyAutosave();

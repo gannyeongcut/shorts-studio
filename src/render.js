@@ -207,6 +207,42 @@ function vfxAt(clip, lt) {
   for (const v of clip.vfx) { const t0 = v.t0 || 0, t1 = v.t1 == null ? Infinity : v.t1; if (lt >= t0 && lt < t1) out.push({ ...v, k: t1 === Infinity ? 1 : (lt - t0) / Math.max(1e-6, t1 - t0) }); }
   return out;
 }
+// 글자 애니메이션 (clip.anim = { in, inDur, out, outDur, cursor: '_'|'|'|'', blink }) — 클립 안 시간 lt 로만 정해짐 (미리보기·내보내기 같음)
+//   spec.state(k, info) → { reveal?: 앞에서부터 보일 글자 수(글자 위치는 다 쳤을 때 자리 그대로), cursor?: 커서 붙임, fx?: (글자 번호) → { a 투명도, dy 아래로(글자 크기 배수), s 크기 } }
+//   spec.raster(ctx, 글자만 그린 캔버스, amt 0~1, info) — 글자 그림 전체를 처리 (개인 파일 my-effects.js 가 registerTextAnim 으로 넣음)
+//   k: 인은 0→1(다 나타남), 아웃은 0(다 보임)→1(다 사라짐)
+const TEXT_ANIMS = {};
+function registerTextAnim(key, spec) { TEXT_ANIMS[key] = spec; }
+const ANIM_DEF = { inDur: 0.8, outDur: 0.5, cursor: '_', blink: true };
+const charEnds = (chars) => { const r = []; chars.forEach((c, i) => { if (!/\s/.test(c)) r.push(i + 1); }); return r.length ? r : [chars.length]; };
+const wordEnds = (chars) => { const r = []; chars.forEach((c, i) => { if (!/\s/.test(c) && (i === chars.length - 1 || /\s/.test(chars[i + 1]))) r.push(i + 1); }); return r.length ? r : [chars.length]; };
+const charP = (k, n, i, w) => Math.max(0, Math.min(1, (k * (n - 1 + w) - i) / w));   // 글자마다 차례로 0→1 (w = 한 글자가 걸리는 폭, 글자 수 단위)
+const popS = (p) => p < 0.6 ? 0.3 + p / 0.6 * 0.95 : 1.25 - (p - 0.6) / 0.4 * 0.25;
+[
+  ['typeChar', { side: 'in', name: '한 글자씩 _', cursor: true, state: (k, { chars }) => { const e = charEnds(chars); return { reveal: e[Math.min(e.length - 1, Math.floor(k * e.length))], cursor: true }; } }],
+  ['typewriter', { side: 'in', name: '타자기', state: (k, { n }) => ({ reveal: Math.min(n, Math.floor(k * n + 1e-6) + (k > 0 ? 1 : 0)) }) }],
+  ['typeWord', { side: 'in', name: '단어씩', state: (k, { chars }) => { const e = wordEnds(chars); return { reveal: e[Math.min(e.length - 1, Math.floor(k * e.length))] }; } }],
+  ['fadeChars', { side: 'in', name: '흐리게', state: (k, { n }) => ({ fx: (i) => ({ a: charP(k, n, i, 3) }) }) }],
+  ['popChars', { side: 'in', name: '튀어나오기', state: (k, { n }) => ({ fx: (i) => { const p = charP(k, n, i, 1.5); return { a: Math.min(1, p * 4), s: p > 0 ? popS(p) : 0 }; } }) }],
+  ['riseChars', { side: 'in', name: '올라오기', state: (k, { n }) => ({ fx: (i) => { const p = charP(k, n, i, 2); return { a: p, dy: (1 - p) * 0.5 }; } }) }],
+  ['eraseChar', { side: 'out', name: '한 글자씩 지우기 _', cursor: true, state: (k, { chars }) => { const e = charEnds(chars), m = e.length, idx = Math.floor(k * (m + 1)); return { reveal: idx >= m ? 0 : e[m - 1 - idx], cursor: true }; } }],
+  ['fadeCharsOut', { side: 'out', name: '흐리게', state: (k, { n }) => ({ fx: (i) => ({ a: 1 - charP(k, n, n - 1 - i, 3) }) }) }],
+  ['dropChars', { side: 'out', name: '떨어지기', state: (k, { n }) => ({ fx: (i) => { const p = charP(k, n, n - 1 - i, 2); return { a: 1 - p, dy: p * 0.6 }; } }) }],
+].forEach(([k, v]) => registerTextAnim(k, v));
+// 지금 시각에 걸리는 애니메이션 (없으면 null)
+function textAnimAt(clip, lt) {
+  const a = clip.anim; if (!a || lt == null) return null;
+  const I = a.in && TEXT_ANIMS[a.in], O = a.out && TEXT_ANIMS[a.out];
+  if (!I && !O) return null;
+  const dur = clip.dur || 0;
+  let inD = I ? Math.max(0.05, a.inDur == null ? ANIM_DEF.inDur : +a.inDur) : 0, outD = O ? Math.max(0.05, a.outDur == null ? ANIM_DEF.outDur : +a.outDur) : 0;
+  if (inD + outD > dur && dur > 0) { const r = dur / (inD + outD); inD *= r; outD *= r; }
+  const base = { cursor: a.cursor == null ? ANIM_DEF.cursor : String(a.cursor), blink: a.blink !== false, lt };
+  if (O && lt >= dur - outD) return { ...base, spec: O, dir: 'out', k: clamp01((lt - (dur - outD)) / outD) };
+  if (I && lt < inD) return { ...base, spec: I, dir: 'in', k: clamp01(lt / inD) };
+  if (I && !I.raster) return { ...base, spec: I, dir: 'in', k: 1, idle: true };   // 다 친 뒤에도 커서는 남음(깜박임)
+  return null;
+}
 function drawText(ctx, clip, tf, W, H, lt) {
   const text = clip.text == null ? '' : String(clip.text);
   if (!text.trim()) return;
@@ -216,6 +252,34 @@ function drawText(ctx, clip, tf, W, H, lt) {
     ctx.save(); ctx.translate(cx, cy); ctx.rotate(a); ctx.scale(1, sy); ctx.rotate(-a); ctx.translate(-cx, -cy);
     drawText(ctx, Object.assign({}, clip, { scaleY: 1 }), tf, W, H, lt);
     ctx.restore(); return;
+  }
+  const an = textAnimAt(clip, lt);
+  if (an) {
+    if (an.spec.raster) {
+      const amt = an.dir === 'in' ? 1 - an.k : an.k, plain = Object.assign({}, clip, { anim: null });
+      if (amt <= 0.001 || typeof document === 'undefined') return drawText(ctx, plain, tf, W, H, lt);
+      const cw = ctx.canvas.width, chh = ctx.canvas.height, M = ctx.getTransform();
+      const cv = toneCanvases.pop() || document.createElement('canvas');
+      if (cv.width !== cw || cv.height !== chh) { cv.width = cw; cv.height = chh; }
+      const c2 = cv.getContext('2d');
+      c2.setTransform(1, 0, 0, 1, 0, 0); c2.globalCompositeOperation = 'source-over'; c2.globalAlpha = 1; c2.filter = 'none'; c2.clearRect(0, 0, cw, chh);
+      c2.setTransform(M);
+      drawText(c2, plain, tf, W, H, lt);
+      // 글자가 있는 대략의 칸 (캔버스 픽셀) — 효과가 이 안만 처리하면 가벼움
+      const b = textBounds(c2, clip, tf, W, H), [cx, cy] = clipCenter(W, H, tf), sc = Math.hypot(M.a, M.b) || 1;
+      const r = tf.rot ? Math.hypot(b.w, b.h) / 2 : 0, hw = (r || b.w / 2) * sc + 40 * sc, hh = (r || b.h / 2) * sc + 40 * sc;
+      const px = M.a * cx + M.c * cy + M.e, py = M.b * cx + M.d * cy + M.f;
+      const x0 = Math.max(0, Math.floor(px - hw)), y0 = Math.max(0, Math.floor(py - hh));
+      const rect = { x: x0, y: y0, w: Math.min(cw, Math.ceil(px + hw)) - x0, h: Math.min(chh, Math.ceil(py + hh)) - y0, fontPx: fontPxOf(clip, W) * tf.scale * sc };
+      const frame = Math.floor(lt * 30);
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+      try { an.spec.raster(ctx, cv, amt, { rect, dir: an.dir, k: an.k, frame, rnd: seeded((strHash(String(clip.id || '')) ^ (frame * 2654435761)) >>> 0), clip }); }
+      catch (e) { console.warn('글자 애니메이션 그리기 실패', clip.anim, e); ctx.drawImage(cv, 0, 0); }
+      ctx.restore();
+      toneCanvases.push(cv);
+      return;
+    }
+    clip = Object.assign({}, clip, { _an: an });
   }
   const fx = vfxAt(clip, lt);
   if (fx.length) {
@@ -292,11 +356,40 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   const lineH = px * (1 + (clip.lineSpacing || 0));
   const blockH = lineH * lines.length;
   const strokeW = clip.stroke && clip.stroke.w > 0 ? clip.stroke.w * px * STROKE_K : 0;
+  // 애니메이션: 글자마다 그림 (글자 자리는 다 쳤을 때와 같게 — 가운데 정렬이 흔들리지 않음)
+  let A = null;
+  if (clip._an) {
+    const an = clip._an, chars = text.split('');
+    const st = an.spec.state(an.k, { n: chars.length, chars, dir: an.dir }) || {};
+    const curOn = st.cursor && an.cursor && (!an.idle || !an.blink || Math.floor(an.lt * 2.5) % 2 === 0);
+    A = { reveal: st.reveal == null ? null : st.reveal, fx: st.fx || null, cursor: curOn ? an.cursor : null, pw: lines.map(l => { const a = [0]; for (let i = 1; i <= l.text.length; i++) a.push(ctx.measureText(l.text.slice(0, i)).width); return a; }) };
+    // 커서 자리: 보이는 마지막 글자 바로 뒤 (그 줄)
+    if (A.cursor) {
+      const pos = A.reveal == null ? text.length : A.reveal;
+      let cl = lines.length - 1;
+      for (let li = 0; li < lines.length; li++) if (pos <= lines[li].s + lines[li].text.length) { cl = li; break; }
+      A.curLine = cl; A.curIdx = Math.max(0, Math.min(lines[cl].text.length, pos - lines[cl].s));
+    }
+  }
+  // 글자 하나 그리기 (애니메이션 값 반영)
+  const drawCh = (ch, x, cw, gi, stroke) => {
+    const f = A.fx ? A.fx(gi) : null;
+    if (f && (f.a != null && f.a <= 0.002 || f.s != null && f.s <= 0.002)) return;
+    if (!f || ((f.a == null || f.a >= 1) && !f.dy && (f.s == null || f.s === 1))) { stroke ? ctx.strokeText(ch, x, 0) : ctx.fillText(ch, x, 0); return; }
+    ctx.save();
+    if (f.a != null) ctx.globalAlpha *= f.a;
+    ctx.translate(x + cw / 2, (f.dy || 0) * px);
+    if (f.s != null) ctx.scale(f.s, f.s);
+    stroke ? ctx.strokeText(ch, -cw / 2, 0) : ctx.fillText(ch, -cw / 2, 0);
+    ctx.restore();
+  };
   const sh = clip.shadow;
   const passes = [];
   if (strokeW) passes.push('stroke');
   passes.push('fill');
-  passes.forEach((pass, pi) => {
+  // 그림자를 여러 번 겹쳐 빛 번짐을 진하게 (clip.shadow.repeat, 기본 1) — 첫 단계(테두리가 있으면 테두리, 없으면 글자)에만
+  const rep = sh && sh.repeat > 1 ? Math.min(6, Math.round(sh.repeat)) : 1;
+  passes.forEach((pass, pi) => { for (let ri = 0; ri < (pi === 0 && rep > 1 ? rep + 1 : 1); ri++)   // 겹친 뒤 마지막 한 번은 그림자 없이(겹친 빛이 글자 위를 물들이지 않게)
     lines.forEach((line, li) => {
       const ly = -blockH / 2 + lineH * (li + 0.5);
       const lw = ctx.measureText(line.text).width;
@@ -304,7 +397,7 @@ function drawTextOnce(ctx, clip, tf, W, H) {
       ctx.save();
       ctx.translate(0, ly);
       if (clip.italic) ctx.transform(1, 0, -ITALIC_SKEW, 1, 0, 0);
-      if (sh && pi === 0) {
+      if (sh && pi === 0 && !(rep > 1 && ri === rep)) {
         ctx.shadowColor = hexToRgba(sh.color || '#000000', sh.alpha == null ? 0.8 : sh.alpha);
         ctx.shadowBlur = (sh.blur || 0) * px;
         const d = (sh.dist || 0) * px * 0.03;
@@ -312,7 +405,33 @@ function drawTextOnce(ctx, clip, tf, W, H) {
         ctx.shadowOffsetX = Math.cos(ang) * d;
         ctx.shadowOffsetY = -Math.sin(ang) * d;
       }
-      if (pass === 'stroke') {
+      if (A) {   // 애니메이션: 글자마다
+        const pw = A.pw[li], lim = A.reveal == null ? line.text.length : Math.max(0, Math.min(line.text.length, A.reveal - line.s));
+        const isCur = A.cursor && A.curLine === li;
+        if (pass === 'stroke') { ctx.strokeStyle = clip.stroke.color || '#000000'; ctx.lineWidth = strokeW; }
+        let i = 0;
+        const runs = pass === 'stroke' ? [{ color: null, text: line.text }] : colorRuns(line, clip.spans, clip.color || '#ffffff');
+        for (const run of runs) {
+          if (pass !== 'stroke') { ctx.fillStyle = run.color; if (clip.bold > 0) { ctx.strokeStyle = run.color; ctx.lineWidth = clip.bold * px * STROKE_K * 2; } }
+          for (const ch of run.text) {
+            if (i < lim && !/\s/.test(ch)) {
+              if (pass !== 'stroke' && clip.bold > 0) drawCh(ch, x0 + pw[i], pw[i + 1] - pw[i], line.s + i, true);
+              drawCh(ch, x0 + pw[i], pw[i + 1] - pw[i], line.s + i, pass === 'stroke');
+            }
+            i++;
+          }
+        }
+        if (isCur) {   // 커서: 글자와 같은 글꼴·색·테두리
+          const cx = x0 + pw[A.curIdx];
+          if (pass === 'stroke') ctx.strokeText(A.cursor, cx, 0);
+          else { ctx.fillStyle = clip.color || '#ffffff'; if (clip.bold > 0) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = clip.bold * px * STROKE_K * 2; ctx.strokeText(A.cursor, cx, 0); } ctx.fillText(A.cursor, cx, 0); }
+        }
+        if (pass !== 'stroke' && clip.underline && lim > 0) {
+          const ul = clip.underline, uw = Math.max(1, (ul.w == null ? 0.04 : ul.w) * px), uy = (ul.gap == null ? 0.57 : ul.gap) * px;
+          ctx.fillStyle = ul.color || clip.color || '#ffffff';
+          ctx.fillRect(x0, uy - uw / 2, pw[lim], uw);
+        }
+      } else if (pass === 'stroke') {
         ctx.strokeStyle = clip.stroke.color || '#000000';
         ctx.lineWidth = strokeW;
         ctx.strokeText(line.text, x0, 0);
@@ -323,6 +442,13 @@ function drawTextOnce(ctx, clip, tf, W, H) {
           if (clip.bold > 0) { ctx.strokeStyle = run.color; ctx.lineWidth = clip.bold * px * STROKE_K * 2; ctx.strokeText(run.text, x, 0); }   // 굵게: 같은 색 얇은 테두리로 획을 두껍게 (CapCut bold_width)
           ctx.fillText(run.text, x, 0);
           x += ctx.measureText(run.text).width;
+        }
+        // 밑줄(clip.underline = { w: 굵기, gap: 줄 가운데에서 선 가운데까지, 둘 다 글자 크기 배수, color? }) — 글자와 같은 그림자(빛 번짐)를 받음
+        const ul = clip.underline;
+        if (ul) {
+          const uw = Math.max(1, (ul.w == null ? 0.04 : ul.w) * px), uy = (ul.gap == null ? 0.57 : ul.gap) * px;
+          ctx.fillStyle = ul.color || clip.color || '#ffffff';
+          ctx.fillRect(x0, uy - uw / 2, x - x0, uw);
         }
       }
       ctx.restore();
@@ -454,6 +580,104 @@ function drawMasked(ctx, blit, dw, dh, masks) {
 
 // 한 프레임 합성.
 // getSource(clip) → { src, w, h } 또는 null
+// ── 효과 클립: 놓인 줄보다 아래 줄들(이미 그린 그림)에만 걸림 ──
+// 효과 자체는 저장소에 없음 — userData/my-effects.js 같은 개인 파일이 registerEffect 로 넣음 (없으면 효과 클립은 아무것도 안 그림)
+// spec = { name, dur, def: {값: 기본}, draw(ctx, clip, lt), ui: [{ title, props: [{ key, label, min, max, step?, unit?, pct?, int?, dec? }] }], note? }
+const EFFECTS = {};
+function registerEffect(key, spec) { EFFECTS[key] = spec; }
+const effVal = (clip, k) => { const e = clip.eff || {}, d = (EFFECTS[clip.fx] || {}).def || {}; return e[k] != null ? +e[k] : d[k]; };
+const fxPool = [];
+const fxCv = (i, w, h) => { const cv = fxPool[i] || (fxPool[i] = document.createElement('canvas')); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.clearRect(0, 0, w, h); return [cv, g]; };
+// 정해진 씨앗의 난수 — 같은 클립·같은 프레임이면 늘 같은 값 (미리보기 = 내보내기)
+function seeded(seed) { let s = (seed >>> 0) || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+const strHash = (str) => { let x = 2166136261; for (let i = 0; i < str.length; i++) { x ^= str.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; };
+// 아래 줄 그림이 실제로 있는 사각형 (위아래 검은 칸 빼고) — 작게 줄여 읽음
+let fxRange = null;   // 효과 범위 칸(캔버스 픽셀) — 효과가 그림 자리를 찾을 때 이 칸을 씀
+function pictureRect(src, w, h) {
+  if (fxRange) return { ...fxRange };
+  const sw = 108, sh = 192, [c, g] = fxCv(4, sw, sh);
+  g.drawImage(src, 0, 0, sw, sh);
+  let d; try { d = g.getImageData(0, 0, sw, sh).data; } catch { return { x: 0, y: 0, w, h }; }
+  let x0 = sw, x1 = -1, y0 = sh, y1 = -1;
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) { const i = (y * sw + x) * 4; if (d[i + 3] > 20 && Math.max(d[i], d[i + 1], d[i + 2]) > 14) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+  if (x1 < 0 || (x1 - x0) < sw * 0.2 || (y1 - y0) < sh * 0.1) return { x: 0, y: 0, w, h };
+  const kx = w / sw, ky = h / sh;
+  return { x: Math.floor(x0 * kx), y: Math.floor(y0 * ky), w: Math.ceil((x1 - x0 + 1) * kx), h: Math.ceil((y1 - y0 + 1) * ky) };
+}
+const FX = { fxCv, effVal, seeded, strHash, pictureRect };
+// 효과 범위 (clip.range): 없음·'main' = 메인 영상이 화면에 차지하는 칸(템플릿 테두리·제목 칸은 그대로), 'full' = 화면 전체,
+//   { x, y, w, h } = 직접 정한 칸 (가운데 x,y 는 -1~1·y 위가 +, w,h 는 화면 대비 0~1). 결과 = 프로젝트 px 칸, 화면 전체면 null
+function effectRect(clip, project, t, getSource, W, H) {
+  const r = clip.range;
+  if (r === 'full') return null;
+  if (r && typeof r === 'object') {
+    const w = clamp01(r.w == null ? 1 : +r.w) * W, h = clamp01(r.h == null ? 1 : +r.h) * H, cx = W / 2 + (+r.x || 0) * W / 2, cy = H / 2 - (+r.y || 0) * H / 2;
+    return { x: cx - w / 2, y: cy - h / 2, w, h };
+  }
+  let rr = mainRect(project, t, getSource, W, H);
+  const hole = templateHole(project, t, getSource, W, H);   // 템플릿(영상 창 틀)이 있으면 그 창 안으로만
+  if (hole) {
+    const a = rr || { x: 0, y: 0, w: W, h: H }, x0 = Math.max(a.x, hole.x), y0 = Math.max(a.y, hole.y), x1 = Math.min(a.x + a.w, hole.x + hole.w), y1 = Math.min(a.y + a.h, hole.y + hole.h);
+    rr = x1 - x0 > 2 && y1 - y0 > 2 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : hole;
+  }
+  return rr;
+}
+// 템플릿 영상 창: 지금 보이는 템플릿(tpl 복합 클립)을 작게 그려 비친(투명한) 곳의 네모 — 없으면 null
+let holeCv = null;
+function templateHole(project, t, getSource, W, H) {
+  if (typeof document === 'undefined') return null;
+  const tpls = project.clips.filter(c => c.tpl && c.type === 'compound' && isActive(c, t));
+  if (!tpls.length) return null;
+  const sw = 108, sh = Math.round(108 * H / W), k = sw / W;
+  if (!holeCv) holeCv = document.createElement('canvas');
+  if (holeCv.width !== sw || holeCv.height !== sh) { holeCv.width = sw; holeCv.height = sh; }
+  const g = holeCv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, sw, sh); g.setTransform(k, 0, 0, k, 0, 0);
+  for (const c of tpls) drawCompound(g, c, transformAt(c, t), t, getSource, { scale: k, prefix: 'hole:' }, W, H);
+  let d; try { d = g.getImageData(0, 0, sw, sh).data; } catch { return null; }
+  let x0 = sw, x1 = -1, y0 = sh, y1 = -1, opaque = 0;
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) { if (d[(y * sw + x) * 4 + 3] < 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } else opaque++; }
+  if (x1 < 0 || opaque < sw * sh * 0.08) return null;   // 비친 곳이 없거나 템플릿이 거의 투명(글자만)이면 창 없음
+  return { x: x0 / k, y: y0 / k, w: (x1 - x0 + 1) / k, h: (y1 - y0 + 1) / k };
+}
+// 메인 영상이 화면에 차지하는 칸 (없으면 null)
+function mainRect(project, t, getSource, W, H) {
+  const main = project.tracks.find(tr => tr.main);
+  const mc = main && project.clips.find(c => c.track === main.id && c.type !== 'audio' && isActive(c, t));
+  if (!mc || mc.type === 'compound' || mc.type === 'text') return null;
+  const s = getSource(mc); if (!s || !s.w || !s.h) return null;
+  const tf = transformAt(mc, t), cr = cropOf(mc);
+  let sw = s.w, sh = s.h; if (cr) { sw *= 1 - cr.l - cr.r; sh *= 1 - cr.t - cr.b; }
+  const k = Math.min(W / sw, H / sh) * tf.scale, dw = sw * k, dh = sh * k, [cx, cy] = clipCenter(W, H, tf), a = (tf.rot || 0) * Math.PI / 180;
+  const bw = Math.abs(dw * Math.cos(a)) + Math.abs(dh * Math.sin(a)), bh = Math.abs(dw * Math.sin(a)) + Math.abs(dh * Math.cos(a));
+  return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
+}
+let rangeCv = null;
+function drawEffect(ctx, clip, lt, rect) {
+  const E = EFFECTS[clip.fx], cv = ctx.canvas;
+  if (!E || typeof E.draw !== 'function' || !cv.width || !cv.height) return;
+  let R = null;
+  if (rect && typeof document !== 'undefined') {   // 칸(캔버스 픽셀)으로 바꿔 잘라 냄 — 화면을 거의 다 덮으면 전체로
+    const M = ctx.getTransform(), x0 = Math.max(0, Math.round(M.a * rect.x + M.e)), y0 = Math.max(0, Math.round(M.d * rect.y + M.f));
+    const x1 = Math.min(cv.width, Math.round(M.a * (rect.x + rect.w) + M.e)), y1 = Math.min(cv.height, Math.round(M.d * (rect.y + rect.h) + M.f));
+    if (x1 - x0 < 2 || y1 - y0 < 2) return;
+    if (x0 > 1 || y0 > 1 || x1 < cv.width - 1 || y1 < cv.height - 1) R = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+  if (R) {   // 효과 전 그림을 두었다가, 칸 밖은 원래대로 되돌림
+    if (!rangeCv) rangeCv = document.createElement('canvas');
+    if (rangeCv.width !== cv.width || rangeCv.height !== cv.height) { rangeCv.width = cv.width; rangeCv.height = cv.height; }
+    const g = rangeCv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'copy'; g.globalAlpha = 1; g.drawImage(cv, 0, 0); g.globalCompositeOperation = 'source-over';
+  }
+  fxRange = R;
+  try { E.draw(ctx, clip, lt); } catch (e) { console.warn('효과 그리기 실패', clip.fx, e); }
+  fxRange = null;
+  if (R) {
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
+    ctx.beginPath(); ctx.rect(0, 0, cv.width, cv.height); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip('evenodd');
+    ctx.clearRect(0, 0, cv.width, cv.height); ctx.drawImage(rangeCv, 0, 0);
+    ctx.restore();
+  }
+}
+
 function renderFrame(ctx, project, t, getSource, opts = {}) {
   const W = project.width, H = project.height;
   ctx.save();
@@ -472,6 +696,7 @@ function renderFrame(ctx, project, t, getSource, opts = {}) {
     for (const clip of clips) {
       if (clip.type === 'audio') continue;
       const tf = transformAt(clip, t);
+      if (clip.type === 'effect') { drawEffect(ctx, clip, t - clip.start, effectRect(clip, project, t, pre ? (c) => getSource({ ...c, id: pre + c.id }) : getSource, W, H)); continue; }   // 아래 줄들을 다 그린 뒤라 그 그림에만 걸림
       if (clip.type === 'text') drawText(ctx, clip, tf, W, H, t - clip.start);
       else if (clip.type === 'compound') drawCompound(ctx, clip, tf, t, getSource, opts, W, H);
       else {
@@ -503,4 +728,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { effectRect, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

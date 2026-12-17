@@ -134,13 +134,22 @@ function waitFramesReady(ms) {
     setTimeout(tick, 60);
   });
 }
+// 효과 범위: 'main'·null = 메인 영상 칸(기본), 'full' = 화면 전체, {x,y,w,h} = 직접 (가운데 -1~1·y 위가 +, 폭·높이 화면 대비 0~1)
+function setRange(c, r) {
+  if (r == null || r === 'main') delete c.range;
+  else if (r === 'full') c.range = 'full';
+  else if (typeof r === 'object') c.range = { x: +r.x || 0, y: +r.y || 0, w: Math.max(0.02, Math.min(1, r.w == null ? 1 : +r.w)), h: Math.max(0.02, Math.min(1, r.h == null ? 1 : +r.h)) };
+  else throw new Error('range 는 "main"·"full"·{x,y,w,h} 중 하나');
+}
 function clipSummary(c) {
   const tr = trackById(c.track) || {}, m = mediaById(c.mediaId);
   const o = { id: c.id, type: c.type, track: tr.name || c.track, main: !!tr.main, start: r3(c.start), end: r3(c.start + c.dur), dur: r3(c.dur) };
   if (c.type === 'text') { o.text = c.text; if (c.fx) o.fx = c.fx; if (c.special) o.special = true; }
   if (m) o.media = m.name;
   if (c.type === 'video' || c.type === 'audio') { o.in = r3(c.in || 0); if ((c.speed || 1) !== 1) o.speed = r3(c.speed); if (c.volume != null && c.volume !== 1) o.volume = r3(c.volume); if (c.noAudio) o.noAudio = true; }
-  if (c.type !== 'audio') { o.x = r3(c.x || 0); o.y = r3(c.y || 0); o.scale = r3(c.scale == null ? 1 : c.scale); }
+  if (c.type !== 'audio' && c.type !== 'effect') { o.x = r3(c.x || 0); o.y = r3(c.y || 0); o.scale = r3(c.scale == null ? 1 : c.scale); }
+  if (c.type === 'text' && c.anim) o.anim = c.anim;
+  if (c.type === 'effect') { o.fx = c.fx; o.name = (R.EFFECTS[c.fx] || {}).name; o.range = c.range || 'main'; if (c.eff && Object.keys(c.eff).length) o.eff = c.eff; }
   if (c.type === 'compound') { o.clips = (c.clips || []).length; o.inner = allClipsDeep(c.clips || []).filter(x => x.type === 'text').map(x => ({ id: x.id, text: x.text })); }   // 안쪽 글자는 set 으로 고칠 수 있음
   const k = Object.keys(c.kfs || {}).filter(g => (c.kfs[g] || []).length); if (k.length) o.keyframes = k;
   return o;
@@ -203,6 +212,20 @@ function applyOp(op, out) {
       if (op.track != null) { const t = findTrack(op.track); if (!t) throw new Error('없는 트랙: ' + op.track); c.track = t.id; }
       if (op.text != null) { const nt = String(op.text); if (c.type === 'text') c.spans = adjustSpans(c.spans || [], c.text || '', nt); c.text = nt; if (c.fitWidth) fitTextWidth(c); }   // 부분 색 범위를 글자에 맞춰 옮기고, 제목 폭 맞추기면 크기 다시
       for (const f of ['color', 'size', 'font', 'opacity', 'rot']) if (op[f] != null) c[f] = op[f];
+      if (op.anim !== undefined && c.type === 'text') {   // 글자 애니메이션 (null = 빼기, in/out 에 null = 그쪽만 빼기)
+        if (op.anim === null) delete c.anim;
+        else {
+          const a = Object.assign({}, c.anim || {});
+          for (const k of ['in', 'out']) if (op.anim[k] !== undefined) { if (op.anim[k] && !R.TEXT_ANIMS[op.anim[k]]) throw new Error(`없는 애니메이션: ${op.anim[k]} (state 의 text_anims 참고)`); if (op.anim[k] && !['both', k].includes(R.TEXT_ANIMS[op.anim[k]].side)) throw new Error(`${op.anim[k]} 는 ${k} 에 못 씀`); a[k] = op.anim[k] || undefined; }
+          for (const k of ['inDur', 'outDur']) if (op.anim[k] !== undefined) a[k] = op.anim[k] == null ? undefined : Math.max(0.05, +op.anim[k]);
+          if (op.anim.cursor !== undefined) a.cursor = op.anim.cursor == null ? undefined : String(op.anim.cursor);
+          if (op.anim.blink !== undefined) a.blink = op.anim.blink === false ? false : undefined;
+          for (const k of Object.keys(a)) if (a[k] === undefined) delete a[k];
+          if (a.in || a.out) c.anim = a; else delete c.anim;
+        }
+      }
+      if (op.range !== undefined && c.type === 'effect') setRange(c, op.range);
+      if (op.eff && c.type === 'effect') { const d = ((R.EFFECTS[c.fx] || {}).def || {}); c.eff = c.eff || {}; for (const k of Object.keys(d)) if (op.eff[k] !== undefined) { if (op.eff[k] === null) delete c.eff[k]; else c.eff[k] = +op.eff[k]; } }   // 효과 값 (null = 기본값으로)
       for (const f of ['muted', 'noAudio']) if (op[f] != null) c[f] = !!op[f];
       if (op.in != null) c.in = Math.max(0, +op.in);
       if (op.start != null) c.start = Math.max(0, +op.start);
@@ -233,6 +256,17 @@ function applyOp(op, out) {
       c.track = op.track && findTrack(op.track) ? findTrack(op.track).id : (like ? like.track : freeTrackFor('text', c.start, c.dur));
       if (op.fx === true || (op.fx !== false && likeFx)) putTextFx(c, { pop: true, bang: true });   // 따온 자막에 등장 효과가 있으면 새 자막에도 (fx:false 면 안 넣음)
       project.clips.push(c); ensureFont(c.font); out.push(c.id); break;
+    }
+    case 'add_effect': {   // 효과 클립: {op, fx?(효과 이름, 없으면 첫 효과 — state 의 effects 에 목록), at(가운데 시각) 또는 start, dur?, track?, eff?(그 효과의 값들)} — 효과 줄보다 아래 줄에만 걸림. 효과는 개인 파일 userData/my-effects.js 에 있음
+      const fx = op.fx || Object.keys(R.EFFECTS)[0], E = R.EFFECTS[fx]; if (!E) throw new Error('없는 효과: ' + fx + ' (있는 것: ' + Object.keys(R.EFFECTS).join(', ') + ')');
+      const dur = +(op.dur || E.dur), center = op.at != null ? +op.at : op.start != null ? +op.start + dur / 2 : NaN;
+      if (!isFinite(center)) throw new Error('add_effect 에는 at(가운데 시각) 이나 start 가 있어야 해요');
+      let tr = null; if (op.track != null) { tr = findTrack(op.track); if (!tr) throw new Error('없는 트랙: ' + op.track); }
+      const c = placeEffectClip(fx, center, dur, tr);
+      if (tr && overlaps(c, tr.id)) { project.clips = project.clips.filter(x => x !== c); throw new Error(`트랙 ${tr.name} 의 그 시각에 다른 클립이 있어요`); }
+      if (op.eff && typeof op.eff === 'object') { c.eff = {}; for (const k of Object.keys(E.def)) if (op.eff[k] != null) c.eff[k] = +op.eff[k]; }
+      if (op.range !== undefined) setRange(c, op.range);
+      out.push(c.id); break;
     }
     case 'text_fx': {   // 자막 등장 효과(앱 「등장 효과」 버튼과 같음): {op, ids, pop?(기본 true), bang?(기본 true, 「!」 떨림), remove?(true 면 효과 빼기)}
       for (const id of op.ids || []) {
@@ -277,7 +311,9 @@ async function rpc(method, p) {
     case 'state': {
       if (homeOpen || !project) return { open: false, projects: listProjects().slice(0, 10).map(x => ({ name: x.name, modified: x.modified })) };
       const notes = (root.notes || []);
-      return { open: true, name: root.name, folder: projFolder, scope: scopePath.length ? 'compound' : 'root', time: r3(time), duration: r3(R.projectDuration(project)), playing: player.playing, fps: fps(), size: [project.width, project.height], selection, tracks: project.tracks.map(t => ({ id: t.id, name: t.name, type: t.type, main: !!t.main, clips: project.clips.filter(c => c.track === t.id).length })), notes: { open: notes.filter(n => !n.done).length, done: notes.filter(n => n.done).length } };
+      const effects = Object.keys(R.EFFECTS).length ? Object.entries(R.EFFECTS).map(([fx, E]) => ({ fx, name: E.name, dur: E.dur, def: E.def })) : undefined;
+      const text_anims = Object.entries(R.TEXT_ANIMS).map(([key, A]) => ({ key, name: A.name, side: A.side, ...(A.cursor ? { cursor: true } : {}), ...(A.mine ? { mine: true } : {}) }));
+      return { open: true, effects, text_anims, name: root.name, folder: projFolder, scope: scopePath.length ? 'compound' : 'root', time: r3(time), duration: r3(R.projectDuration(project)), playing: player.playing, fps: fps(), size: [project.width, project.height], selection, tracks: project.tracks.map(t => ({ id: t.id, name: t.name, type: t.type, main: !!t.main, clips: project.clips.filter(c => c.track === t.id).length })), notes: { open: notes.filter(n => !n.done).length, done: notes.filter(n => n.done).length } };
     }
     case 'clips': {
       needOpen();
@@ -344,6 +380,11 @@ async function rpc(method, p) {
       return lines.slice(-(+p.limit || 50));
     }
     case 'save': { needOpen(); writeProjectFiles(false); return { file: filePath }; }
+    case 'export_phone': {   // 폰 앱용 파일(.kangcut.zip) — 앱 「메뉴 → 폰으로 보내기」와 같음. 끝날 때까지 기다림(영상 길이에 따라 수십 초~몇 분)
+      needOpen();
+      const out = p.out ? path.resolve(String(p.out)) : path.join(PATHS.videos, (root.name || '프로젝트').replace(/[\\/:*?"<>|]/g, '_') + '.kangcut.zip');
+      return await exportForPhone(out);
+    }
     case 'open': {
       const list = listProjects(), q = String(p.name || '');
       const hit = list.find(x => x.name === q) || list.find(x => (x.name || '').includes(q));

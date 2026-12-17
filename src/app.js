@@ -2305,31 +2305,65 @@ async function sceneSplit(c) {
   if (!p || !fs.existsSync(p)) { toast('원본 파일을 찾을 수 없어요'); return; }
   const sp = c.speed || 1, len = c.dur * sp;
   sceneBusy = true;
-  const found = [];
+  // 장면 바뀜 찾기 (2026-12-17 바꿈): 고정 기준(장면 점수 0.3)은 같은 방에서 두 사람을 번갈아 비추는 컷(점수 0.19~0.29)을 놓쳐
+  // 폭싹 8화 9분 실제 컷 167곳 중 103곳만 찾았음 → 「앞 1초 평소 변화량보다 확 튐」 + 번쩍임(2~3칸 뒤 원래 장면으로 돌아옴) 거르기로 167곳, 잘못 자른 곳 0
+  // ffmpeg 한 번에 ① 프레임마다 장면 점수(192px, 파일로) ② 64×36 회색 그림(번쩍임 확인용, 최근 5장만 들고 있음)
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'scene-'));
+  const sc = [], diff = [], back = [], ring = [];
+  const G = 64 * 36;
+  const md = (a, b) => { let s = 0; for (let k = 0; k < G; k++) s += Math.abs(a[k] - b[k]); return s / G / 255; };
+  let pend = Buffer.alloc(0), nFr = 0;
+  const onFrame = (f) => {
+    ring.push(f); if (ring.length > 5) ring.shift();
+    const i = nFr++, L = ring.length - 1;            // ring[L - k] = 프레임 i-k
+    if (i >= 1) diff[i] = md(ring[L - 1], f);
+    for (let q = 1; q <= 3; q++) {                    // 프레임 c = i-q 의 「바뀌기 전(c-1)과 c+1..c+3 중 가장 닮은 정도」
+      const cc = i - q; if (cc < 1 || L < q + 1) continue;
+      const v = md(ring[L - q - 1], f); back[cc] = Math.min(back[cc] ?? 1, v);
+    }
+  };
   const code = await new Promise((resolve) => {
-    const pr = spawn(FFMPEG, ['-hide_banner', '-nostdin', '-ss', c.in.toFixed(3), '-t', len.toFixed(3), '-i', p, '-an', '-sn', '-dn', '-threads', '0',
-      '-vf', "scale=192:-2,select='gt(scene,0.3)',showinfo", '-f', 'null', '-'], { windowsHide: true });
+    // -copyts -start_at_zero = 내보내기(ClipDecoder)와 같은 원본 시각 — 그래야 나눈 자리가 내보낸 영상에서도 정확히 장면 첫 칸
+    const pr = spawn(FFMPEG, ['-hide_banner', '-nostdin', '-ss', c.in.toFixed(4), '-t', len.toFixed(4), '-copyts', '-start_at_zero', '-i', p, '-an', '-sn', '-dn', '-threads', '0',
+      '-filter_complex', "[0:v]scale=192:-2,split[a][b];[a]select='gte(scene,0)',metadata=print:file=scores.txt,nullsink;[b]scale=64:36,format=gray[g]",
+      '-map', '[g]', '-f', 'rawvideo', 'pipe:1'], { windowsHide: true, cwd: tmp });
+    pr.stdout.on('data', (d) => { pend = Buffer.concat([pend, d]); while (pend.length >= G) { onFrame(pend.subarray(0, G)); pend = pend.subarray(G); } });
     let buf = '';
     pr.stderr.on('data', (d) => {
       buf += d.toString();
       let i; while ((i = buf.search(/[\r\n]/)) >= 0) {
         const line = buf.slice(0, i); buf = buf.slice(i + 1);
-        const pm = line.match(/pts_time:([\d.]+)/); if (pm) found.push(+pm[1]);
         const tm = line.match(/time=(\d+):(\d+):([\d.]+)/);
-        if (tm) { const tt = (+tm[1]) * 3600 + (+tm[2]) * 60 + parseFloat(tm[3]); toast(`장면 바뀌는 곳 찾는 중… ${fmt(tt, false)} / ${fmt(len, false)} · ${found.length}곳`, 4000); }
+        if (tm) { const tt = (+tm[1]) * 3600 + (+tm[2]) * 60 + parseFloat(tm[3]); toast(`장면 바뀌는 곳 찾는 중… ${fmt(tt, false)} / ${fmt(len, false)}`, 4000); }
       }
     });
     pr.on('close', resolve); pr.on('error', () => resolve(-1));
   });
   sceneBusy = false;
-  if (code !== 0) { toast('장면을 찾지 못했어요'); return; }
+  let txt = ''; try { txt = fs.readFileSync(path.join(tmp, 'scores.txt'), 'utf8'); } catch { }
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { }
+  if (code !== 0 || !txt) { toast('장면을 찾지 못했어요'); return; }
+  const pts = [];
+  for (const blk of txt.split(/(?=frame:\s*\d+)/)) {
+    const pm = blk.match(/pts_time:([\d.]+)/), sm = blk.match(/lavfi\.scene_score=([\d.]+)/);
+    if (pm) { pts.push(+pm[1]); sc.push(sm ? +sm[1] : 0); }
+  }
+  const n = Math.min(sc.length, nFr), win = Math.max(1, Math.round(m.fps || 30)), found = [];
+  for (let i = 1; i < n; i++) {
+    const prev = sc.slice(Math.max(0, i - win), i).sort((a, b) => a - b), base = prev.length ? prev[prev.length >> 1] : 0;
+    if (sc[i] < 0.12 || sc[i] < base * 4 + 0.06) continue;
+    if (sc[i] < sc[i - 1] || (i + 1 < n && sc[i] < sc[i + 1])) continue;          // 이웃 중 가장 높은 칸만
+    if ((back[i] ?? 1) < (diff[i] || 0) * 0.35) continue;                          // 잠깐 바뀌었다 돌아옴 = 번쩍임
+    if (found.length && pts[i] - found[found.length - 1] < 0.25) continue;
+    found.push(pts[i]);
+  }
   // 타임라인 시각으로 바꾸고, 끝자리·너무 붙은 곳은 뺌
   const cuts = [];
-  for (const pt of found.sort((a, b) => a - b)) {
-    const t = c.start + pt / sp;
+  for (const pt of found) {
+    const t = c.start + (pt - c.in) / sp;   // pt = 원본 시각
     if (t < c.start + 0.2 || t > clipEnd(c) - 0.2) continue;
     if (cuts.length && t - cuts[cuts.length - 1] < 0.25) continue;
-    cuts.push(+(Math.round(t * fps()) / fps()).toFixed(4));       // 프레임에 맞춤
+    cuts.push(+(Math.ceil(t * fps() - 1e-4) / fps()).toFixed(4));   // 타임라인 칸에 맞춤 — 올림이라야 새 조각 첫 칸이 새 장면(원본 23.976fps·타임라인 30fps 처럼 다를 때 반올림이면 옛 장면 한 칸이 끼었음)
   }
   if (!cuts.length) { toast('장면이 바뀌는 곳을 찾지 못했어요'); return; }
   const before = snapshot();

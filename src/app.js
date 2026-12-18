@@ -127,7 +127,7 @@ function snapshot() { return JSON.stringify(root); }
 // ── 같은 종류 여러 개 편집: 속성 창은 처음 고른 클립(pid)으로 그리고, 그 클립에서 실제로 바뀐 칸만 나머지에도 똑같이 넣음 ──
 // (글자 내용·시간·자리·키프레임은 클립마다 그대로. 되돌리기는 한 번에 전부)
 let multiCtx = null;   // { pid, ids }
-const commitRoot = commit;
+function commitRoot(b) { commit(b); }   // 그때그때의 commit (control.js 가 손봄 기록으로 감쌈) — 미리 잡아 두면 기록이 빠짐
 const MULTI_SKIP = new Set(['id', 'type', 'text', 'spans', 'start', 'dur', 'in', 'track', 'mediaId', 'name', 'linkId', 'kfs', 'fx', 'autoFit']);
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 const sameV = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -146,7 +146,19 @@ function mergeChange(pv, nv, ov) {
   return clone(nv);
 }
 let multiPrev = { key: null, clip: null };
-function mirrorMulti(beforeJson) {
+// 고른 클립 전부에 cur 의 그 값(경로)을 그대로 — 처음 고른 클립이 이미 그 값이어도 들어가게
+function copyPath(cur, o, path) {
+  let a = cur, b = o;
+  for (let i = 0; i < path.length - 1; i++) {
+    const k = path[i];
+    if (!isObj(a[k])) { if (a[k] === undefined) delete b[k]; else b[k] = clone(a[k]); return; }
+    if (!isObj(b[k])) return;   // 다른 클립엔 그 묶음(예: 테두리)이 꺼져 있으면 그대로 둠
+    a = a[k]; b = b[k];
+  }
+  const k = path[path.length - 1];
+  if (a[k] === undefined) delete b[k]; else b[k] = clone(a[k]);
+}
+function mirrorMulti(beforeJson, force = []) {
   if (!multiCtx || !beforeJson) return;
   if (multiPrev.key !== beforeJson) { let r; try { r = JSON.parse(beforeJson); } catch { return; } multiPrev = { key: beforeJson, clip: findDeep(r.clips, multiCtx.pid) }; }
   const prev = multiPrev.clip, cur = clipById(multiCtx.pid); if (!prev || !cur) return;
@@ -157,6 +169,10 @@ function mirrorMulti(beforeJson) {
       if (k === 'speed') { if ((o.speed || 1) !== (cur.speed || 1)) changeLenWithRipple(o, () => setSpeed(o, cur.speed || 1), true); continue; }
       const v = mergeChange(prev[k], cur[k], o[k]); if (v === undefined) delete o[k]; else o[k] = v;
     }
+  }
+  for (const path of force) for (const o of others) {
+    if (path[0] === 'speed') { if ((o.speed || 1) !== (cur.speed || 1)) changeLenWithRipple(o, () => setSpeed(o, cur.speed || 1), true); continue; }
+    copyPath(cur, o, path);
   }
 }
 // 고른 클립들의 값이 서로 다르면 칸을 비우고 「여러 값」
@@ -3271,7 +3287,12 @@ function alignClip(c, how) {
 function defaultScale(c) { const m = mediaById(c.mediaId); return c.type === 'video' && m && m.w ? coverScale(m) : 1; }
 
 function bindInspector(c) {
-  const commit = (b) => { mirrorMulti(b); commitRoot(b); };   // 여러 개 고른 경우 바꾼 칸을 나머지에도
+  // 여러 개 고른 경우: 바뀐 칸 + 직접 고른 칸(force)을 나머지에도. 직접 고른 칸은 처음 고른 클립이 이미 그 값이어도 들어감
+  let forced = [];
+  const force = (...paths) => { if (multiCtx) forced.push(...paths); };
+  const commit = (b) => { mirrorMulti(b, forced); forced = []; commitRoot(b); };
+  const kPath = (k) => k === 'strokeW' ? ['stroke', 'w'] : k.startsWith('ef_') ? ['eff', k.slice(3)] : k.startsWith('crop') ? ['crop'] : k.startsWith('mask') ? null
+    : GROUP_OF[k] ? (kfList(c, GROUP_OF[k]).length ? null : [k]) : [k];   // 키프레임이 있는 값은 클립마다 따로
   { const mv = document.querySelector('#iMoveAll'); if (mv) mv.onclick = () => { const on = localStorage.getItem('moveAllKf') !== '1'; localStorage.setItem('moveAllKf', on ? '1' : '0'); mv.querySelector('.ksw').classList.toggle('on', on); toast(on ? '끌면 위치 키프레임이 모두 함께 옮겨져요' : '끌면 재생 위치의 키프레임만 바뀌어요'); }; }
   let before = null;
   const begin = () => { if (!before) before = snapshot(); };
@@ -3293,7 +3314,7 @@ function bindInspector(c) {
     }
     else c[k] = mv;
     if (k === 'fadeIn' || k === 'fadeOut') c[k] = clamp(mv, 0, c.dur / 2);
-    if (multiCtx && before) mirrorMulti(before);   // 슬라이더를 끄는 동안에도 나머지 클립이 같이 바뀜
+    if (multiCtx && before) { const kp = kPath(k); mirrorMulti(before, kp ? [kp] : []); if (kp) force(kp); }   // 끄는 동안에도 나머지가 같이, 놓을 때도 확실히
     requestDraw();
   };
   const sync = (k, mv, except) => insp.querySelectorAll(`[data-k="${k}"]`).forEach(o => { if (o !== except) { o.value = o.type === 'range' ? +P[k].v(mv) : fmtV(k, mv); if (o.type === 'range') paintRange(o); } });
@@ -3391,10 +3412,13 @@ function bindInspector(c) {
       const s0 = ta.selectionStart, e0 = ta.selectionEnd, b = snapshot(), spans0 = clone(c.spans || []), col0 = c.color;
       openColorPicker(e.currentTarget, (c.color || '#ffffff'), {
         input: (col) => { c.spans = clone(spans0); c.color = col0; paintTextColor(c, s0, e0, ta.value.length, col); requestDraw(); },
-        done: (changed) => { if (changed) { commit(b); renderInspector(); } }
+        done: (changed) => { if (changed) { if (s0 === e0) force(['color'], ['spans']); commit(b); renderInspector(); } }   // 여러 개면 글 칸이 잠겨 늘 전체 색
       });
     };
-    q('#iFont').onclick = (e) => { const btn = e.currentTarget; openFontPicker(btn, JSON.parse(btn.dataset.fonts), c.font, async (f) => { const b = snapshot(); c.font = f; await ensureFont(f); commit(b); renderInspector(); requestDraw(); }); };
+    q('#iFont').onclick = (e) => {
+      const btn = e.currentTarget, mixedF = multiCtx && selClips().some(x => x.font !== c.font);
+      openFontPicker(btn, JSON.parse(btn.dataset.fonts), mixedF ? null : c.font, async (f) => { const b = snapshot(); c.font = f; force(['font']); await ensureFont(f); commit(b); renderInspector(); requestDraw(); });
+    };
     q('#iFontAdd').onclick = async () => { const got = await pickFonts(); if (!got.length) return; const b = snapshot(); for (const x of selClips().filter(x => x.type === 'text')) x.font = got[0]; commit(b); renderInspector(); requestDraw(); };
     act('#iItalic', () => c.italic = !c.italic);
     act('#iUnder', () => { if (c.underline) delete c.underline; else c.underline = { w: 0.04, gap: 0.64 }; });
@@ -3404,18 +3428,18 @@ function bindInspector(c) {
     q('#iFxBang').onclick = () => applyTextFx(fxList(), { pop: true, bang: true });
     q('#iFxOff').onclick = () => removeTextFx(fxList());
     q('#iFitW').onchange = (e) => { const b = snapshot(); if (e.target.checked) { c.fitWidth = 0.95; fitTextWidth(c); } else delete c.fitWidth; commit(b); renderInspector(); requestDraw(); };
-    act('[data-al]', (el) => c.align = el.dataset.al);
-    const sc = q('#iStrokeC'); if (sc) sc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.stroke.color || '#000000', { input: (col) => { c.stroke.color = col; requestDraw(); }, done: (ch) => { if (ch) { commit(b); renderInspector(); } } }); };
-    const t2 = q('#iT2Color'); if (t2) t2.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.tone2.color || '#ffffff', { input: (col) => { c.tone2.color = col; requestDraw(); }, done: (ch) => { if (ch) { commit(b); renderInspector(); } } }); };
+    act('[data-al]', (el) => { c.align = el.dataset.al; force(['align']); });
+    const sc = q('#iStrokeC'); if (sc) sc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.stroke.color || '#000000', { input: (col) => { c.stroke.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['stroke', 'color']); commit(b); renderInspector(); } } }); };
+    const t2 = q('#iT2Color'); if (t2) t2.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.tone2.color || '#ffffff', { input: (col) => { c.tone2.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['tone2', 'color']); commit(b); renderInspector(); } } }); };
     for (const [sel, key, num] of [['#iT2Side', 'side', false], ['#iT2Line', 'line', true], ['#iT2Feather', 'feather', true]]) {
       const el = q(sel); if (!el) continue; let b0 = null;
       el.addEventListener('input', () => { if (!b0) b0 = snapshot(); c.tone2[key] = num ? +el.value : el.value; requestDraw(); });
-      el.addEventListener('change', () => { if (!b0) b0 = snapshot(); c.tone2[key] = num ? +el.value : el.value; commit(b0); b0 = null; requestDraw(); });
+      el.addEventListener('change', () => { if (!b0) b0 = snapshot(); c.tone2[key] = num ? +el.value : el.value; force(['tone2', key]); commit(b0); b0 = null; requestDraw(); });
     }
   }
   // 속도
   const spr = q('#iSpeedR'), spi = q('#iSpeed'), dui = q('#iDur');
-  const applySpeed = (s) => { const b = snapshot(); changeLenWithRipple(c, () => setSpeed(c, clamp(s, SPEED_MIN, SPEED_MAX))); commit(b); renderInspector(); renderTimeline(); requestDraw(); };
+  const applySpeed = (s) => { const b = snapshot(); changeLenWithRipple(c, () => setSpeed(c, clamp(s, SPEED_MIN, SPEED_MAX))); force(['speed']); commit(b); renderInspector(); renderTimeline(); requestDraw(); };
   if (spr) {
     spr.oninput = () => { spi.value = posToSp(+spr.value).toFixed(2); };
     spr.onchange = () => applySpeed(posToSp(+spr.value));

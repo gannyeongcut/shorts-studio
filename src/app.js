@@ -510,7 +510,9 @@ function paintLane(cv, c, laneH) {
     const st = stripOf(m);
     if (st) {
       const th = cv.height, tw = th * 96 / 54;
-      for (let x = 0; x < W; x += tw) { const idx = clamp(Math.floor(srcAt(x + tw / 2) / st.iv), 0, st.count - 1); g.drawImage(st.img, (idx % st.cols) * 96, Math.floor(idx / st.cols) * 54, 96, 54, x, 0, tw, th); }
+      // 칸 자리를 원본 시각에 맞춤 — 앞을 늘리거나 줄여도 그림이 제자리에 있고 가장자리만 움직임 (전엔 클립 왼쪽 끝 기준이라 칸이 통째로 밀렸음)
+      const x0 = -(((src0 / sp) * pps * k) % tw);
+      for (let x = x0; x < W; x += tw) { const idx = clamp(Math.floor(srcAt(x + tw / 2) / st.iv), 0, st.count - 1); g.drawImage(st.img, (idx % st.cols) * 96, Math.floor(idx / st.cols) * 54, 96, 54, x, 0, tw, th); }
     } else if (m.thumb) { const im = imageCache.get('thumb:' + m.id) || (() => { const i = new Image(); i.onload = redrawTimelineSoon; i.src = m.thumb; imageCache.set('thumb:' + m.id, i); return i; })(); if (im.complete && im.naturalWidth) { const th = cv.height, tw = th * 16 / 9; for (let x = 0; x < W; x += tw) g.drawImage(im, x, 0, tw, th); } }
   }
   if (c.type === 'audio') {
@@ -1773,6 +1775,7 @@ function clipEl(c) {
     const cv = document.createElement('canvas'); cv.className = 'lane';
     const tr = trackById(c.track), laneH = (tr ? rowH(tr) : 56) - 4 - 2 - (c.type === 'audio' ? 0 : 14);
     try { paintLane(cv, c, laneH); } catch (e) { console.warn(e); }
+    cv.dataset.lk = c.dur + '|' + (c.in || 0) + '|' + (c.speed || 1) + '|' + pps;
     d.insertBefore(cv, d.firstChild);
   }
   if (selection.includes(c.id)) {   // 캡컷처럼 고른 클립에만, 너무 촘촘하면 건너뜀
@@ -2040,7 +2043,12 @@ function renderTimelineFast() {
     const tid = row.dataset.track;
     const cs = visClipsOn(tid), want = cs.map(c => c.id).join();
     if (row.dataset.ids !== want) { row.dataset.ids = want; row.innerHTML = ''; for (const c of cs) row.appendChild(clipEl(c)); continue; }
-    [...row.children].forEach((el, i) => { const c = cs[i]; if (!c) return; el.style.left = c.start * pps + 'px'; el.style.width = Math.max(4, c.dur * pps) + 'px'; const s = el.querySelector('.sub'); if (s) s.textContent = clipSub(c) + fmt(c.dur); });
+    [...row.children].forEach((el, i) => {
+      const c = cs[i]; if (!c) return; el.style.left = c.start * pps + 'px'; el.style.width = Math.max(4, c.dur * pps) + 'px'; const s = el.querySelector('.sub'); if (s) s.textContent = clipSub(c) + fmt(c.dur);
+      // 끄는 중에 길이·시작 자리·속도가 바뀌면 그림·파형을 다시 그림 — 안 하면 옛 그림이 늘어나 보였음
+      const cv = el.querySelector('canvas.lane'), lk = c.dur + '|' + (c.in || 0) + '|' + (c.speed || 1) + '|' + pps;
+      if (cv && cv.dataset.lk !== lk) { cv.dataset.lk = lk; try { paintLane(cv, c, cv.height); } catch { } }
+    });
   }
 }
 // 재생선이 올라간 키프레임 마름모만 채워 보이기

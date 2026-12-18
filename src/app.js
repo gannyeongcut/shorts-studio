@@ -60,9 +60,14 @@ const SETTINGS_DEF = {
 const setting = (k) => { const v = parseFloat(localStorage.getItem('set.' + k)); return isFinite(v) ? v : SETTINGS_DEF[k].def; };
 const zoomStep = () => 1 + setting('zoomSens') / 100;
 // 확대 막대는 로그 눈금: 0.3px/초(긴 영상 전체) ~ 1200px/초(프레임 단위)
-// 확대 범위 = 캡컷과 같게 (2026-12-18): 최소 = 화면에 100초쯤, 최대 = 1프레임에 약 113px. 막대 양끝이 곧 이 두 값
+// 확대 범위 = 캡컷과 같게 (2026-12-18): 최대 = 1프레임에 약 113px.
+// 최소 = 프로젝트 전체가 타임라인 폭의 1/4 에 들어오는 크기 — 길이마다 달라짐 (캡컷 캡처 55초~24분 모두 끝이 같은 자리). 막대 양끝이 곧 이 두 값
 const ZMAX = 3400;
-const zmin = () => Math.max(0.3, (document.getElementById('tlScroll').clientWidth || 1200) / 100);
+const zmin = () => {
+  const w = document.getElementById('tlScroll').clientWidth || 1200;
+  const d = Math.max(1, (typeof project !== 'undefined' && project) ? R.projectDuration(project) : 60);
+  return clamp(w * 0.25 / d, 0.02, ZMAX / 2);
+};
 const zToPps = (v) => zmin() * Math.pow(ZMAX / zmin(), v / 1000);
 const ppsToZ = (p) => clamp(Math.log(p / zmin()) / Math.log(ZMAX / zmin()) * 1000, 0, 1000);
 const undoStack = [], redoStack = [];
@@ -2434,7 +2439,7 @@ const WHEEL_STEPS = 3;   // 휠 한 칸에 움직이는 단계 수 (캡컷 녹�
 const ZOOM_LEVELS = (() => {
   const A = 59.87, up = [], down = [];
   for (let p = A, k = 1; p <= ZMAX * 1.01; ) { const top = A * Math.pow(2.5, k); p += 2.44 * Math.pow(2.5, k); if (p > top + 1e-9) k++; up.push(p); }
-  for (let p = A, k = 0; p >= 0.25; ) { down.push(p); const bot = A * Math.pow(2.5, k - 1); p -= 2.44 * Math.pow(2.5, k); if (p < bot - 1e-9) k--; }
+  for (let p = A, k = 0; p >= 0.015; ) { down.push(p); const bot = A * Math.pow(2.5, k - 1); p -= 2.44 * Math.pow(2.5, k); if (p < bot - 1e-9) k--; }
   return down.reverse().concat(up);
 })();
 function zoomLevelStep(p, dir) {
@@ -2452,8 +2457,10 @@ function applyWheelZoom() {
   const dur = Math.max(R.projectDuration(project), 60);
   tlInner.style.width = (dur + 20) * pps + (tlScroll.clientWidth || 1200) + 'px';
   // 마우스 아래 시각(wheelZoom.t)은 굴리는 동안 고정 — 실제 스크롤 값(0.5px 반올림)에서 다시 재면 오차가 쌓여 조금씩 밀림
-  // 줄여서 끝(영상+20초)까지 한 화면에 다 들어오면 0초를 왼쪽 끝에 붙임 (캡컷처럼) — 안 그러면 앞쪽이 잘린 채 남음
-  tlScroll.scrollLeft = (dur + 20) * pps <= tlScroll.clientWidth ? 0 : wheelZoom.t * pps - wheelZoom.x;
+  // 가장 축소에 닿거나 끝(영상+20초)까지 한 화면에 다 들어오면, 어디를 보고 있었든 0초를 왼쪽 끝에 붙임 (캡컷처럼).
+  // 그 뒤 다시 키울 땐 이 화면에서 마우스 아래 시각을 기준으로
+  if (pps <= zmin() * (1 + 1e-6) || (dur + 20) * pps <= tlScroll.clientWidth) { tlScroll.scrollLeft = 0; wheelZoom.t = wheelZoom.x / pps; }
+  else tlScroll.scrollLeft = wheelZoom.t * pps - wheelZoom.x;
   renderRuler(dur); renderTimelineFast(); updatePlayheadUI();
   if (wheelZoom.steps) { wheelZoom.raf = requestAnimationFrame(applyWheelZoom); return; }
   clearTimeout(wheelZoom.done);

@@ -55,12 +55,12 @@ const SETTINGS_DEF = {
   nudge1: { label: 'Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 1, unit: 'px', help: '영상·자막을 고르고 Alt+방향키를 누를 때 움직이는 픽셀 (1080×1920 기준)' },
   nudge5: { label: 'Ctrl + Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 5, unit: 'px', help: 'Ctrl·Alt를 누른 채 ↑↓ (← →는 클립 맨 앞·끝으로 재생선)' },
   nudge10: { label: 'Shift + Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 10, unit: 'px', help: 'Shift·Alt를 누른 채 방향키' },
-  zoomSens: { label: 'Ctrl+휠 확대 민감도', min: 5, max: 100, step: 1, def: 12, unit: '%', help: '휠 한 칸에 컷 길이가 몇 % 늘어나거나 줄어드나 (기본 12%)' }
+  zoomSens: { label: '확대 버튼 민감도', min: 5, max: 100, step: 1, def: 25, unit: '%', help: '확대·축소 버튼 한 번에 컷 길이가 몇 % 늘어나거나 줄어드나 (기본 25%). 휠 확대는 캡컷처럼 정해진 단계로 움직여요' }
 };
 const setting = (k) => { const v = parseFloat(localStorage.getItem('set.' + k)); return isFinite(v) ? v : SETTINGS_DEF[k].def; };
 const zoomStep = () => 1 + setting('zoomSens') / 100;
 // 확대 막대는 로그 눈금: 0.3px/초(긴 영상 전체) ~ 1200px/초(프레임 단위)
-const ZMIN = 0.3, ZMAX = 1200;
+const ZMIN = 0.3, ZMAX = 3400;   // 최대 = 1프레임에 약 113px (캡컷 최대 확대와 같게, 2026-12-18)
 const zToPps = (v) => ZMIN * Math.pow(ZMAX / ZMIN, v / 1000);
 const ppsToZ = (p) => Math.log(p / ZMIN) / Math.log(ZMAX / ZMIN) * 1000;
 const undoStack = [], redoStack = [];
@@ -2421,29 +2421,38 @@ tlScroll.addEventListener('scroll', () => {
   const w = tlScroll.clientWidth || 1600, va = tlScroll.scrollLeft / pps, vb = (tlScroll.scrollLeft + w) / pps, pad = w * 0.25 / pps;
   if (!rulerRange || rulerRange[2] !== pps || (va < rulerRange[0] + pad && rulerRange[0] > 0) || vb > rulerRange[1] - pad) { renderRuler(); renderTimelineFast(); }
 });
-// 휠 확대: 목표 크기로 몇 프레임에 걸쳐 부드럽게 따라감. 도는 동안엔 클립 위치·폭만 옮기고(썸네일·파형은 늘려서 보여 줌),
-// 멈추면 한 번만 새로 그림 — 매번 다 다시 그리면 깜빡이고 끊김
-const wheelZoom = { target: 0, x: 0, raf: 0, done: 0 };
+// 휠 확대 — 캡컷과 같은 단계식 (2026-12-18 캡컷 화면 녹화를 프레임마다 재서 맞춤):
+//  · 단계 간격은 초당 px 로 일정한 덧셈. 25~62px/초 구간은 2.44씩, 62~155 구간은 6.1씩 — 구간마다 2.5배
+//  · 휠 신호가 조금씩 쌓여 한 칸(델타 33)이 되면 한 단계. 밀린 단계는 한 프레임에 하나씩 바로 바꿈(여운 없음)
+//  · 도는 동안엔 클립 위치·폭만 옮기고(썸네일·파형은 늘려서 보여 줌), 멈추면 한 번만 새로 그림
+const wheelZoom = { acc: 0, steps: 0, x: 0, raf: 0, done: 0 };
+function zoomLevelStep(p, dir) {
+  const band = (q) => Math.floor(Math.log(q / 25) / Math.log(2.5) + 1e-9);
+  const k = band(dir > 0 ? p : p - 1e-6);               // 줄일 땐 아래 구간 간격으로 (경계에서 같은 값으로 돌아오게)
+  // 휠로 줄이는 건 화면에 100초쯤 보일 때까지 (캡컷 최소 축소와 같게). 그보다 이미 작으면 더 줄이지 않음
+  const lo = Math.min(p, Math.max(ZMIN, (tlScroll.clientWidth || 1200) / 100));
+  return clamp(p + dir * 2.44 * Math.pow(2.5, k), lo, ZMAX);
+}
 function applyWheelZoom() {
   wheelZoom.raf = 0;
-  const left = Math.log(wheelZoom.target / pps);
-  const next = Math.abs(left) < 0.004 ? wheelZoom.target : pps * Math.exp(left * 0.3);   // 남은 거리의 30%씩
+  if (!wheelZoom.steps) return;
+  const dir = Math.sign(wheelZoom.steps); wheelZoom.steps -= dir;
   const tAt = (wheelZoom.x + tlScroll.scrollLeft) / pps;
-  pps = next; $('#tZoom').value = ppsToZ(pps);
+  pps = zoomLevelStep(pps, dir); $('#tZoom').value = ppsToZ(pps);
   const dur = Math.max(R.projectDuration(project), 60);
   tlInner.style.width = (dur + 20) * pps + (tlScroll.clientWidth || 1200) + 'px';
   tlScroll.scrollLeft = tAt * pps - wheelZoom.x;
   renderRuler(dur); renderTimelineFast(); updatePlayheadUI();
-  if (pps !== wheelZoom.target) { wheelZoom.raf = requestAnimationFrame(applyWheelZoom); return; }
+  if (wheelZoom.steps) { wheelZoom.raf = requestAnimationFrame(applyWheelZoom); return; }
   clearTimeout(wheelZoom.done);
   wheelZoom.done = setTimeout(() => { const sl = tlScroll.scrollLeft; renderTimeline(); tlScroll.scrollLeft = sl; }, 120);
 }
 tlScroll.addEventListener('wheel', (e) => {
   if (e.ctrlKey || e.metaKey) {   // 맥은 Command+휠 (트랙패드 벌리기는 ctrlKey 로 옴)
     e.preventDefault();
-    // 휠 한 칸에 약 12% (터치패드처럼 잘게 오면 그만큼 잘게)
-    if (!wheelZoom.raf) wheelZoom.target = pps;
-    wheelZoom.target = clamp(wheelZoom.target * Math.pow(zoomStep(), -clamp(e.deltaY, -300, 300) / 100), ZMIN, ZMAX);
+    if (Math.sign(e.deltaY) === Math.sign(wheelZoom.steps)) { wheelZoom.steps = 0; wheelZoom.acc = 0; }   // 방향을 바꾸면 밀린 단계는 버림
+    wheelZoom.acc -= clamp(e.deltaY, -300, 300);
+    const n = Math.trunc(wheelZoom.acc / 33); wheelZoom.acc -= n * 33; wheelZoom.steps += n;
     wheelZoom.x = e.clientX - tlScroll.getBoundingClientRect().left;
     clearTimeout(wheelZoom.done);
     if (!wheelZoom.raf) wheelZoom.raf = requestAnimationFrame(applyWheelZoom);

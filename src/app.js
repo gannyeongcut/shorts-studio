@@ -2729,6 +2729,7 @@ function changeLenWithRipple(c, fn, quiet) {
 }
 function setSpeed(c, sp) {
   sp = clamp(+sp || 1, 0.1, 10);
+  delete c.gsBase; delete c.gsMul;   // 따로 바꾼 배속 = 새 기준 (그룹 배속 칸은 1× 부터)
   const old = c.speed || 1;
   const srcLen = c.dur * old;
   let nd = srcLen / sp;
@@ -2741,8 +2742,12 @@ function setSpeed(c, sp) {
 // 여러 클립 한 번에 배속 (2026-12-18): 고른 영상·소리 클립의 「지금 배속」에 k를 곱함(0.8배 컷에 1.2 → 0.96배) — 컷마다 원본 구간은 그대로, 길이만 모두 1/k.
 // 줄어든(늘어난) 만큼 뒤쪽 클립을 모든 줄에서 당김(밂). 함께 막는 것: 고른 영상에서 떼어 낸 원본 소리(같은 원본·같은 시작)도 같이 배속,
 // 컷 경계는 프레임에 맞춤, 걸친 자막은 같은 비율, 템플릿(사전 설정)은 줄어든 만큼 뒤에서 자름, 나레이션 겹침·배속 한계는 알림. 잠긴 줄은 그대로, 실행 취소 한 번
-function speedMany(k) {
-  k = +k; if (!(k > 0)) return;
+// (2026-12-18 바꿈) 숫자는 「기준 배속 × 숫자」 — 기준 = 그룹 배속을 처음 걸 때의 배속(c.gsBase). 1.2 다음 1.1 은 1.32 가 아니라 1.1, 1 이면 처음 그대로.
+// 기준 길이는 저장하지 않고 늘 「지금 원본 구간 ÷ 기준 배속」으로 셈 → 배속 뒤에 끝을 자르거나 늘려도 맞음. 컷 길이는 기준에서 바로 프레임에 맞춰 계산해 오가도 안 어긋남.
+// 클립 하나 배속을 따로 바꾸면(setSpeed) 기준이 지워짐 = 그 값이 새 기준.
+const gsMul = (c) => c.gsBase ? (c.gsMul || 1) : 1;   // 건 숫자를 그대로 기억 (프레임에 맞추느라 배속이 아주 조금 달라져도 같은 숫자로 보이게)
+function speedMany(m) {
+  m = +m; if (!(m > 0)) return;
   const F = frame(), total0 = R.projectDuration(project);
   const tpl = (c) => isTemplateClip(c, total0) || (trackById(c.track) || {}).name === '템플릿';
   const contentEnd0 = Math.max(0, ...project.clips.filter(c => !tpl(c)).map(clipEnd));
@@ -2753,12 +2758,28 @@ function speedMany(k) {
   const linked = project.clips.filter(a => a.type === 'audio' && !picked0.has(a.id) && !isLocked(a) && vids.some(v => v.mediaId === a.mediaId && Math.abs(a.start - v.start) < 0.05 && Math.abs((a.in || 0) - (v.in || 0)) < 0.05));
   cs = [...cs, ...linked].sort((a, b) => a.start - b.start);
   const before = snapshot();
-  // 클립마다 새 배속(한계 안), 그 비율로 시간 구간을 늘이고 줄임 — 겹친 클립은 한 구간, 비율은 가장 긴 클립 것
-  const nsp = new Map(); let capped = 0;
-  for (const c of cs) { const o = c.speed || 1, n = clamp(o * k, SPEED_MIN, SPEED_MAX); if (Math.abs(n - o * k) > 1e-6) capped++; nsp.set(c.id, n); }
-  const segs = [];
+  // 기준 맞추기: 컷(영상) 쪽에 걸린 배수(가장 많은 것)를 기준 배수로 — 다른 배수의 클립(예: 처음 고른 나레이션)은 그 배수가 걸려 있던 것으로 봄. 그래야 둘이 같은 방향으로 움직임
+  const ref = cs.filter(c => c.type === 'video').length ? cs.filter(c => c.type === 'video') : cs;
+  const cnt = new Map(); for (const c of ref) { const q = +gsMul(c).toFixed(3); cnt.set(q, (cnt.get(q) || 0) + 1); }
+  const M = [...cnt.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  let rebased = 0;
+  for (const c of cs) { const q = gsMul(c); if (!c.gsBase || Math.abs(q - M) > 1e-3) { if (Math.abs(q - M) > 1e-3) rebased++; c.gsBase = (c.speed || 1) / M; c.gsMul = M; } }
+  // 나레이션 등이 고르지 않은 컷에 걸쳐 있으면 그 컷은 그대로라 말 끝이 어긋남 → 알림만
+  const baseTr = R.baseVideoTrack(project), pickedIds = new Set(cs.map(c => c.id));
+  const straddle = baseTr ? cs.filter(c => c.type === 'audio' && c.track !== baseTr.id && project.clips.some(v => v.track === baseTr.id && !pickedIds.has(v.id) && v.start < clipEnd(c) - 0.02 && clipEnd(v) > c.start + 0.02)).length : 0;
+  // 클립마다 새 배속(한계 안)과 새 길이(기준 길이 ÷ 숫자, 프레임에 맞춤). 그 비율로 시간 구간을 늘이고 줄임 — 겹친 클립은 한 구간, 비율은 가장 긴 클립 것
+  const nsp = new Map(), ndur = new Map(); let capped = 0;
   for (const c of cs) {
-    const r = (c.speed || 1) / nsp.get(c.id), a = c.start, b = clipEnd(c), last = segs[segs.length - 1];
+    const want = c.gsBase * m, n = clamp(want, SPEED_MIN, SPEED_MAX); if (Math.abs(n - want) > 1e-6) capped++; nsp.set(c.id, n);
+    ndur.set(c.id, Math.max(F, Math.round(c.dur * (c.speed || 1) / n / F) * F));
+  }
+  // 시간 구간은 컷(맨 아래 영상 줄의 고른 영상)으로만 정함 — 떼어 낸 소리·나레이션은 그 구간을 따라감(두 컷에 걸친 소리가 구간을 합쳐 버리지 않게)
+  let segSrc = cs.filter(c => c.type === 'video' && baseTr && c.track === baseTr.id);
+  if (!segSrc.length) segSrc = cs.filter(c => c.type === 'video');
+  if (!segSrc.length) segSrc = cs;
+  const segs = [];
+  for (const c of segSrc) {
+    const r = ndur.get(c.id) / c.dur, a = c.start, b = clipEnd(c), last = segs[segs.length - 1];
     if (last && a < last.b - 1e-6) { if (b - a > last.len) { last.r = r; last.len = b - a; } last.b = Math.max(last.b, b); }
     else segs.push({ a, b, r, len: b - a });
   }
@@ -2780,6 +2801,7 @@ function speedMany(k) {
       const src = c.dur * (c.speed || 1);
       c.start = snapF(warp(s0)); const ne = Math.max(c.start + F, snapF(warp(e0)));
       c.dur = ne - c.start; c.speed = +(src / c.dur).toFixed(6);    // 프레임에 맞춘 길이로 배속을 아주 조금 고침
+      c.gsMul = m;
       if (c.kfs) { const ratio = c.dur / (e0 - s0); c.kfs = mapKfs(c.kfs, t => t * ratio); }
     } else if (tpl(c)) {
       c.start = warp(s0); if (e0 >= contentEnd0 - 0.05) c._tplEnd = true;   // 끝까지 덮던 템플릿 — 아래에서 새 내용 끝에 맞춰 자름
@@ -2794,7 +2816,11 @@ function speedMany(k) {
   // 템플릿(사전 설정)은 뒤에서 잘라 새 내용 끝(템플릿 뺀 클립 중 가장 늦게 끝나는 것)에 맞춤 — 앞은 그대로.
   // 전엔 「줄어든 만큼」만 잘라서, 원래 내용보다 길게 덮여 있던 꼬리(빈 영상 창)가 그대로 남았음
   const contentEnd1 = Math.max(0, ...project.clips.filter(c => !tpl(c) && !c._tplEnd).map(clipEnd));
-  for (const c of project.clips) if (c._tplEnd) { delete c._tplEnd; c.dur = Math.max(F, contentEnd1 - c.start); }
+  for (const c of project.clips) if (c._tplEnd) {
+    delete c._tplEnd; c.dur = Math.max(F, contentEnd1 - c.start);   // 줄면 자르고, 늘면(되돌릴 때) 다시 늘림
+    if (c.type === 'compound') { const innerEnd = c.dur + (c.in || 0); for (const x of c.clips) if (x.start < 1e-4 && x.type !== 'audio') x.dur = Math.max(x.dur, innerEnd); c.dur = Math.min(c.dur, R.innerDuration(c) - (c.in || 0)); }
+    else if (c.type === 'video' || c.type === 'audio') c.dur = Math.min(c.dur, maxDur(c));
+  }
   // 나레이션 겹침 — 나레이션은 빨라지지 않고 자리만 당겨져서 서로 닿을 수 있음
   const narr = project.clips.filter(c => c.type === 'audio' && /나레이션/.test((trackById(c.track) || {}).name || '')).sort((a, b) => a.start - b.start);
   let over = 0; for (let i = 1; i < narr.length; i++) if (narr[i].start < clipEnd(narr[i - 1]) - 0.02) over++;
@@ -2802,9 +2828,9 @@ function speedMany(k) {
   const tailOver = contentEnd1 - visEnd;   // 빨라진 영상보다 나레이션·소리가 길게 남음 → 그동안 영상 창이 빔
   commit(before); renderTimeline(); renderInspector(); requestDraw();
   const d = R.projectDuration(project) - total0;
-  const extra = [tailOver > 0.05 ? `⚠ 마지막 컷 뒤로 소리·자막이 ${tailOver.toFixed(2)}초 남음(템플릿은 거기까지)` : '', linked.length ? `떼어 낸 소리 ${linked.length}개도 같이` : '', capped ? `${capped}개는 배속 한계(${SPEED_MIN}~${SPEED_MAX})에 걸림` : '', over ? `⚠ 나레이션 ${over}곳 겹침` : ''].filter(Boolean).join(' · ');
-  toast(`${cs.length}개 클립 배속 ×${+k.toFixed(3)} · 전체 ${Math.abs(d).toFixed(2)}초 ${d <= 0 ? '짧아짐' : '길어짐'}${extra ? ' · ' + extra : ''}`, extra ? 6000 : 3000);
-  return { n: cs.length, linked: linked.length, capped, over, delta: d };
+  const extra = [tailOver > 0.05 ? `⚠ 마지막 컷 뒤로 소리·자막이 ${tailOver.toFixed(2)}초 남음(템플릿은 거기까지)` : '', linked.length ? `떼어 낸 소리 ${linked.length}개도 같이` : '', rebased ? `${rebased}개는 기준을 컷에 맞춤` : '', capped ? `${capped}개는 배속 한계(${SPEED_MIN}~${SPEED_MAX})에 걸림` : '', over ? `⚠ 나레이션 ${over}곳 겹침` : '', straddle ? `⚠ 나레이션 ${straddle}개가 고르지 않은 컷에 걸쳐 있어 말 끝이 어긋날 수 있음(그 컷도 같이 고르면 맞음)` : ''].filter(Boolean).join(' · ');
+  toast(`${cs.length}개 클립 배속 기준×${+m.toFixed(3)} · 전체 ${Math.abs(d).toFixed(2)}초 ${d <= 0 ? '짧아짐' : '길어짐'}${extra ? ' · ' + extra : ''}`, extra ? 6000 : 3000);
+  return { n: cs.length, linked: linked.length, capped, over, rebased, straddle, delta: d };
 }
 function matchLength() {
   const cs = selClips();
@@ -3443,13 +3469,14 @@ function projectPane() {
 function multiSpeedSec(cs) {
         const av = cs.filter(c => c.type === 'video' || c.type === 'audio'); if (!av.length) return '';
         const sps = [...new Set(av.map(c => +(c.speed || 1).toFixed(2)))];
-        return sec('mspeed', `배속 (영상·소리 ${av.length}개)`, `<div class="prow"><div class="pl">지금 배속에 곱하기</div><div class="pc"><div class="nbox"><input class="num" id="iMSpeed" value="1"><span class="u">×</span></div></div></div>
-          <div class="prow"><div class="pl">자주 쓰는 배속</div><div class="chips">${speedChipsHtml('msp', null)}</div></div>
-          <div class="mini">지금 배속: ${sps.slice(0, 6).map(x => x + 'x').join(' · ')}${sps.length > 6 ? ' …' : ''}. 각 클립의 지금 배속에 곱해요(0.8배 컷에 1.2 → 0.96배) — 컷 길이가 모두 같은 비율로 줄고, 뒤쪽 클립이 그만큼 당겨지고, 템플릿은 뒤에서 잘려요. 떼어 낸 원본 소리도 같이, 음 높이는 그대로예요.</div>`);
+        const muls = [...new Set(av.map(c => +gsMul(c).toFixed(2)))], one = muls.length === 1 ? muls[0] : null;
+        return sec('mspeed', `배속 (영상·소리 ${av.length}개)`, `<div class="prow"><div class="pl">기준 배속에 곱하기</div><div class="pc"><div class="nbox"><input class="num" id="iMSpeed" value="${one == null ? '' : one}" placeholder="여러 값"><span class="u">×</span></div></div></div>
+          <div class="prow"><div class="pl">자주 쓰는 배속</div><div class="chips">${speedChipsHtml('msp', one)}</div></div>
+          <div class="mini">지금 배속: ${sps.slice(0, 6).map(x => x + 'x').join(' · ')}${sps.length > 6 ? ' …' : ''}. 숫자는 늘 기준(그룹 배속 걸기 전 배속) × 숫자예요 — 0.8배 컷에 1.2 → 0.96배, 다시 1.1 → 0.88배, 1 → 0.8배로 돌아와요. 컷 길이가 같은 비율로 바뀌고 뒤쪽 클립·템플릿 끝이 따라가요. 떼어 낸 원본 소리도 같이, 음 높이는 그대로예요.</div>`);
 }
 function bindMultiSpeed() {
   const mi = $('#iMSpeed'); if (!mi) return;
-  mi.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') mi.blur(); }); mi.addEventListener('focus', () => mi.select()); mi.addEventListener('change', () => { const v = parseFloat(mi.value); if (v > 0 && Math.abs(v - 1) > 1e-6) speedMany(v); else renderInspector(); });
+  mi.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') mi.blur(); }); mi.addEventListener('focus', () => mi.select()); mi.addEventListener('change', () => { const v = parseFloat(mi.value); if (v > 0) speedMany(v); else renderInspector(); });
   bindSpeedChips('msp', speedMany);
 }
 function renderInspector() {

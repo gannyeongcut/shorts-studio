@@ -2422,7 +2422,7 @@ tlScroll.addEventListener('scroll', () => {
   if (!rulerRange || rulerRange[2] !== pps || (va < rulerRange[0] + pad && rulerRange[0] > 0) || vb > rulerRange[1] - pad) { renderRuler(); renderTimelineFast(); }
 });
 tlScroll.addEventListener('wheel', (e) => {
-  if (e.ctrlKey) {
+  if (e.ctrlKey || e.metaKey) {   // 맥은 Command+휠 (트랙패드 벌리기는 ctrlKey 로 옴)
     e.preventDefault();
     const z = $('#tZoom'); const r = tlScroll.getBoundingClientRect();
     const tAt = (e.clientX - r.left + tlScroll.scrollLeft) / pps;

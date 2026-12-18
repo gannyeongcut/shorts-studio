@@ -989,17 +989,20 @@ const player = {
     const m = mediaById(clip.mediaId);
     if (!m) return null;
     const p = resolveMediaPath(m);
-    const vp = readyVideoProxy(m);
+    // 소리 클립(영상에서 떼어 낸 원본 소리 포함)은 <audio> 로 — 전엔 영상 파일이면 <video> 로 열어 1080p 화면까지 한 번 더 풀어서,
+    // 배속 구간에서 밀리고(waiting) 밀린 만큼 다시 찾느라 뚝뚝 끊겼음 (2026-12-18 「1217 하숙2」)
+    const asAudio = clip.type === 'audio';
+    const vp = asAudio ? null : readyVideoProxy(m);
     const ap = vp ? null : readyProxy(m);
-    const key = p + '|' + (vp || '') + '|' + (ap || '');
+    const key = p + '|' + (vp || '') + '|' + (ap || '') + (asAudio ? '|a' : '');
     if (e && e.key !== key) { this.drop(clip.id); e = null; }
     if (!e) { const list = this.pool.get(key); if (list && list.length) { e = list.pop(); this.poolN--; e.wait = true; e.still = null; e.stillAt = null; this.els.set(clip.id, e); return e; } }
     if (!e) {
       const route = (el) => { try { const ac = this.ctx(); const src = ac.createMediaElementSource(el); const g = ac.createGain(); src.connect(g).connect(ac.destination); return g; } catch (err) { console.warn(err); return null; } };
-      const el = document.createElement(m.type === 'audio' ? 'audio' : 'video');
+      const el = document.createElement(asAudio || m.type === 'audio' ? 'audio' : 'video');
       el.preload = 'auto'; el.preservesPitch = true;
-      el.src = fileUrl(vp || (m.type === 'audio' && ap ? ap : p));
-      if (m.type === 'video' && !vp) {
+      el.src = fileUrl(vp || ((asAudio || m.type === 'audio') && ap ? ap : p));
+      if (m.type === 'video' && !vp && !asAudio) {
         // 못 여는 영상이면 미리보기용 사본을 만듦
         el.addEventListener('error', () => { if (el.error && (el.error.code === 3 || el.error.code === 4)) ensureVideoProxy(m); });
         el.addEventListener('loadedmetadata', () => { if (!el.videoWidth) ensureVideoProxy(m); });
@@ -1008,7 +1011,7 @@ const player = {
       el.addEventListener('seeked', () => { const me = [...this.els.values()].find(x => x.el === el); if (me && !this.playing && el.readyState >= 2 && el.videoWidth) { me.wait = false; keepStill(me, el.videoWidth, el.videoHeight); } requestDraw(); });
       el.addEventListener('loadeddata', requestDraw);
       let gain = null, aud = null;
-      if (m.type === 'video' && ap) {
+      if (m.type === 'video' && ap && !asAudio) {
         el.muted = true;                                   // 원본 소리는 못 트니 끄고
         const a = document.createElement('audio');         // 미리듣기용 소리를 따로 틂
         a.preload = 'auto'; a.preservesPitch = true; a.src = fileUrl(ap);
@@ -1065,7 +1068,7 @@ const player = {
           if (el.playbackRate !== rate) el.playbackRate = rate;
           // 미리 맞춰 둔 자리(컷 시작)와 가까우면 다시 찾지 말고 바로 틂 — 다시 찾으면 그만큼 또 기다림
           if (el.paused) { if (Math.abs(el.currentTime - want) > 0.15 && !el.seeking) el.currentTime = want; el.play().catch(() => { }); }
-          else if (Math.abs(el.currentTime - want) > 0.2) el.currentTime = want;
+          else if (Math.abs(el.currentTime - want) > 0.2 && el.readyState >= 3 && !el.seeking) el.currentTime = want;   // 받는 중(멈칫)엔 또 찾지 않음 — 찾으면 또 멈춤
         } else {
           if (!el.paused) el.pause();
           // 재생 중이어도 곧 나올 컷은 시작 자리로 미리 옮겨 둠 (전에는 멈춰 있을 때만 해서 컷이 바뀔 때 기다렸음)

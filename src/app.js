@@ -55,7 +55,7 @@ const SETTINGS_DEF = {
   nudge1: { label: 'Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 1, unit: 'px', help: '영상·자막을 고르고 Alt+방향키를 누를 때 움직이는 픽셀 (1080×1920 기준)' },
   nudge5: { label: 'Ctrl + Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 5, unit: 'px', help: 'Ctrl·Alt를 누른 채 ↑↓ (← →는 클립 맨 앞·끝으로 재생선)' },
   nudge10: { label: 'Shift + Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 10, unit: 'px', help: 'Shift·Alt를 누른 채 방향키' },
-  zoomSens: { label: 'Ctrl+휠 확대 민감도', min: 5, max: 100, step: 1, def: 25, unit: '%', help: '휠 한 칸에 컷 길이가 몇 % 늘어나거나 줄어드나 (기본 25%)' }
+  zoomSens: { label: 'Ctrl+휠 확대 민감도', min: 5, max: 100, step: 1, def: 12, unit: '%', help: '휠 한 칸에 컷 길이가 몇 % 늘어나거나 줄어드나 (기본 12%)' }
 };
 const setting = (k) => { const v = parseFloat(localStorage.getItem('set.' + k)); return isFinite(v) ? v : SETTINGS_DEF[k].def; };
 const zoomStep = () => 1 + setting('zoomSens') / 100;
@@ -2421,15 +2421,32 @@ tlScroll.addEventListener('scroll', () => {
   const w = tlScroll.clientWidth || 1600, va = tlScroll.scrollLeft / pps, vb = (tlScroll.scrollLeft + w) / pps, pad = w * 0.25 / pps;
   if (!rulerRange || rulerRange[2] !== pps || (va < rulerRange[0] + pad && rulerRange[0] > 0) || vb > rulerRange[1] - pad) { renderRuler(); renderTimelineFast(); }
 });
+// 휠 확대: 목표 크기로 몇 프레임에 걸쳐 부드럽게 따라감. 도는 동안엔 클립 위치·폭만 옮기고(썸네일·파형은 늘려서 보여 줌),
+// 멈추면 한 번만 새로 그림 — 매번 다 다시 그리면 깜빡이고 끊김
+const wheelZoom = { target: 0, x: 0, raf: 0, done: 0 };
+function applyWheelZoom() {
+  wheelZoom.raf = 0;
+  const left = Math.log(wheelZoom.target / pps);
+  const next = Math.abs(left) < 0.004 ? wheelZoom.target : pps * Math.exp(left * 0.3);   // 남은 거리의 30%씩
+  const tAt = (wheelZoom.x + tlScroll.scrollLeft) / pps;
+  pps = next; $('#tZoom').value = ppsToZ(pps);
+  const dur = Math.max(R.projectDuration(project), 60);
+  tlInner.style.width = (dur + 20) * pps + (tlScroll.clientWidth || 1200) + 'px';
+  tlScroll.scrollLeft = tAt * pps - wheelZoom.x;
+  renderRuler(dur); renderTimelineFast(); updatePlayheadUI();
+  if (pps !== wheelZoom.target) { wheelZoom.raf = requestAnimationFrame(applyWheelZoom); return; }
+  clearTimeout(wheelZoom.done);
+  wheelZoom.done = setTimeout(() => { const sl = tlScroll.scrollLeft; renderTimeline(); tlScroll.scrollLeft = sl; }, 120);
+}
 tlScroll.addEventListener('wheel', (e) => {
   if (e.ctrlKey || e.metaKey) {   // 맥은 Command+휠 (트랙패드 벌리기는 ctrlKey 로 옴)
     e.preventDefault();
-    const z = $('#tZoom'); const r = tlScroll.getBoundingClientRect();
-    const tAt = (e.clientX - r.left + tlScroll.scrollLeft) / pps;
-    // 휠 한 칸에 약 1.6배 (터치패드처럼 잘게 오면 그만큼 잘게)
-    const f = Math.pow(zoomStep(), -clamp(e.deltaY, -300, 300) / 100);
-    pps = clamp(pps * f, ZMIN, ZMAX); z.value = ppsToZ(pps); renderTimeline();
-    tlScroll.scrollLeft = tAt * pps - (e.clientX - r.left);
+    // 휠 한 칸에 약 12% (터치패드처럼 잘게 오면 그만큼 잘게)
+    if (!wheelZoom.raf) wheelZoom.target = pps;
+    wheelZoom.target = clamp(wheelZoom.target * Math.pow(zoomStep(), -clamp(e.deltaY, -300, 300) / 100), ZMIN, ZMAX);
+    wheelZoom.x = e.clientX - tlScroll.getBoundingClientRect().left;
+    clearTimeout(wheelZoom.done);
+    if (!wheelZoom.raf) wheelZoom.raf = requestAnimationFrame(applyWheelZoom);
   } else if (!e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX) && tlScroll.scrollHeight <= tlScroll.clientHeight + 2) {
     e.preventDefault(); tlScroll.scrollLeft += e.deltaY;
   }

@@ -3078,13 +3078,20 @@ function compoundCount() {
   const walk = (cs) => { for (const c of cs) if (c.type === 'compound') { n++; walk(c.clips); } };
   walk(root.clips); return n;
 }
+// 들어갈 때 바깥 타임라인 화면(스크롤·확대)을 기억했다가 나올 때 되돌림 — 나와서 편집하던 복합 클립을 다시 찾지 않게
+const scopeView = new Map();
 function enterCompound(c) {
   if (!c || c.type !== 'compound') return;
   player.pause(); player.resetAll();
-  const t = clamp(T() - c.start + (c.in || 0), 0, R.innerDuration(c));
+  const in0 = c.in || 0;
+  // 재생 위치가 클립 위면 그 자리, 아니면 클립의 보이는 첫 프레임
+  const t = clamp(T() - c.start + in0, in0, Math.max(in0, Math.min(R.innerDuration(c), in0 + c.dur - 1e-3)));
+  scopeView.set(c.id, { sl: tlScroll.scrollLeft, pps });
   scopePath.push(c.id); applyScope();
   selection = []; time = t;
   renderTimeline(); renderInspector(); requestDraw(); updatePlayheadUI();
+  // 안쪽을 바깥에서 클립이 있던 자리에 그대로 겹쳐 보이게 (안쪽 0초 = 바깥 c.start - in)
+  tlScroll.scrollLeft = Math.max(0, scopeView.get(c.id).sl - (c.start - in0) * pps);
 }
 function exitCompound() {
   if (!scopePath.length) return;
@@ -3099,6 +3106,12 @@ function exitCompound() {
   selection = [comp.id];
   time = clamp(comp.start + t - (comp.in || 0), comp.start, comp.start + comp.dur - 1e-3);
   renderTimeline(); renderInspector(); requestDraw(); updatePlayheadUI();
+  const v = scopeView.get(comp.id); scopeView.delete(comp.id);
+  if (v) tlScroll.scrollLeft = v.sl * pps / v.pps;
+  else tlScroll.scrollLeft = Math.max(0, comp.start * pps - tlScroll.clientWidth / 3);
+  // 되돌린 화면 밖에 재생 위치가 있으면 보이게
+  const x = time * pps;
+  if (x < tlScroll.scrollLeft || x > tlScroll.scrollLeft + tlScroll.clientWidth - 20) tlScroll.scrollLeft = Math.max(0, x - tlScroll.clientWidth / 3);
 }
 function exitAllCompounds() { while (scopePath.length) exitCompound(); }
 

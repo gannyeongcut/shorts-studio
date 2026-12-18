@@ -3333,6 +3333,19 @@ function projectPane() {
     </div></div></div>`;
 }
 
+// 여러 클립 배속(지금 배속에 곱하기) 칸 — 섞어 고른 「여러 클립」 창과, 영상끼리·소리끼리 고른 창 맨 위에 같이 씀
+function multiSpeedSec(cs) {
+        const av = cs.filter(c => c.type === 'video' || c.type === 'audio'); if (!av.length) return '';
+        const sps = [...new Set(av.map(c => +(c.speed || 1).toFixed(2)))];
+        return sec('mspeed', `배속 (영상·소리 ${av.length}개)`, `<div class="prow"><div class="pl">지금 배속에 곱하기</div><div class="pc"><div class="nbox"><input class="num" id="iMSpeed" value="1"><span class="u">×</span></div></div></div>
+          <div class="prow"><div class="pl">자주 쓰는 배속</div><div class="chips">${speedChipsHtml('msp', null)}</div></div>
+          <div class="mini">지금 배속: ${sps.slice(0, 6).map(x => x + 'x').join(' · ')}${sps.length > 6 ? ' …' : ''}. 각 클립의 지금 배속에 곱해요(0.8배 컷에 1.2 → 0.96배) — 컷 길이가 모두 같은 비율로 줄고, 뒤쪽 클립이 그만큼 당겨지고, 템플릿은 뒤에서 잘려요. 떼어 낸 원본 소리도 같이, 음 높이는 그대로예요.</div>`);
+}
+function bindMultiSpeed() {
+  const mi = $('#iMSpeed'); if (!mi) return;
+  mi.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') mi.blur(); }); mi.addEventListener('focus', () => mi.select()); mi.addEventListener('change', () => { const v = parseFloat(mi.value); if (v > 0 && Math.abs(v - 1) > 1e-6) speedMany(v); else renderInspector(); });
+  bindSpeedChips('msp', speedMany);
+}
 function renderInspector() {
   const cs = selClips();
   if (!cs.length) {
@@ -3348,15 +3361,8 @@ function renderInspector() {
   multiCtx = sameKind ? { pid: cs[0].id, ids: cs.map(x => x.id) } : null;
   if (cs.length > 1 && !sameKind) {
     insp.innerHTML = `<div class="itabs"><button class="on">${cs.length}개 선택</button></div>
-      <div class="ibody">${sec('multi', '여러 클립', `<div class="row-btns"><button id="iMatch">${icon('match', 'sm')} 영상 속도를 나레이션 길이에 맞추기</button><button id="iNormAll">고른 클립 음량 맞추기</button><button id="iSfxAll">고른 소리를 효과음으로 맞추기</button><button id="iFxAll">고른 자막에 효과</button></div><p class="mini">여러 개를 한 번에 옮기거나 지울 수 있어요.</p>`)}${(() => {
-        const av = cs.filter(c => c.type === 'video' || c.type === 'audio'); if (!av.length) return '';
-        const sps = [...new Set(av.map(c => +(c.speed || 1).toFixed(2)))];
-        return sec('mspeed', `배속 (영상·소리 ${av.length}개)`, `<div class="prow"><div class="pl">지금 배속에 곱하기</div><div class="pc"><div class="nbox"><input class="num" id="iMSpeed" value="1"><span class="u">×</span></div></div></div>
-          <div class="prow"><div class="pl">자주 쓰는 배속</div><div class="chips">${speedChipsHtml('msp', null)}</div></div>
-          <div class="mini">지금 배속: ${sps.slice(0, 6).map(x => x + 'x').join(' · ')}${sps.length > 6 ? ' …' : ''}. 각 클립의 지금 배속에 곱해요(0.8배 컷에 1.2 → 0.96배) — 컷 길이가 모두 같은 비율로 줄고, 뒤쪽 클립이 그만큼 당겨지고, 템플릿은 뒤에서 잘려요. 떼어 낸 원본 소리도 같이, 음 높이는 그대로예요.</div>`);
-      })()}</div>`;
-    { const mi = $('#iMSpeed'); if (mi) { mi.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') mi.blur(); }); mi.addEventListener('focus', () => mi.select()); mi.addEventListener('change', () => { const v = parseFloat(mi.value); if (v > 0 && Math.abs(v - 1) > 1e-6) speedMany(v); else renderInspector(); }); }
-      bindSpeedChips('msp', speedMany); }
+      <div class="ibody">${sec('multi', '여러 클립', `<div class="row-btns"><button id="iMatch">${icon('match', 'sm')} 영상 속도를 나레이션 길이에 맞추기</button><button id="iNormAll">고른 클립 음량 맞추기</button><button id="iSfxAll">고른 소리를 효과음으로 맞추기</button><button id="iFxAll">고른 자막에 효과</button></div><p class="mini">여러 개를 한 번에 옮기거나 지울 수 있어요.</p>`)}${multiSpeedSec(cs)}</div>`;
+    bindMultiSpeed();
     $('#iMatch').onclick = matchLength; $('#iNormAll').onclick = () => normalizeClips(); $('#iSfxAll').onclick = () => normalizeSfx(); $('#iFxAll').onclick = () => applyTextFx(); return;
   }
   const c = cs[0];
@@ -3467,7 +3473,8 @@ function renderInspector() {
   if (multiCtx) {   // 같은 종류 여러 개: 맨 위에 안내 + 여러 클립 버튼
     const kind = { text: '자막', video: '영상', audio: '소리', image: '그림' }[c.type];
     const btns = c.type === 'text' ? '<button id="iFxAll">고른 자막에 효과</button>' : c.type === 'image' ? '' : '<button id="iNormAll">고른 클립 음량 맞추기</button><button id="iSfxAll">고른 소리를 효과음으로 맞추기</button>';
-    insp.querySelector('.ibody').insertAdjacentHTML('afterbegin', `<div class="multi-bar"><b>${kind} ${cs.length}개 선택</b> · 바꾼 칸만 전부에 들어가요 (나머지 값은 각자 그대로)${btns ? `<div class="row-btns">${btns}</div>` : ''}</div>`);
+    insp.querySelector('.ibody').insertAdjacentHTML('afterbegin', `<div class="multi-bar"><b>${kind} ${cs.length}개 선택</b> · 바꾼 칸만 전부에 들어가요 (나머지 값은 각자 그대로)${btns ? `<div class="row-btns">${btns}</div>` : ''}</div>${multiSpeedSec(cs)}`);
+    bindMultiSpeed();
     const fa = $('#iFxAll'); if (fa) fa.onclick = () => applyTextFx();
     const na = $('#iNormAll'); if (na) na.onclick = () => normalizeClips();
     const sa = $('#iSfxAll'); if (sa) sa.onclick = () => normalizeSfx();

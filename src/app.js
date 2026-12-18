@@ -101,6 +101,13 @@ function fmt(t, withFrac = true) {
   return String(m).padStart(2, '0') + ':' + (withFrac ? s.toFixed(2).padStart(5, '0') : String(Math.floor(s)).padStart(2, '0'));
 }
 // 시:분:초:프레임
+// 재생 시간 칸은 초로 (2026-12-18 사용자 — 「00:00:59:25」의 25가 프레임이라 헷갈림): 59.83초, 1분 넘으면 1:05.20
+function fmtSec(t) {
+  t = Math.round(Math.max(0, t) * fps()) / fps();
+  if (t < 60) return t.toFixed(2) + '초';
+  const m = Math.floor(t / 60), s = t - m * 60;
+  return m + ':' + s.toFixed(2).padStart(5, '0');
+}
 function fmtTC(t) {
   t = Math.max(0, t);
   const f = fps(), tot = Math.round(t * f);
@@ -2085,8 +2092,8 @@ function markKfDots() {
 function updatePlayheadUI() {
   markKfDots();
   $('#tlPlayhead').style.left = time * pps + 'px';
-  $('#timeNow').textContent = fmtTC(time);
-  $('#timeTotal').textContent = fmtTC(R.projectDuration(project));
+  $('#timeNow').textContent = fmtSec(time);
+  $('#timeTotal').textContent = fmtSec(R.projectDuration(project));
   if (player.playing && player.follow) {
     const x = time * pps, sl = tlScroll.scrollLeft, w = tlScroll.clientWidth;
     if (x > sl + w - 60 || x < sl) { tlScroll.scrollLeft = x - 80; autoSL = tlScroll.scrollLeft; }

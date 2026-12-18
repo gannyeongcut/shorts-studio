@@ -2971,13 +2971,25 @@ function unwrapCompound(c) {
     made.push(v);
   }
   project.clips = project.clips.filter(x => x !== c);
+  // 꺼낸 클립을 바깥에 이미 있는 줄로 돌려보냄 (2026-12-18) — 풀 때마다 줄이 늘어나지 않게.
+  // 안쪽 줄마다: 이름이 같은 바깥 줄 → (영상 줄이면) 복합 클립이 있던 줄 순서로, 그 구간이 비어 있으면 거기에 둠. 못 둔 것만 새 줄.
+  const origTr = trackById(c.track);
+  const baseIn = R.baseVideoTrack({ tracks: c.tracks, clips: c.clips });
+  const fits = (tid, group) => group.every(v => ![...project.clips, ...made].some(o => o !== v && !group.includes(o) && o.track === tid && v.start < clipEnd(o) - 1e-6 && clipEnd(v) > o.start + 1e-6));
+  c.tracks.forEach((it, i) => {
+    const group = made.filter(v => v.track === newTracks[i].id); if (!group.length) return;
+    const cands = project.tracks.filter(t => t.name === it.name && t.name !== '템플릿');
+    if (origTr && baseIn && baseIn.id === it.id && !cands.includes(origTr)) cands.push(origTr);
+    if (origTr && cands.includes(origTr)) { cands.splice(cands.indexOf(origTr), 1); cands.unshift(origTr); }
+    const home = cands.find(t => fits(t.id, group));
+    if (home) group.forEach(v => { v.track = home.id; });
+  });
   project.tracks.splice(ti, 0, ...newTracks);
   for (const v of made) { project.clips.push(v); }
   // 원래 트랙이 비었으면 거기로 (메인 영상 자리 유지)
-  const origTr = trackById(c.track);
-  if (origTr && !project.clips.some(x => x.track === origTr.id)) {
-    const vis = made.filter(v => v.type !== 'audio' && v.type !== 'text');
-    if (vis.length && vis.every(v => v.track === vis[0].track)) for (const v of vis) v.track = origTr.id;
+  if (origTr && !project.clips.some(x => x.track === origTr.id && !made.includes(x))) {
+    const vis = made.filter(v => v.type !== 'audio' && v.type !== 'text' && newTracks.some(t => t.id === v.track));
+    if (vis.length && vis.every(v => v.track === vis[0].track) && fits(origTr.id, vis)) for (const v of vis) v.track = origTr.id;
   }
   project.tracks = project.tracks.filter(t => !newTracks.includes(t) || project.clips.some(x => x.track === t.id));
   compactMain();

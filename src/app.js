@@ -137,6 +137,8 @@ function applyLinkage(beforeJson) {
     const anchor = prevMain.find(a => p.start >= a.start - 1e-6 && p.start < a.start + a.dur - 1e-6); if (!anchor) continue;
     const now = curById.get(anchor.id); if (!now || now.track !== mn.id) continue;   // 그 컷이 지워졌으면 제자리
     const d = now.start - anchor.start;
+    // 컷이 통째로 옮겨졌을 때만(시작·끝이 같이 움직임) 따라감 — 왼끝을 늘이거나 줄여 시작만 바뀐 건 옮긴 게 아님
+    if (Math.abs((now.start + now.dur) - (anchor.start + anchor.dur) - d) > 1e-4) continue;
     if (Math.abs(d) > 1e-6) c.start = Math.max(0, c.start + d);
   }
 }
@@ -149,6 +151,78 @@ function commit(before) {
   setDirty();
 }
 function snapshot() { return JSON.stringify(root); }
+// ── 같은 종류 여러 개 편집: 속성 창은 처음 고른 클립(pid)으로 그리고, 그 클립에서 실제로 바뀐 칸만 나머지에도 똑같이 넣음 ──
+// (글자 내용·시간·자리·키프레임은 클립마다 그대로. 되돌리기는 한 번에 전부)
+let multiCtx = null;   // { pid, ids }
+function commitRoot(b) { commit(b); }   // 그때그때의 commit (control.js 가 손봄 기록으로 감쌈) — 미리 잡아 두면 기록이 빠짐
+const MULTI_SKIP = new Set(['id', 'type', 'text', 'spans', 'start', 'dur', 'in', 'track', 'mediaId', 'name', 'linkId', 'kfs', 'fx', 'autoFit']);
+const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+const sameV = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function findDeep(clips, id) { for (const c of clips || []) { if (c.id === id) return c; const r = c.clips && findDeep(c.clips, id); if (r) return r; } return null; }
+// 바뀐 하위 값만 덮음 (예: 테두리 색만 바꾸면 각자의 테두리 굵기는 그대로)
+function mergeChange(pv, nv, ov) {
+  if (nv === undefined) return undefined;
+  if (isObj(pv) && isObj(nv) && isObj(ov)) {
+    const res = clone(ov);
+    for (const k of new Set([...Object.keys(pv), ...Object.keys(nv)])) {
+      if (sameV(pv[k], nv[k])) continue;
+      const v = mergeChange(pv[k], nv[k], ov[k]); if (v === undefined) delete res[k]; else res[k] = v;
+    }
+    return res;
+  }
+  return clone(nv);
+}
+let multiPrev = { key: null, clip: null };
+// 고른 클립 전부에 cur 의 그 값(경로)을 그대로 — 처음 고른 클립이 이미 그 값이어도 들어가게
+function copyPath(cur, o, path) {
+  let a = cur, b = o;
+  for (let i = 0; i < path.length - 1; i++) {
+    const k = path[i];
+    if (!isObj(a[k])) { if (a[k] === undefined) delete b[k]; else b[k] = clone(a[k]); return; }
+    if (!isObj(b[k])) return;   // 다른 클립엔 그 묶음(예: 테두리)이 꺼져 있으면 그대로 둠
+    a = a[k]; b = b[k];
+  }
+  const k = path[path.length - 1];
+  if (a[k] === undefined) delete b[k]; else b[k] = clone(a[k]);
+}
+function mirrorMulti(beforeJson, force = []) {
+  if (!multiCtx || !beforeJson) return;
+  if (multiPrev.key !== beforeJson) { let r; try { r = JSON.parse(beforeJson); } catch { return; } multiPrev = { key: beforeJson, clip: findDeep(r.clips, multiCtx.pid) }; }
+  const prev = multiPrev.clip, cur = clipById(multiCtx.pid); if (!prev || !cur) return;
+  const others = multiCtx.ids.filter(id => id !== multiCtx.pid).map(clipById).filter(o => o && o.type === cur.type && !isLocked(o));
+  for (const k of new Set([...Object.keys(prev), ...Object.keys(cur)])) {
+    if (MULTI_SKIP.has(k) || k.startsWith('_') || sameV(prev[k], cur[k])) continue;
+    for (const o of others) {
+      if (k === 'speed') { if ((o.speed || 1) !== (cur.speed || 1)) changeLenWithRipple(o, () => setSpeed(o, cur.speed || 1), true); continue; }
+      const v = mergeChange(prev[k], cur[k], o[k]); if (v === undefined) delete o[k]; else o[k] = v;
+    }
+  }
+  for (const path of force) for (const o of others) {
+    if (path[0] === 'speed') { if ((o.speed || 1) !== (cur.speed || 1)) changeLenWithRipple(o, () => setSpeed(o, cur.speed || 1), true); continue; }
+    copyPath(cur, o, path);
+  }
+}
+// 고른 클립들의 값이 서로 다르면 칸을 비우고 「여러 값」
+function multiVal(c, k) {
+  if (k === 'volume') return R.volumeAt(c, T());
+  if (GROUP_OF[k]) return R.transformAt(c, T())[k];
+  if (k === 'strokeW') return c.stroke ? c.stroke.w : undefined;
+  if (k.startsWith('ef_')) return (c.eff || {})[k.slice(3)];
+  return c[k];
+}
+function markMixed(cs) {
+  insp.querySelectorAll('input[data-k]').forEach(inp => {
+    const k = inp.dataset.k; if (k.startsWith('mask') || k.startsWith('crop')) return;
+    const vs = cs.map(c => multiVal(c, k));
+    if (vs.every(v => typeof v === 'number' ? Math.abs(v - vs[0]) < 1e-6 : sameV(v, vs[0]))) return;
+    inp.classList.add('mixed');
+    if (inp.type !== 'range') { inp.value = ''; inp.placeholder = '여러 값'; }
+  });
+  const fb = insp.querySelector('#iFont');
+  if (fb && cs.some(c => c.font !== cs[0].font)) { fb.querySelector('span').textContent = '여러 글꼴'; fb.classList.add('mixed'); }
+  const ta = insp.querySelector('#iText');
+  if (ta) { ta.disabled = true; ta.value = `글자 내용은 자막마다 따로예요 (${cs.length}개). 내용을 고치려면 하나만 골라요.`; ta.classList.add('mixed'); }
+}
 function undo() {
   if (!undoStack.length) return;
   redoStack.push(snapshot());
@@ -318,6 +392,9 @@ function fontMatch(name, q) {
   }
   return null;
 }
+// 글꼴 즐겨찾기 — 별을 켠 글꼴은 목록 맨 위 (이 PC에 저장, 모든 프로젝트 같이)
+const fontFavs = () => { try { return new Set(JSON.parse(localStorage.getItem('fontFavs') || '[]')); } catch { return new Set(); } };
+function toggleFontFav(f) { const s = fontFavs(); s.has(f) ? s.delete(f) : s.add(f); localStorage.setItem('fontFavs', JSON.stringify([...s])); return s.has(f); }
 function openFontPicker(anchor, fonts, cur, onPick) {
   document.getElementById('fontPop')?.remove();
   const pop = document.createElement('div'); pop.id = 'fontPop';
@@ -329,14 +406,18 @@ function openFontPicker(anchor, fonts, cur, onPick) {
   if (below >= 260 || below >= above) { pop.style.top = r.bottom + 2 + 'px'; pop.style.maxHeight = Math.max(160, below) + 'px'; }
   else { pop.style.bottom = (innerHeight - r.top + 2) + 'px'; pop.style.maxHeight = above + 'px'; }
   const inp = pop.querySelector('input'), list = pop.querySelector('.fp-l');
-  let shown = [], hi = 0;
+  let shown = [], hi = 0, keepHi = null;
   const label = (f) => fontLabel(f) + (fontFiles.has(f) ? '' : ' (이 PC에 없음)');
   const draw = () => {
     const q = inp.value;
     shown = [];
+    const favs = fontFavs();
     for (const f of fonts) { const nm = label(f); const m = fontMatch(nm, q) || (q.trim() && fontMatch(f, q) ? [0, 0] : null); if (m) shown.push([f, nm, m]); }
-    if (!q.trim()) hi = Math.max(0, shown.findIndex(x => x[0] === cur)); else hi = 0;
-    list.innerHTML = shown.length ? shown.map(([f, nm, [a, b]], i) => `<div class="fp-i${i === hi ? ' hi' : ''}${f === cur ? ' cur' : ''}" data-i="${i}">${escapeHtml(nm.slice(0, a))}${b > a ? `<mark>${escapeHtml(nm.slice(a, b))}</mark>` : ''}${escapeHtml(nm.slice(b))}</div>`).join('') : '<div class="fp-none">맞는 글꼴이 없어요</div>';
+    shown = [...shown.filter(x => favs.has(x[0])), ...shown.filter(x => !favs.has(x[0]))];   // 즐겨찾기 먼저 (각각 원래 순서대로)
+    const nFav = shown.filter(x => favs.has(x[0])).length;
+    if (keepHi) { hi = Math.max(0, shown.findIndex(x => x[0] === keepHi)); keepHi = null; }
+    else if (!q.trim()) hi = Math.max(0, shown.findIndex(x => x[0] === cur)); else hi = 0;
+    list.innerHTML = shown.length ? shown.map(([f, nm, [a, b]], i) => `<div class="fp-i${i === hi ? ' hi' : ''}${f === cur ? ' cur' : ''}${i === nFav - 1 && nFav < shown.length ? ' fav-end' : ''}" data-i="${i}"><span class="fp-n">${escapeHtml(nm.slice(0, a))}${b > a ? `<mark>${escapeHtml(nm.slice(a, b))}</mark>` : ''}${escapeHtml(nm.slice(b))}</span><span class="fp-star${favs.has(f) ? ' on' : ''}" title="${favs.has(f) ? '즐겨찾기 빼기' : '즐겨찾기 — 목록 맨 위에 둠'}">${favs.has(f) ? '★' : '☆'}</span></div>`).join('') : '<div class="fp-none">맞는 글꼴이 없어요</div>';
     const el = list.children[hi]; if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
   };
   const move = (d) => { if (!shown.length) return; list.children[hi]?.classList.remove('hi'); hi = (hi + d + shown.length) % shown.length; const el = list.children[hi]; el.classList.add('hi'); el.scrollIntoView({ block: 'nearest' }); };
@@ -351,7 +432,15 @@ function openFontPicker(anchor, fonts, cur, onPick) {
     else if (e.key === 'Enter') { e.preventDefault(); if (!e.isComposing) pick(hi); }
     else if (e.key === 'Escape') { e.preventDefault(); close(); }
   });
-  list.addEventListener('mousedown', (e) => { const it = e.target.closest('.fp-i'); if (it) { e.preventDefault(); pick(+it.dataset.i); } });
+  list.addEventListener('mousedown', (e) => {
+    const it = e.target.closest('.fp-i'); if (!it) return;
+    e.preventDefault();
+    if (e.target.closest('.fp-star')) {   // 별 = 즐겨찾기 켜고 끄기 (글꼴은 안 바뀜, 목록은 열린 채로)
+      const f = shown[+it.dataset.i][0], st = list.scrollTop;
+      toggleFontFav(f); keepHi = f; draw(); list.scrollTop = st; inp.focus(); return;
+    }
+    pick(+it.dataset.i);
+  });
   window.addEventListener('mousedown', outside, true);
   draw(); inp.focus();
 }
@@ -1935,7 +2024,27 @@ function startClipDrag(e, c, mode) {
   }
   const orig = new Map(moving.map(m => [m.id, { start: m.start, dur: m.dur, in: m.in, sp: m.speed || 1, track: m.track, kfs: m.kfs ? clone(m.kfs) : null }]));
   const ids = moving.map(m => m.id);
-  const pts = snapPoints(ids);
+  // 메인 트랙 컷 양끝 자르기 = 밀어내기 자르기: 앞뒤에 컷이 붙어 있어도 늘리고 줄일 수 있고,
+  // 바뀐 길이만큼 뒤쪽 컷을 밀거나 당김. 뒤쪽 자막·소리는 「뒤쪽도 같이 당기기」가 켜져 있으면 같이 (잠긴 줄 빼고)
+  const ripTr = trackById(c.track) || {};
+  const rip = (mode === 'l' || mode === 'r') && ripTr.main;
+  const oEnd0 = c.start + c.dur;
+  const ripList = !rip ? [] : [
+    ...clipsOn(c.track).filter(x => x !== c && x.start >= oEnd0 - 1e-4),
+    ...(rippleOn() ? project.clips.filter(x => x !== c && !(trackById(x.track) || {}).main && !isLocked(x) && x.start >= oEnd0 - 1e-4) : []),
+  ].map(x => [x, x.start]);
+  // 뒤에 빈자리가 있으면(자석 끔) 먼저 그 빈자리를 채우고, 넘치는 만큼만 밂. 줄일 때도 빈자리가 있었으면 안 당김 — 꽉 붙어 있을 때만 밀고 당김
+  const nextMain = rip ? clipsOn(c.track).find(x => x !== c && x.start >= oEnd0 - 1e-4) : null;
+  const gapAfter = nextMain ? nextMain.start - oEnd0 : Infinity;
+  const applyRip = (raw) => {
+    const delta = gapAfter > frame() / 2 ? Math.max(0, raw - gapAfter) : raw;
+    for (const [x, s] of ripList) x.start = Math.max(0, s + delta);
+  };
+  // 화면 있는 클립의 끝을 끄는 동안은 미리보기에 그 끝 프레임을 보여 줌(캡컷·프리미어처럼), 놓으면 재생선은 원래 자리로
+  const peek = mode !== 'move' && (c.type === 'video' || c.type === 'image' || c.type === 'compound');
+  const time0 = time;
+  if (peek && player.playing) player.pause();
+  const pts = snapPoints(gapAfter > frame() / 2 ? ids : [...ids, ...ripList.map(([x]) => x.id)]);   // 꽉 붙어 같이 밀리는 클립 자리에는 안 붙음 (빈자리가 있으면 뒤 컷 시작에 붙음)
   const snapOn = $('#tSnap').checked;
   const rowRects = [...tlRows.children].map(r => r.getBoundingClientRect());
   const rowsTop0 = tlRows.getBoundingClientRect().top;
@@ -2002,13 +2111,22 @@ function startClipDrag(e, c, mode) {
     } else if (mode === 'l') {
       if (c.autoFit) c.autoFit = false;
       const o = orig.get(c.id);
-      let ns = o.start + dt; let line; [ns, line] = snap(ns); showSnap(line);
+      let ns = o.start + dt; let line = null;
+      if (!(rip && ripTr.magnet)) [ns, line] = snap(ns);   // 자석 메인은 왼끝이 제자리라 붙기 없음
+      showSnap(line);
       const sp = c.speed || 1;
       const minS = c.type === 'video' || c.type === 'audio' ? o.start - o.in / sp : -Infinity;
       const prev = clipsOn(c.track).filter(x => x !== c && clipEnd(x) <= o.start + 1e-6).pop();
-      ns = clamp(ns, Math.max(0, minS, prev ? clipEnd(prev) : 0), o.start + o.dur - frame());
+      const pin = prev ? clipEnd(prev) : 0;
+      if (rip) {
+        // 메인 트랙: 원본이 남아 있는 만큼 늘어남. 자석이면 왼끝은 그대로 두고 오른쪽으로 길어지며 뒤를 밂,
+        // 자석이 꺼져 있으면 앞 빈자리까지는 왼쪽으로 늘고, 앞 컷에 닿으면 그 뒤로는 밀어내기
+        ns = clamp(ns, Number.isFinite(minS) ? minS : o.start - 3600, o.start + o.dur - frame());
+      } else ns = clamp(ns, Math.max(0, minS, pin), o.start + o.dur - frame());
       const d = ns - o.start;
-      c.start = ns; c.dur = o.dur - d;
+      c.start = !rip ? ns : ripTr.magnet ? o.start : Math.max(ns, pin);
+      c.dur = o.dur - d;
+      if (rip) applyRip(c.start + c.dur - oEnd0);
       if (c.in != null) c.in = o.in + d * sp;
       if (o.kfs) c.kfs = mapKfs(o.kfs, t => t - d);
     } else {
@@ -2018,7 +2136,9 @@ function startClipDrag(e, c, mode) {
       const next = clipsOn(c.track).find(x => x !== c && x.start >= o.start + o.dur - 1e-6);
       const lim = Math.min(o.start + maxDur(c), next && !trackById(c.track).main ? next.start : Infinity);
       c.dur = clamp(ne, o.start + frame(), lim) - o.start;
+      if (rip) applyRip(c.start + c.dur - oEnd0);   // 메인: 뒤 컷(과 자막·소리)을 바뀐 만큼 밀거나 당김
     }
+    if (peek) time = (mode === 'l' || mode === 'sl') ? c.start : clipEnd(c);   // 끝에 대면 T()가 마지막 보이는 프레임을 줌
     renderTimelineFast(); requestDraw();
   };
   const stopAuto = edgeAutoScroll(() => (changed && lastEv ? { x: lastEv.clientX, y: mode === 'move' ? lastEv.clientY : null } : null), () => lastEv && mm(lastEv));
@@ -2026,6 +2146,7 @@ function startClipDrag(e, c, mode) {
     stopAuto();
     window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
     showSnap(null); speedTip(null); showInsBar(null);
+    if (peek && changed) time = time0;   // 아래 그리기에서 미리보기도 원래 재생선 자리로
     if (mode === 'move' && changed && insAt != null) {   // 새 줄을 만들어 거기로
       const nt = { id: 'tr' + uid(), name: c.type === 'audio' ? '오디오' : c.type === 'text' ? '글자' : '영상' };
       project.tracks.splice(insAt, 0, nt);
@@ -3138,6 +3259,7 @@ function previewAnim(c, side) {
   animPrevTimer = setTimeout(() => { if (player.playing) { player.pause(); seek(t1); } }, Math.max(100, (t1 - t0) * 1000));
 }
 function bindAnimPane(c) {
+  const commit = (b) => { mirrorMulti(b); commitRoot(b); };
   const pane = insp.querySelector('[data-pane="anim"]'); if (!pane) return;
   pane.querySelectorAll('[data-anside]').forEach(b => b.onclick = () => { animSide = +b.dataset.anside ? 'out' : 'in'; renderInspector(); });
   const setAnim = (fn, preview) => {
@@ -3211,6 +3333,19 @@ function projectPane() {
     </div></div></div>`;
 }
 
+// 여러 클립 배속(지금 배속에 곱하기) 칸 — 섞어 고른 「여러 클립」 창과, 영상끼리·소리끼리 고른 창 맨 위에 같이 씀
+function multiSpeedSec(cs) {
+        const av = cs.filter(c => c.type === 'video' || c.type === 'audio'); if (!av.length) return '';
+        const sps = [...new Set(av.map(c => +(c.speed || 1).toFixed(2)))];
+        return sec('mspeed', `배속 (영상·소리 ${av.length}개)`, `<div class="prow"><div class="pl">지금 배속에 곱하기</div><div class="pc"><div class="nbox"><input class="num" id="iMSpeed" value="1"><span class="u">×</span></div></div></div>
+          <div class="prow"><div class="pl">자주 쓰는 배속</div><div class="chips">${speedChipsHtml('msp', null)}</div></div>
+          <div class="mini">지금 배속: ${sps.slice(0, 6).map(x => x + 'x').join(' · ')}${sps.length > 6 ? ' …' : ''}. 각 클립의 지금 배속에 곱해요(0.8배 컷에 1.2 → 0.96배) — 컷 길이가 모두 같은 비율로 줄고, 뒤쪽 클립이 그만큼 당겨지고, 템플릿은 뒤에서 잘려요. 떼어 낸 원본 소리도 같이, 음 높이는 그대로예요.</div>`);
+}
+function bindMultiSpeed() {
+  const mi = $('#iMSpeed'); if (!mi) return;
+  mi.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') mi.blur(); }); mi.addEventListener('focus', () => mi.select()); mi.addEventListener('change', () => { const v = parseFloat(mi.value); if (v > 0 && Math.abs(v - 1) > 1e-6) speedMany(v); else renderInspector(); });
+  bindSpeedChips('msp', speedMany);
+}
 function renderInspector() {
   const cs = selClips();
   if (!cs.length) {
@@ -3222,17 +3357,12 @@ function renderInspector() {
     if (typeof ttsBind === 'function') ttsBind(null);
     return;
   }
-  if (cs.length > 1) {
+  const sameKind = cs.length > 1 && ['text', 'video', 'audio', 'image'].includes(cs[0].type) && cs.every(x => x.type === cs[0].type);
+  multiCtx = sameKind ? { pid: cs[0].id, ids: cs.map(x => x.id) } : null;
+  if (cs.length > 1 && !sameKind) {
     insp.innerHTML = `<div class="itabs"><button class="on">${cs.length}개 선택</button></div>
-      <div class="ibody">${sec('multi', '여러 클립', `<div class="row-btns"><button id="iMatch">${icon('match', 'sm')} 영상 속도를 나레이션 길이에 맞추기</button><button id="iNormAll">고른 클립 음량 맞추기</button><button id="iSfxAll">고른 소리를 효과음으로 맞추기</button><button id="iFxAll">고른 자막에 효과</button></div><p class="mini">여러 개를 한 번에 옮기거나 지울 수 있어요.</p>`)}${(() => {
-        const av = cs.filter(c => c.type === 'video' || c.type === 'audio'); if (!av.length) return '';
-        const sps = [...new Set(av.map(c => +(c.speed || 1).toFixed(2)))];
-        return sec('mspeed', `배속 (영상·소리 ${av.length}개)`, `<div class="prow"><div class="pl">지금 배속에 곱하기</div><div class="pc"><div class="nbox"><input class="num" id="iMSpeed" value="1"><span class="u">×</span></div></div></div>
-          <div class="prow"><div class="pl">자주 쓰는 배속</div><div class="chips">${speedChipsHtml('msp', null)}</div></div>
-          <div class="mini">지금 배속: ${sps.slice(0, 6).map(x => x + 'x').join(' · ')}${sps.length > 6 ? ' …' : ''}. 각 클립의 지금 배속에 곱해요(0.8배 컷에 1.2 → 0.96배) — 컷 길이가 모두 같은 비율로 줄고, 뒤쪽 클립이 그만큼 당겨지고, 템플릿은 뒤에서 잘려요. 떼어 낸 원본 소리도 같이, 음 높이는 그대로예요.</div>`);
-      })()}</div>`;
-    { const mi = $('#iMSpeed'); if (mi) { mi.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') mi.blur(); }); mi.addEventListener('focus', () => mi.select()); mi.addEventListener('change', () => { const v = parseFloat(mi.value); if (v > 0 && Math.abs(v - 1) > 1e-6) speedMany(v); else renderInspector(); }); }
-      bindSpeedChips('msp', speedMany); }
+      <div class="ibody">${sec('multi', '여러 클립', `<div class="row-btns"><button id="iMatch">${icon('match', 'sm')} 영상 속도를 나레이션 길이에 맞추기</button><button id="iNormAll">고른 클립 음량 맞추기</button><button id="iSfxAll">고른 소리를 효과음으로 맞추기</button><button id="iFxAll">고른 자막에 효과</button></div><p class="mini">여러 개를 한 번에 옮기거나 지울 수 있어요.</p>`)}${multiSpeedSec(cs)}</div>`;
+    bindMultiSpeed();
     $('#iMatch').onclick = matchLength; $('#iNormAll').onclick = () => normalizeClips(); $('#iSfxAll').onclick = () => normalizeSfx(); $('#iFxAll').onclick = () => applyTextFx(); return;
   }
   const c = cs[0];
@@ -3340,12 +3470,22 @@ function renderInspector() {
     insp.querySelectorAll('[data-pane]').forEach(x => x.classList.toggle('hidden', x.dataset.pane !== b.dataset.it));
     renderTimeline();   // 속도 탭이면 컷 양 끝이 속도 손잡이로 바뀜
   });
+  if (multiCtx) {   // 같은 종류 여러 개: 맨 위에 안내 + 여러 클립 버튼
+    const kind = { text: '자막', video: '영상', audio: '소리', image: '그림' }[c.type];
+    const btns = c.type === 'text' ? '<button id="iFxAll">고른 자막에 효과</button>' : c.type === 'image' ? '' : '<button id="iNormAll">고른 클립 음량 맞추기</button><button id="iSfxAll">고른 소리를 효과음으로 맞추기</button>';
+    insp.querySelector('.ibody').insertAdjacentHTML('afterbegin', `<div class="multi-bar"><b>${kind} ${cs.length}개 선택</b> · 바꾼 칸만 전부에 들어가요 (나머지 값은 각자 그대로)${btns ? `<div class="row-btns">${btns}</div>` : ''}</div>${multiSpeedSec(cs)}`);
+    bindMultiSpeed();
+    const fa = $('#iFxAll'); if (fa) fa.onclick = () => applyTextFx();
+    const na = $('#iNormAll'); if (na) na.onclick = () => normalizeClips();
+    const sa = $('#iSfxAll'); if (sa) sa.onclick = () => normalizeSfx();
+  }
   bindInspector(c);
   if (c.type === 'text') bindAnimPane(c);
   if (c.type === 'effect') bindEffectRange(c);
   { const r = insp.querySelector('#iEfReset'); if (r) r.onclick = () => { const b = snapshot(); delete c.eff; commit(b); renderInspector(); requestDraw(); }; }
   if (c.type === 'audio' && typeof ttsBind === 'function') ttsBind(c);
   paintRanges(insp);
+  if (multiCtx) markMixed(cs);
 }
 // 슬라이더 채움 표시 (--p)
 function paintRange(r) { const mn = +r.min || 0, mx = +r.max || 100; r.style.setProperty('--p', ((+r.value - mn) / (mx - mn) * 100) + '%'); }
@@ -3368,6 +3508,12 @@ function alignClip(c, how) {
 function defaultScale(c) { const m = mediaById(c.mediaId); return c.type === 'video' && m && m.w ? coverScale(m) : 1; }
 
 function bindInspector(c) {
+  // 여러 개 고른 경우: 바뀐 칸 + 직접 고른 칸(force)을 나머지에도. 직접 고른 칸은 처음 고른 클립이 이미 그 값이어도 들어감
+  let forced = [];
+  const force = (...paths) => { if (multiCtx) forced.push(...paths); };
+  const commit = (b) => { mirrorMulti(b, forced); forced = []; commitRoot(b); };
+  const kPath = (k) => k === 'strokeW' ? ['stroke', 'w'] : k.startsWith('ef_') ? ['eff', k.slice(3)] : k.startsWith('crop') ? ['crop'] : k.startsWith('mask') ? null
+    : GROUP_OF[k] ? (kfList(c, GROUP_OF[k]).length ? null : [k]) : [k];   // 키프레임이 있는 값은 클립마다 따로
   { const mv = document.querySelector('#iMoveAll'); if (mv) mv.onclick = () => { const on = localStorage.getItem('moveAllKf') !== '1'; localStorage.setItem('moveAllKf', on ? '1' : '0'); mv.querySelector('.ksw').classList.toggle('on', on); toast(on ? '끌면 위치 키프레임이 모두 함께 옮겨져요' : '끌면 재생 위치의 키프레임만 바뀌어요'); }; }
   let before = null;
   const begin = () => { if (!before) before = snapshot(); };
@@ -3389,6 +3535,7 @@ function bindInspector(c) {
     }
     else c[k] = mv;
     if (k === 'fadeIn' || k === 'fadeOut') c[k] = clamp(mv, 0, c.dur / 2);
+    if (multiCtx && before) { const kp = kPath(k); mirrorMulti(before, kp ? [kp] : []); if (kp) force(kp); }   // 끄는 동안에도 나머지가 같이, 놓을 때도 확실히
     requestDraw();
   };
   const sync = (k, mv, except) => insp.querySelectorAll(`[data-k="${k}"]`).forEach(o => { if (o !== except) { o.value = o.type === 'range' ? +P[k].v(mv) : fmtV(k, mv); if (o.type === 'range') paintRange(o); } });
@@ -3486,30 +3633,34 @@ function bindInspector(c) {
       const s0 = ta.selectionStart, e0 = ta.selectionEnd, b = snapshot(), spans0 = clone(c.spans || []), col0 = c.color;
       openColorPicker(e.currentTarget, (c.color || '#ffffff'), {
         input: (col) => { c.spans = clone(spans0); c.color = col0; paintTextColor(c, s0, e0, ta.value.length, col); requestDraw(); },
-        done: (changed) => { if (changed) { commit(b); renderInspector(); } }
+        done: (changed) => { if (changed) { if (s0 === e0) force(['color'], ['spans']); commit(b); renderInspector(); } }   // 여러 개면 글 칸이 잠겨 늘 전체 색
       });
     };
-    q('#iFont').onclick = (e) => { const btn = e.currentTarget; openFontPicker(btn, JSON.parse(btn.dataset.fonts), c.font, async (f) => { const b = snapshot(); c.font = f; await ensureFont(f); commit(b); renderInspector(); requestDraw(); }); };
+    q('#iFont').onclick = (e) => {
+      const btn = e.currentTarget, mixedF = multiCtx && selClips().some(x => x.font !== c.font);
+      openFontPicker(btn, JSON.parse(btn.dataset.fonts), mixedF ? null : c.font, async (f) => { const b = snapshot(); c.font = f; force(['font']); await ensureFont(f); commit(b); renderInspector(); requestDraw(); });
+    };
     q('#iFontAdd').onclick = async () => { const got = await pickFonts(); if (!got.length) return; const b = snapshot(); for (const x of selClips().filter(x => x.type === 'text')) x.font = got[0]; commit(b); renderInspector(); requestDraw(); };
     act('#iItalic', () => c.italic = !c.italic);
     act('#iUnder', () => { if (c.underline) delete c.underline; else c.underline = { w: 0.04, gap: 0.64 }; });
     act('#iBold', () => { c.bold = c.bold > 0 ? 0 : 0.008; });
-    q('#iFxPop').onclick = () => applyTextFx([c], { pop: true, bang: false });
-    q('#iFxBang').onclick = () => applyTextFx([c], { pop: true, bang: true });
-    q('#iFxOff').onclick = () => removeTextFx([c]);
+    const fxList = () => multiCtx ? selClips() : [c];
+    q('#iFxPop').onclick = () => applyTextFx(fxList(), { pop: true, bang: false });
+    q('#iFxBang').onclick = () => applyTextFx(fxList(), { pop: true, bang: true });
+    q('#iFxOff').onclick = () => removeTextFx(fxList());
     q('#iFitW').onchange = (e) => { const b = snapshot(); if (e.target.checked) { c.fitWidth = 0.95; fitTextWidth(c); } else delete c.fitWidth; commit(b); renderInspector(); requestDraw(); };
-    act('[data-al]', (el) => c.align = el.dataset.al);
-    const sc = q('#iStrokeC'); if (sc) sc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.stroke.color || '#000000', { input: (col) => { c.stroke.color = col; requestDraw(); }, done: (ch) => { if (ch) { commit(b); renderInspector(); } } }); };
-    const t2 = q('#iT2Color'); if (t2) t2.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.tone2.color || '#ffffff', { input: (col) => { c.tone2.color = col; requestDraw(); }, done: (ch) => { if (ch) { commit(b); renderInspector(); } } }); };
+    act('[data-al]', (el) => { c.align = el.dataset.al; force(['align']); });
+    const sc = q('#iStrokeC'); if (sc) sc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.stroke.color || '#000000', { input: (col) => { c.stroke.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['stroke', 'color']); commit(b); renderInspector(); } } }); };
+    const t2 = q('#iT2Color'); if (t2) t2.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.tone2.color || '#ffffff', { input: (col) => { c.tone2.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['tone2', 'color']); commit(b); renderInspector(); } } }); };
     for (const [sel, key, num] of [['#iT2Side', 'side', false], ['#iT2Line', 'line', true], ['#iT2Feather', 'feather', true]]) {
       const el = q(sel); if (!el) continue; let b0 = null;
       el.addEventListener('input', () => { if (!b0) b0 = snapshot(); c.tone2[key] = num ? +el.value : el.value; requestDraw(); });
-      el.addEventListener('change', () => { if (!b0) b0 = snapshot(); c.tone2[key] = num ? +el.value : el.value; commit(b0); b0 = null; requestDraw(); });
+      el.addEventListener('change', () => { if (!b0) b0 = snapshot(); c.tone2[key] = num ? +el.value : el.value; force(['tone2', key]); commit(b0); b0 = null; requestDraw(); });
     }
   }
   // 속도
   const spr = q('#iSpeedR'), spi = q('#iSpeed'), dui = q('#iDur');
-  const applySpeed = (s) => { const b = snapshot(); changeLenWithRipple(c, () => setSpeed(c, clamp(s, SPEED_MIN, SPEED_MAX))); commit(b); renderInspector(); renderTimeline(); requestDraw(); };
+  const applySpeed = (s) => { const b = snapshot(); changeLenWithRipple(c, () => setSpeed(c, clamp(s, SPEED_MIN, SPEED_MAX))); force(['speed']); commit(b); renderInspector(); renderTimeline(); requestDraw(); };
   if (spr) {
     spr.oninput = () => { spi.value = posToSp(+spr.value).toFixed(2); };
     spr.onchange = () => applySpeed(posToSp(+spr.value));

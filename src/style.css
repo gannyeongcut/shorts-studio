@@ -580,7 +580,13 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 #fontPop .fp-s .ic { width: 14px; height: 14px; opacity: .6; }
 #fontPop .fp-s input { flex: 1; min-width: 0; background: none; border: none; outline: none; color: #e6e6e6; font: inherit; height: 100%; padding: 0; }
 #fontPop .fp-l { overflow-y: auto; flex: 1; min-height: 0; }
-#fontPop .fp-i { padding: 5px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#fontPop .fp-i { display: flex; align-items: center; gap: 6px; padding: 5px 4px 5px 8px; border-radius: 4px; cursor: pointer; }
+#fontPop .fp-i .fp-n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#fontPop .fp-i.fav-end { box-shadow: 0 1px 0 #3a3a40; margin-bottom: 3px; }
+#fontPop .fp-star { flex: none; width: 20px; text-align: center; font-size: 14px; line-height: 1; color: #55555b; border-radius: 3px; }
+#fontPop .fp-star:hover { color: #c9c9cf; background: #ffffff14; }
+#fontPop .fp-star.on { color: #f5c518; }
+#fontPop .fp-i.hi .fp-star:not(.on) { color: #ffffff80; }
 #fontPop .fp-i.cur { color: var(--accent); }
 #fontPop .fp-i.hi { background: #1d5fbf; color: #fff; }
 #fontPop .fp-i mark { background: none; color: var(--accent); font-weight: 600; }
@@ -682,3 +688,12 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 
 .chips .spd-add{min-width:28px;font-weight:600}
 .chips input.spd-new{width:56px;height:24px}
+
+/* 같은 종류 여러 개 고름 */
+.multi-bar { margin: 2px 0 10px; padding: 8px 10px; border-radius: 6px; background: #1d5fbf22; border: 1px solid #1d5fbf66; font-size: 12px; color: #c9c9cf; line-height: 1.5; }
+.multi-bar b { color: #fff; }
+.multi-bar .row-btns { margin-top: 6px; }
+#inspector input.num.mixed::placeholder { color: #8a8a90; font-style: italic; }
+#inspector input[type=range].mixed { opacity: .5; }
+#inspector .fontpick.mixed span { color: #8a8a90; font-style: italic; }
+#inspector textarea.mixed { color: #8a8a90; font-style: italic; resize: none; }

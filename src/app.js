@@ -1016,10 +1016,13 @@ const player = {
   // 매 화면 갱신마다 영상/소리 요소를 재생 위치에 맞춤
   sync(force) {
     const keep = new Set();
+    // 끝 2.5초 안이면 처음 몇 초의 컷도 미리 열어 둠 — 끝에서 재생을 누르면 처음부터라 그때 새로 열면 멈칫함
+    const left = R.projectDuration(project) - time, wrapTo = left < 2.5 ? 2.5 - left : -1;
     for (const c of R.leafClips(project)) {
       if (c.type !== 'video' && c.type !== 'audio') continue;
       const near = time >= c.start - 2.5 && time < clipEnd(c) + 0.5;   // 2.5초 앞부터 미리 열어 둠
-      if (!near) continue;
+      const wrap = !near && c.start <= wrapTo;
+      if (!near && !wrap) continue;
       keep.add(c.id);
       const e = this.get(c); if (!e) continue;
       const active = R.isActive(c, T());
@@ -1044,8 +1047,8 @@ const player = {
         } else {
           if (!el.paused) el.pause();
           // 재생 중이어도 곧 나올 컷은 시작 자리로 미리 옮겨 둠 (전에는 멈춰 있을 때만 해서 컷이 바뀔 때 기다렸음)
-          if (force || !this.playing || time < c.start) {
-            const target = active ? want : (time < c.start ? c.in : want);
+          if (force || !this.playing || time < c.start || wrap) {
+            const target = wrap ? c.in : active ? want : (time < c.start ? c.in : want);
             if (Math.abs(el.currentTime - target) > 0.01 && !el.seeking) el.currentTime = clamp(target, 0, (e.media.duration || 1e9) - 0.01);
           }
         }

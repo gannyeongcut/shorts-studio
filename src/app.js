@@ -2523,6 +2523,47 @@ function setSpeed(c, sp) {
   if (!trackById(c.track).main) resolveOverlap(c);
   compactMain();
 }
+// 여러 클립 한 번에 배속 (2026-12-18): 고른 영상·소리 클립을 모두 같은 배속으로 맞추고, 짧아진(길어진) 만큼 뒤쪽 클립을 모든 줄에서 당김(밂).
+// 고른 클립 구간 안에 걸친 자막은 같은 비율로 늘리고 줄임, 잠긴 줄은 그대로. 실행 취소 한 번
+function speedMany(sp) {
+  sp = clamp(+sp || 1, SPEED_MIN, SPEED_MAX);
+  const cs = selClips().filter(c => (c.type === 'video' || c.type === 'audio') && !isLocked(c)).sort((a, b) => a.start - b.start);
+  if (!cs.length) { toast('영상이나 소리 클립을 골라 주세요'); return; }
+  const before = snapshot();
+  // 시간 늘이고 줄이는 구간: 고른 클립이 겹치면 한 구간으로 묶고, 그 구간의 비율은 가장 긴 클립 것
+  const segs = [];
+  for (const c of cs) {
+    const r = (c.speed || 1) / sp, a = c.start, b = clipEnd(c), last = segs[segs.length - 1];
+    if (last && a < last.b - 1e-6) { if (b - a > last.len) { last.r = r; last.len = b - a; } last.b = Math.max(last.b, b); }
+    else segs.push({ a, b, r, len: b - a });
+  }
+  const warp = (t) => {   // 옛 시각 → 새 시각
+    let shift = 0;
+    for (const g of segs) {
+      if (t <= g.a + 1e-9) break;
+      if (t < g.b) return g.a + shift + (t - g.a) * g.r;
+      shift += (g.b - g.a) * (g.r - 1);
+    }
+    return t + shift;
+  };
+  const picked = new Set(cs.map(c => c.id));
+  for (const c of project.clips) {
+    if (isLocked(c)) continue;
+    const s0 = c.start, e0 = clipEnd(c);
+    if (picked.has(c.id)) {
+      const ratio = (c.speed || 1) / sp;
+      c.speed = sp; c.dur = c.dur * ratio;
+      if (c.kfs) c.kfs = mapKfs(c.kfs, t => t * ratio);
+      c.start = warp(s0);
+    } else if (c.type === 'text' && segs.some(g => s0 < g.b - 1e-6 && e0 > g.a + 1e-6)) {
+      c.start = warp(s0); c.dur = Math.max(frame(), warp(e0) - c.start);    // 걸친 자막은 같은 비율로
+    } else c.start = Math.max(0, warp(s0));
+  }
+  compactMain();
+  commit(before); renderTimeline(); renderInspector(); requestDraw();
+  const saved = segs.reduce((n, g) => n + (g.b - g.a) * (1 - g.r), 0);
+  toast(`${cs.length}개 클립을 ×${+sp.toFixed(2)} 로 맞췄어요 · 전체 ${saved >= 0 ? saved.toFixed(1) + '초 짧아짐' : (-saved).toFixed(1) + '초 길어짐'}`);
+}
 function matchLength() {
   const cs = selClips();
   const v = cs.find(c => c.type === 'video'), a = cs.find(c => c.type === 'audio' || c.type === 'text');
@@ -3126,7 +3167,15 @@ function renderInspector() {
   }
   if (cs.length > 1) {
     insp.innerHTML = `<div class="itabs"><button class="on">${cs.length}개 선택</button></div>
-      <div class="ibody">${sec('multi', '여러 클립', `<div class="row-btns"><button id="iMatch">${icon('match', 'sm')} 영상 속도를 나레이션 길이에 맞추기</button><button id="iNormAll">고른 클립 음량 맞추기</button><button id="iSfxAll">고른 소리를 효과음으로 맞추기</button><button id="iFxAll">고른 자막에 효과</button></div><p class="mini">여러 개를 한 번에 옮기거나 지울 수 있어요.</p>`)}</div>`;
+      <div class="ibody">${sec('multi', '여러 클립', `<div class="row-btns"><button id="iMatch">${icon('match', 'sm')} 영상 속도를 나레이션 길이에 맞추기</button><button id="iNormAll">고른 클립 음량 맞추기</button><button id="iSfxAll">고른 소리를 효과음으로 맞추기</button><button id="iFxAll">고른 자막에 효과</button></div><p class="mini">여러 개를 한 번에 옮기거나 지울 수 있어요.</p>`)}${(() => {
+        const av = cs.filter(c => c.type === 'video' || c.type === 'audio'); if (!av.length) return '';
+        const sps = [...new Set(av.map(c => +(c.speed || 1).toFixed(2)))], one = sps.length === 1 ? sps[0] : null;
+        return sec('mspeed', `배속 (영상·소리 ${av.length}개)`, `<div class="prow"><div class="pl">배속</div><div class="pc"><div class="nbox"><input class="num" id="iMSpeed" value="${one != null ? one.toFixed(2) : ''}" placeholder="여러 값"><span class="u">x</span></div></div></div>
+          <div class="prow"><div class="pl">자주 쓰는 배속</div><div class="chips">${SPEEDS.map(s => `<button data-msp="${s}" class="${one != null && Math.abs(one - s) < 1e-4 ? 'on' : ''}">${s}x</button>`).join('')}</div></div>
+          <div class="mini">고른 클립을 모두 이 배속으로 맞춰요. 짧아진 만큼 뒤쪽 클립이 당겨지고, 걸친 자막은 같은 비율로 맞춰요. 음 높이는 그대로예요.</div>`);
+      })()}</div>`;
+    { const mi = $('#iMSpeed'); if (mi) { mi.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') mi.blur(); }); mi.addEventListener('focus', () => mi.select()); mi.addEventListener('change', () => { const v = parseFloat(mi.value); if (v > 0) speedMany(v); else renderInspector(); }); }
+      insp.querySelectorAll('[data-msp]').forEach(b => b.onclick = () => speedMany(+b.dataset.msp)); }
     $('#iMatch').onclick = matchLength; $('#iNormAll').onclick = () => normalizeClips(); $('#iSfxAll').onclick = () => normalizeSfx(); $('#iFxAll').onclick = () => applyTextFx(); return;
   }
   const c = cs[0];

@@ -681,3 +681,12 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .an-mine { position: absolute; top: 3px; left: 3px; font-size: 10px; line-height: 14px; padding: 0 4px; border-radius: 3px; background: #6e66d6; color: #fff; }
 .an-ctl { margin-top: 12px; border-top: 1px solid #2c2c2f; padding-top: 8px; }
 .an-v { min-width: 44px; text-align: right; color: #ddd; font-size: 12px; }
+
+/* 같은 종류 여러 개 고름 */
+.multi-bar { margin: 2px 0 10px; padding: 8px 10px; border-radius: 6px; background: #1d5fbf22; border: 1px solid #1d5fbf66; font-size: 12px; color: #c9c9cf; line-height: 1.5; }
+.multi-bar b { color: #fff; }
+.multi-bar .row-btns { margin-top: 6px; }
+#inspector input.num.mixed::placeholder { color: #8a8a90; font-style: italic; }
+#inspector input[type=range].mixed { opacity: .5; }
+#inspector .fontpick.mixed span { color: #8a8a90; font-style: italic; }
+#inspector textarea.mixed { color: #8a8a90; font-style: italic; resize: none; }

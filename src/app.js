@@ -124,6 +124,62 @@ function commit(before) {
   setDirty();
 }
 function snapshot() { return JSON.stringify(root); }
+// ── 같은 종류 여러 개 편집: 속성 창은 처음 고른 클립(pid)으로 그리고, 그 클립에서 실제로 바뀐 칸만 나머지에도 똑같이 넣음 ──
+// (글자 내용·시간·자리·키프레임은 클립마다 그대로. 되돌리기는 한 번에 전부)
+let multiCtx = null;   // { pid, ids }
+const commitRoot = commit;
+const MULTI_SKIP = new Set(['id', 'type', 'text', 'spans', 'start', 'dur', 'in', 'track', 'mediaId', 'name', 'linkId', 'kfs', 'fx', 'autoFit']);
+const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+const sameV = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function findDeep(clips, id) { for (const c of clips || []) { if (c.id === id) return c; const r = c.clips && findDeep(c.clips, id); if (r) return r; } return null; }
+// 바뀐 하위 값만 덮음 (예: 테두리 색만 바꾸면 각자의 테두리 굵기는 그대로)
+function mergeChange(pv, nv, ov) {
+  if (nv === undefined) return undefined;
+  if (isObj(pv) && isObj(nv) && isObj(ov)) {
+    const res = clone(ov);
+    for (const k of new Set([...Object.keys(pv), ...Object.keys(nv)])) {
+      if (sameV(pv[k], nv[k])) continue;
+      const v = mergeChange(pv[k], nv[k], ov[k]); if (v === undefined) delete res[k]; else res[k] = v;
+    }
+    return res;
+  }
+  return clone(nv);
+}
+let multiPrev = { key: null, clip: null };
+function mirrorMulti(beforeJson) {
+  if (!multiCtx || !beforeJson) return;
+  if (multiPrev.key !== beforeJson) { let r; try { r = JSON.parse(beforeJson); } catch { return; } multiPrev = { key: beforeJson, clip: findDeep(r.clips, multiCtx.pid) }; }
+  const prev = multiPrev.clip, cur = clipById(multiCtx.pid); if (!prev || !cur) return;
+  const others = multiCtx.ids.filter(id => id !== multiCtx.pid).map(clipById).filter(o => o && o.type === cur.type && !isLocked(o));
+  for (const k of new Set([...Object.keys(prev), ...Object.keys(cur)])) {
+    if (MULTI_SKIP.has(k) || k.startsWith('_') || sameV(prev[k], cur[k])) continue;
+    for (const o of others) {
+      if (k === 'speed') { if ((o.speed || 1) !== (cur.speed || 1)) changeLenWithRipple(o, () => setSpeed(o, cur.speed || 1), true); continue; }
+      const v = mergeChange(prev[k], cur[k], o[k]); if (v === undefined) delete o[k]; else o[k] = v;
+    }
+  }
+}
+// 고른 클립들의 값이 서로 다르면 칸을 비우고 「여러 값」
+function multiVal(c, k) {
+  if (k === 'volume') return R.volumeAt(c, T());
+  if (GROUP_OF[k]) return R.transformAt(c, T())[k];
+  if (k === 'strokeW') return c.stroke ? c.stroke.w : undefined;
+  if (k.startsWith('ef_')) return (c.eff || {})[k.slice(3)];
+  return c[k];
+}
+function markMixed(cs) {
+  insp.querySelectorAll('input[data-k]').forEach(inp => {
+    const k = inp.dataset.k; if (k.startsWith('mask') || k.startsWith('crop')) return;
+    const vs = cs.map(c => multiVal(c, k));
+    if (vs.every(v => typeof v === 'number' ? Math.abs(v - vs[0]) < 1e-6 : sameV(v, vs[0]))) return;
+    inp.classList.add('mixed');
+    if (inp.type !== 'range') { inp.value = ''; inp.placeholder = '여러 값'; }
+  });
+  const fb = insp.querySelector('#iFont');
+  if (fb && cs.some(c => c.font !== cs[0].font)) { fb.querySelector('span').textContent = '여러 글꼴'; fb.classList.add('mixed'); }
+  const ta = insp.querySelector('#iText');
+  if (ta) { ta.disabled = true; ta.value = `글자 내용은 자막마다 따로예요 (${cs.length}개). 내용을 고치려면 하나만 골라요.`; ta.classList.add('mixed'); }
+}
 function undo() {
   if (!undoStack.length) return;
   redoStack.push(snapshot());
@@ -2981,6 +3037,7 @@ function previewAnim(c, side) {
   animPrevTimer = setTimeout(() => { if (player.playing) { player.pause(); seek(t1); } }, Math.max(100, (t1 - t0) * 1000));
 }
 function bindAnimPane(c) {
+  const commit = (b) => { mirrorMulti(b); commitRoot(b); };
   const pane = insp.querySelector('[data-pane="anim"]'); if (!pane) return;
   pane.querySelectorAll('[data-anside]').forEach(b => b.onclick = () => { animSide = +b.dataset.anside ? 'out' : 'in'; renderInspector(); });
   const setAnim = (fn, preview) => {
@@ -3065,7 +3122,9 @@ function renderInspector() {
     if (typeof ttsBind === 'function') ttsBind(null);
     return;
   }
-  if (cs.length > 1) {
+  const sameKind = cs.length > 1 && ['text', 'video', 'audio', 'image'].includes(cs[0].type) && cs.every(x => x.type === cs[0].type);
+  multiCtx = sameKind ? { pid: cs[0].id, ids: cs.map(x => x.id) } : null;
+  if (cs.length > 1 && !sameKind) {
     insp.innerHTML = `<div class="itabs"><button class="on">${cs.length}개 선택</button></div>
       <div class="ibody">${sec('multi', '여러 클립', `<div class="row-btns"><button id="iMatch">${icon('match', 'sm')} 영상 속도를 나레이션 길이에 맞추기</button><button id="iNormAll">고른 클립 음량 맞추기</button><button id="iSfxAll">고른 소리를 효과음으로 맞추기</button><button id="iFxAll">고른 자막에 효과</button></div><p class="mini">여러 개를 한 번에 옮기거나 지울 수 있어요.</p>`)}</div>`;
     $('#iMatch').onclick = matchLength; $('#iNormAll').onclick = () => normalizeClips(); $('#iSfxAll').onclick = () => normalizeSfx(); $('#iFxAll').onclick = () => applyTextFx(); return;
@@ -3175,12 +3234,21 @@ function renderInspector() {
     insp.querySelectorAll('[data-pane]').forEach(x => x.classList.toggle('hidden', x.dataset.pane !== b.dataset.it));
     renderTimeline();   // 속도 탭이면 컷 양 끝이 속도 손잡이로 바뀜
   });
+  if (multiCtx) {   // 같은 종류 여러 개: 맨 위에 안내 + 여러 클립 버튼
+    const kind = { text: '자막', video: '영상', audio: '소리', image: '그림' }[c.type];
+    const btns = c.type === 'text' ? '<button id="iFxAll">고른 자막에 효과</button>' : c.type === 'image' ? '' : '<button id="iNormAll">고른 클립 음량 맞추기</button><button id="iSfxAll">고른 소리를 효과음으로 맞추기</button>';
+    insp.querySelector('.ibody').insertAdjacentHTML('afterbegin', `<div class="multi-bar"><b>${kind} ${cs.length}개 선택</b> · 바꾼 칸만 전부에 들어가요 (나머지 값은 각자 그대로)${btns ? `<div class="row-btns">${btns}</div>` : ''}</div>`);
+    const fa = $('#iFxAll'); if (fa) fa.onclick = () => applyTextFx();
+    const na = $('#iNormAll'); if (na) na.onclick = () => normalizeClips();
+    const sa = $('#iSfxAll'); if (sa) sa.onclick = () => normalizeSfx();
+  }
   bindInspector(c);
   if (c.type === 'text') bindAnimPane(c);
   if (c.type === 'effect') bindEffectRange(c);
   { const r = insp.querySelector('#iEfReset'); if (r) r.onclick = () => { const b = snapshot(); delete c.eff; commit(b); renderInspector(); requestDraw(); }; }
   if (c.type === 'audio' && typeof ttsBind === 'function') ttsBind(c);
   paintRanges(insp);
+  if (multiCtx) markMixed(cs);
 }
 // 슬라이더 채움 표시 (--p)
 function paintRange(r) { const mn = +r.min || 0, mx = +r.max || 100; r.style.setProperty('--p', ((+r.value - mn) / (mx - mn) * 100) + '%'); }
@@ -3203,6 +3271,7 @@ function alignClip(c, how) {
 function defaultScale(c) { const m = mediaById(c.mediaId); return c.type === 'video' && m && m.w ? coverScale(m) : 1; }
 
 function bindInspector(c) {
+  const commit = (b) => { mirrorMulti(b); commitRoot(b); };   // 여러 개 고른 경우 바꾼 칸을 나머지에도
   { const mv = document.querySelector('#iMoveAll'); if (mv) mv.onclick = () => { const on = localStorage.getItem('moveAllKf') !== '1'; localStorage.setItem('moveAllKf', on ? '1' : '0'); mv.querySelector('.ksw').classList.toggle('on', on); toast(on ? '끌면 위치 키프레임이 모두 함께 옮겨져요' : '끌면 재생 위치의 키프레임만 바뀌어요'); }; }
   let before = null;
   const begin = () => { if (!before) before = snapshot(); };
@@ -3224,6 +3293,7 @@ function bindInspector(c) {
     }
     else c[k] = mv;
     if (k === 'fadeIn' || k === 'fadeOut') c[k] = clamp(mv, 0, c.dur / 2);
+    if (multiCtx && before) mirrorMulti(before);   // 슬라이더를 끄는 동안에도 나머지 클립이 같이 바뀜
     requestDraw();
   };
   const sync = (k, mv, except) => insp.querySelectorAll(`[data-k="${k}"]`).forEach(o => { if (o !== except) { o.value = o.type === 'range' ? +P[k].v(mv) : fmtV(k, mv); if (o.type === 'range') paintRange(o); } });
@@ -3329,9 +3399,10 @@ function bindInspector(c) {
     act('#iItalic', () => c.italic = !c.italic);
     act('#iUnder', () => { if (c.underline) delete c.underline; else c.underline = { w: 0.04, gap: 0.64 }; });
     act('#iBold', () => { c.bold = c.bold > 0 ? 0 : 0.008; });
-    q('#iFxPop').onclick = () => applyTextFx([c], { pop: true, bang: false });
-    q('#iFxBang').onclick = () => applyTextFx([c], { pop: true, bang: true });
-    q('#iFxOff').onclick = () => removeTextFx([c]);
+    const fxList = () => multiCtx ? selClips() : [c];
+    q('#iFxPop').onclick = () => applyTextFx(fxList(), { pop: true, bang: false });
+    q('#iFxBang').onclick = () => applyTextFx(fxList(), { pop: true, bang: true });
+    q('#iFxOff').onclick = () => removeTextFx(fxList());
     q('#iFitW').onchange = (e) => { const b = snapshot(); if (e.target.checked) { c.fitWidth = 0.95; fitTextWidth(c); } else delete c.fitWidth; commit(b); renderInspector(); requestDraw(); };
     act('[data-al]', (el) => c.align = el.dataset.al);
     const sc = q('#iStrokeC'); if (sc) sc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.stroke.color || '#000000', { input: (col) => { c.stroke.color = col; requestDraw(); }, done: (ch) => { if (ch) { commit(b); renderInspector(); } } }); };

@@ -2942,12 +2942,41 @@ function unwrapCompound(c) {
   const W = project.width, H = project.height;
   const ctf = { x: c.x || 0, y: c.y || 0, s: c.scale == null ? 1 : c.scale, r: c.rot || 0, o: c.opacity == null ? 1 : c.opacity, v: c.volume == null ? 1 : c.volume };
   const ident = !c.kfs && ctf.x === 0 && ctf.y === 0 && ctf.s === 1 && ctf.r === 0 && ctf.o === 1;
-  if (c.kfs && Object.keys(c.kfs).some(g => g !== 'volume')) toast('복합 클립의 화면 키프레임은 풀 때 반영되지 않아요', 3500);
   const a = ctf.r * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
-  const mapPos = (x, y) => {
-    const px = (x * W / 2) * ctf.s, py = (-y * H / 2) * ctf.s;            // 화면 가운데 기준 px (아래 +)
-    const rx = px * cos - py * sin, ry = px * sin + py * cos;
-    return [(rx + ctf.x * W / 2) / (W / 2), -(ry - ctf.y * H / 2) / (H / 2)];
+  const mapPosBy = (x, y, f) => {   // f = 복합 클립의 { x, y, scale, rot }
+    const ar = f.rot * Math.PI / 180, co = Math.cos(ar), si = Math.sin(ar);
+    const px = (x * W / 2) * f.scale, py = (-y * H / 2) * f.scale;        // 화면 가운데 기준 px (아래 +)
+    const rx = px * co - py * si, ry = px * si + py * co;
+    return [(rx + f.x * W / 2) / (W / 2), -(ry - f.y * H / 2) / (H / 2)];
+  };
+  const mapPos = (x, y) => mapPosBy(x, y, { x: ctf.x, y: ctf.y, scale: ctf.s, rot: ctf.r });
+  // 복합 클립에 화면 키프레임(트래킹 등)이 있으면 안쪽 클립마다 키프레임으로 구워 넣음 (2026-12-18)
+  const SCR = ['pos', 'scale', 'rot', 'opacity'];
+  const cAnim = !!(c.kfs && SCR.some(g => c.kfs[g] && c.kfs[g].length));
+  const F = 1 / (project.fps || 30);
+  const bake = (v) => {
+    const vk = v.kfs || {}, ts = new Set([0, v.dur]);
+    for (const g of SCR) { for (const k of (c.kfs[g] || [])) ts.add(k.t + c.start - v.start); for (const k of (vk[g] || [])) ts.add(k.t); }
+    // 둘 다 움직이면 키 사이도 곱해져 곧은 줄이 아니라서 3칸마다 더 찍음
+    const cMove = (c.kfs.scale && c.kfs.scale.length > 1) || (c.kfs.rot && c.kfs.rot.length > 1);
+    const vMove = (vk.pos && vk.pos.length > 1) || (vk.scale && vk.scale.length > 1);
+    if (cMove && vMove) for (let t = 0; t < v.dur; t += 3 * F) ts.add(t);
+    const T = [...ts].filter(t => t >= -1e-6 && t <= v.dur + 1e-6).map(t => Math.min(v.dur, Math.max(0, +t.toFixed(4)))).sort((x, y) => x - y)
+      .filter((t, i, arr) => i === 0 || t - arr[i - 1] > 1e-4);
+    const pos = [], sc = [], rot = [], op = [];
+    for (const t of T) {
+      const it = R.transformAt(v, v.start + t), ct = R.transformAt(c, v.start + t);
+      const [x, y] = mapPosBy(it.x, it.y, ct);
+      pos.push({ t, x, y }); sc.push({ t, v: it.scale * ct.scale }); rot.push({ t, v: it.rot + ct.rot }); op.push({ t, v: it.opacity * ct.opacity });
+    }
+    const same = (l, ks) => l.every(k => ks.every(n => Math.abs(k[n] - l[0][n]) < 1e-6));
+    const nk = { ...vk };
+    if (same(pos, ['x', 'y'])) { delete nk.pos; } else nk.pos = pos;
+    if (same(sc, ['v'])) { delete nk.scale; } else nk.scale = sc;
+    if (same(rot, ['v'])) { delete nk.rot; } else nk.rot = rot;
+    if (same(op, ['v'])) { delete nk.opacity; } else nk.opacity = op;
+    v.x = pos[0].x; v.y = pos[0].y; v.scale = sc[0].v; v.rot = rot[0].v; v.opacity = op[0].v;
+    v.kfs = Object.keys(nk).length ? nk : undefined; if (!v.kfs) delete v.kfs;
   };
   const ti = Math.max(0, project.tracks.findIndex(t => t.id === c.track));
   const newTracks = c.tracks.map(t => ({ id: 'tr' + uid(), name: t.name }));
@@ -2957,7 +2986,8 @@ function unwrapCompound(c) {
     const v = R.trimToWindow(Object.assign(clone(ic), { start: ic.start + off }), c.start, c.start + c.dur);
     if (!v) continue;
     v.id = 'c' + uid(); v.track = tmap.get(ic.track) || newTracks[0].id;
-    if (!ident && v.type !== 'audio') {
+    if (cAnim && v.type !== 'audio') bake(v);
+    else if (!ident && v.type !== 'audio') {
       [v.x, v.y] = mapPos(v.x || 0, v.y || 0);
       v.scale = (v.scale == null ? 1 : v.scale) * ctf.s; v.rot = (v.rot || 0) + ctf.r; v.opacity = (v.opacity == null ? 1 : v.opacity) * ctf.o;
       if (v.kfs) {

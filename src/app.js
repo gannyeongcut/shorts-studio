@@ -16,7 +16,27 @@ const COLORS = [
   ['#ffffff', '흰색'], ['#f9fe02', '노랑'], ['#ff8e25', '주황'], ['#fe0400', '빨강'], ['#ff7ab8', '분홍'],
   ['#f4c70f', '금색'], ['#3ad7ff', '하늘'], ['#7dff6a', '연두'], ['#000000', '검정']
 ];
-const SPEEDS = [0.42, 0.5, 0.6, 0.7, 0.86, 0.94, 0.97, 0.99, 1, 1.2, 1.5, 2];
+const SPEEDS_DEF = [0.42, 0.5, 0.6, 0.7, 0.86, 0.94, 0.97, 0.99, 1, 1.2, 1.5, 2];
+// 자주 쓰는 배속 — 사용자가 「+」로 넣고 오른쪽 클릭으로 뺌 (2026-12-18). localStorage 'speedList' 에 전체 목록
+const speedList = () => { try { const a = JSON.parse(localStorage.getItem('speedList')); if (Array.isArray(a) && a.length) return a; } catch { } return SPEEDS_DEF.slice(); };
+const saveSpeeds = (a) => localStorage.setItem('speedList', JSON.stringify([...new Set(a.map(x => +(+x).toFixed(2)))].sort((x, y) => x - y)));
+function speedChipsHtml(attr, cur) {
+  return speedList().map(s => `<button data-${attr}="${s}" class="${cur != null && Math.abs(cur - s) < 1e-4 ? 'on' : ''}" title="오른쪽 클릭 = 목록에서 빼기">${s}x</button>`).join('')
+    + `<button class="spd-add" data-spadd="${attr}" title="자주 쓰는 배속 넣기">+</button>`;
+}
+// 칩 누르면 pick, 「+」는 숫자 칸으로 바뀌어 Enter 로 넣음, 오른쪽 클릭은 빼기
+function bindSpeedChips(attr, pick) {
+  insp.querySelectorAll(`[data-${attr}]`).forEach(b => {
+    b.onclick = () => pick(+b.dataset[attr]);
+    b.oncontextmenu = (e) => { e.preventDefault(); const v = +b.dataset[attr]; saveSpeeds(speedList().filter(x => Math.abs(x - v) > 1e-4)); toast(`자주 쓰는 배속에서 ${v}x 를 뺐어요`); renderInspector(); };
+  });
+  insp.querySelectorAll(`[data-spadd="${attr}"]`).forEach(b => b.onclick = () => {
+    const inp = document.createElement('input'); inp.className = 'num spd-new'; inp.placeholder = '1.15'; b.replaceWith(inp); inp.focus();
+    let fin = false; const done = (ok) => { if (fin) return; fin = true; const v = parseFloat(inp.value); if (ok && v > 0) { const nv = clamp(v, SPEED_MIN, SPEED_MAX); saveSpeeds([...speedList(), nv]); toast(`자주 쓰는 배속에 ${+nv.toFixed(2)}x 를 넣었어요`); } renderInspector(); };
+    inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); });
+    inp.addEventListener('blur', () => done(true));
+  });
+}
 
 let PATHS = { userData: os.tmpdir(), resources: '', videos: os.homedir() };
 let FFMPEG = 'ffmpeg';
@@ -3171,11 +3191,11 @@ function renderInspector() {
         const av = cs.filter(c => c.type === 'video' || c.type === 'audio'); if (!av.length) return '';
         const sps = [...new Set(av.map(c => +(c.speed || 1).toFixed(2)))], one = sps.length === 1 ? sps[0] : null;
         return sec('mspeed', `배속 (영상·소리 ${av.length}개)`, `<div class="prow"><div class="pl">배속</div><div class="pc"><div class="nbox"><input class="num" id="iMSpeed" value="${one != null ? one.toFixed(2) : ''}" placeholder="여러 값"><span class="u">x</span></div></div></div>
-          <div class="prow"><div class="pl">자주 쓰는 배속</div><div class="chips">${SPEEDS.map(s => `<button data-msp="${s}" class="${one != null && Math.abs(one - s) < 1e-4 ? 'on' : ''}">${s}x</button>`).join('')}</div></div>
+          <div class="prow"><div class="pl">자주 쓰는 배속</div><div class="chips">${speedChipsHtml('msp', one)}</div></div>
           <div class="mini">고른 클립을 모두 이 배속으로 맞춰요. 짧아진 만큼 뒤쪽 클립이 당겨지고, 걸친 자막은 같은 비율로 맞춰요. 음 높이는 그대로예요.</div>`);
       })()}</div>`;
     { const mi = $('#iMSpeed'); if (mi) { mi.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') mi.blur(); }); mi.addEventListener('focus', () => mi.select()); mi.addEventListener('change', () => { const v = parseFloat(mi.value); if (v > 0) speedMany(v); else renderInspector(); }); }
-      insp.querySelectorAll('[data-msp]').forEach(b => b.onclick = () => speedMany(+b.dataset.msp)); }
+      bindSpeedChips('msp', speedMany); }
     $('#iMatch').onclick = matchLength; $('#iNormAll').onclick = () => normalizeClips(); $('#iSfxAll').onclick = () => normalizeSfx(); $('#iFxAll').onclick = () => applyTextFx(); return;
   }
   const c = cs[0];
@@ -3259,7 +3279,7 @@ function renderInspector() {
         <div class="nbox"><input class="num" id="iSpeed" value="${sp.toFixed(2)}"><span class="u">x</span><div class="stp"><button data-sstep="1">${icon('down', 'up')}</button><button data-sstep="-1">${icon('down')}</button></div></div></div></div>
       <div class="prow"><div class="pl">기간</div><div class="pc dur"><span>${srcLen.toFixed(1)}s</span><span class="arrow"></span>
         <div class="nbox"><input class="num" id="iDur" value="${c.dur.toFixed(1)}"><span class="u">s</span><div class="stp"><button data-dstep="1">${icon('down', 'up')}</button><button data-dstep="-1">${icon('down')}</button></div></div></div></div>
-      <div class="prow"><div class="pl">자주 쓰는 배속</div><div class="chips">${SPEEDS.map(s => `<button data-sp="${s}" class="${Math.abs(sp - s) < 1e-4 ? 'on' : ''}">${s}x</button>`).join('')}</div></div>
+      <div class="prow"><div class="pl">자주 쓰는 배속</div><div class="chips">${speedChipsHtml('sp', sp)}</div></div>
       <div class="mini">음 높이는 그대로 두고 빠르기만 바뀌어요.</div>
       ${(trackById(c.track) || {}).main ? `<label class="chkrow" style="margin-top:12px"><input type="checkbox" id="iRipple" ${rippleOn() ? 'checked' : ''}> 길이가 바뀌면 뒤쪽 자막·소리도 같이 당기기 <span class="mini">(메인 트랙)</span></label><label class="chkrow"><input type="checkbox" id="iStretch" ${stretchSubsOn() ? 'checked' : ''}> 컷 안쪽 자막도 같은 비율로 늘리기·줄이기</label>` : ''}`]);
   }
@@ -3461,7 +3481,7 @@ function bindInspector(c) {
     keyNum(dui, () => { const v = parseFloat(dui.value); if (v > 0) applySpeed(c.dur * (c.speed || 1) / v); else renderInspector(); });
     insp.querySelectorAll('[data-sstep]').forEach(b => b.onclick = () => applySpeed(+((c.speed || 1) + 0.01 * b.dataset.sstep).toFixed(2)));
     insp.querySelectorAll('[data-dstep]').forEach(b => b.onclick = () => { const nd = Math.max(0.1, c.dur + 0.1 * b.dataset.dstep); applySpeed(c.dur * (c.speed || 1) / nd); });
-    insp.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => applySpeed(+b.dataset.sp));
+    bindSpeedChips('sp', applySpeed);
   }
   // 오디오 · 이미지
   act('#iMute', () => c.muted = !c.muted);

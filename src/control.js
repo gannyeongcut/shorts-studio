@@ -525,7 +525,8 @@ async function runChecks() {
   const P = root, F = 1 / (P.fps || 30), W = P.width, H = P.height, out = [];
   const add = (t, kind, msg, c) => out.push({ t: r3(t), kind, msg, id: c ? c.id : null, parent: c && c._parent ? c._parent : null });
   const trk = (c) => (P.tracks.find(t => t.id === c.track) || {});
-  const mains = P.clips.filter(c => trk(c).main && (c.type === 'video' || c.type === 'image' || c.type === 'compound')).sort((a, b) => a.start - b.start);
+  const baseTr = R.baseVideoTrack(P);   // 메인 줄이 비어 있으면 컷이 놓인 그 위 줄
+  const mains = P.clips.filter(c => baseTr && c.track === baseTr.id && (c.type === 'video' || c.type === 'image' || c.type === 'compound')).sort((a, b) => a.start - b.start);
   const mainEnd = mains.length ? Math.max(...mains.map(c => c.start + c.dur)) : 0;
   // 1~2프레임짜리 조각 (복합 클립 안도)
   const walk = (cs, parent, off) => { for (const c of cs) { if (c.dur <= 2 * F + 1e-4) add(off + c.start, 'tiny', `${Math.round(c.dur / F)}프레임짜리 ${({ video: '영상', audio: '소리', text: '자막', image: '이미지', compound: '복합 클립' })[c.type] || c.type} 조각${parent ? ' (복합 클립 안)' : ''}`, Object.assign({}, c, { _parent: parent })); if (c.type === 'compound') walk(c.clips || [], c.id, off + c.start - (c.in || 0)); } };

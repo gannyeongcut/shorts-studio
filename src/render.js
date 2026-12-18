@@ -639,9 +639,21 @@ function templateHole(project, t, getSource, W, H) {
   if (x1 < 0 || opaque < sw * sh * 0.08) return null;   // 비친 곳이 없거나 템플릿이 거의 투명(글자만)이면 창 없음
   return { x: x0 / k, y: y0 / k, w: (x1 - x0 + 1) / k, h: (y1 - y0 + 1) / k };
 }
+// 컷이 놓인 영상 줄: 메인 줄에 영상이 있으면 메인 줄, 비어 있으면(2026-12-18부터 쇼츠는 메인 줄을 비우고 그 위 줄에서 편집)
+// 영상·사진이 있는 줄 중 가장 아래 줄(템플릿 줄 빼고)
+function baseVideoTrack(project) {
+  const vis = (c) => c.type === 'video' || c.type === 'image' || (c.type === 'compound' && !c.tpl);
+  const main = project.tracks.find(tr => tr.main);
+  if (main && project.clips.some(c => c.track === main.id && vis(c))) return main;
+  for (let i = project.tracks.length - 1; i >= 0; i--) {
+    const tr = project.tracks[i]; if (tr.name === '템플릿') continue;
+    if (project.clips.some(c => c.track === tr.id && vis(c))) return tr;
+  }
+  return main || null;
+}
 // 메인 영상이 화면에 차지하는 칸 (없으면 null)
 function mainRect(project, t, getSource, W, H) {
-  const main = project.tracks.find(tr => tr.main);
+  const main = baseVideoTrack(project);
   const mc = main && project.clips.find(c => c.track === main.id && c.type !== 'audio' && isActive(c, t));
   if (!mc || mc.type === 'compound' || mc.type === 'text') return null;
   const s = getSource(mc); if (!s || !s.w || !s.h) return null;
@@ -728,4 +740,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { effectRect, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

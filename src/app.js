@@ -268,6 +268,20 @@ function mediaLen(clip) {
   if (!m || m.type === 'image' || !m.duration) return Infinity;
   return m.duration;
 }
+// 복합 클립 늘리기·줄이기 (2026-12-18): 안쪽 클립 전부를 같은 비율(k)로 — 시작·길이·키프레임 시각 ×k.
+// 자막·이미지·효과는 그대로 길어지고, 영상·소리는 배속 그대로 원본을 더 꺼냄(원본이 모자라면 거기까지), 안쪽 복합 클립은 그 안도 같은 비율로.
+function scaleInner(src, k) {
+  const sk = (kfs, len) => kfs ? Object.fromEntries(Object.entries(kfs).map(([g, l]) => [g, l.map(q => ({ ...q, t: Math.min(len, q.t * k) }))])) : kfs;
+  return src.map(o => {
+    const x = clone(o);
+    x.start = o.start * k;
+    if (x.type === 'compound') { x.clips = scaleInner(o.clips, k); x.in = (o.in || 0) * k; x.dur = Math.min(o.dur * k, R.innerDuration(x) - x.in); }
+    else if (x.type === 'video' || x.type === 'audio') { const room = (mediaLen(x) - (x.in || 0)) / (x.speed || 1); x.dur = Math.max(frame(), Math.min(o.dur * k, room)); }
+    else x.dur = o.dur * k;
+    if (o.kfs) x.kfs = sk(o.kfs, x.dur);
+    return x;
+  });
+}
 function maxDur(clip) {
   if (clip.type === 'compound') return R.innerDuration(clip) - (clip.in || 0);
   if (clip.type === 'text' || clip.type === 'image' || clip.type === 'effect') return Infinity;
@@ -1902,35 +1916,54 @@ function clipEl(c) {
     let lastX = -1e9;
     for (const t of kfTimes(c)) {
       const x = t * pps; if (x - lastX < 8) continue; lastX = x;
-      const dot = document.createElement('div'); dot.className = 'kfd'; dot.style.left = x + 'px'; dot.dataset.t = t; if (Math.abs(T() - (c.start + t)) < frame() / 2) dot.classList.add('on'); if (selKf && selKf.id === c.id && Math.abs(selKf.t - t) < frame() / 2) dot.classList.add('grab'); dot.title = '누르면 이 키프레임으로 가기 (가서 미리보기나 오른쪽 칸에서 값을 고치면 이 키프레임이 바뀌어요) · 좌우로 끌면 시각 옮기기 (재생선은 그대로)';
+      const dot = document.createElement('div'); dot.className = 'kfd'; dot.style.left = x + 'px'; dot.dataset.t = t; if (Math.abs(T() - (c.start + t)) < frame() / 2) dot.classList.add('on'); if (kfGrabbed(c.id, t)) dot.classList.add('grab'); dot.title = '누르면 이 키프레임으로 가기 (가서 미리보기나 오른쪽 칸에서 값을 고치면 이 키프레임이 바뀌어요) · 좌우로 끌면 시각 옮기기 (재생선은 그대로) · Ctrl+누르기 = 하나씩 더 고르기, Shift+누르기 = 그 사이 전부 · Delete = 고른 것 지우기';
       // 누르면 재생선을 그 키프레임에 맞춤 → 그 자리에서 끌거나 값을 바꾸면 이 키프레임이 고쳐짐 (캡컷처럼)
       // 끌면 그 시각의 키프레임(확대·위치·회전 등 그 자리 전부)을 옮김. 한 프레임 단위, 컷 안에서만
       dot.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return; e.stopPropagation(); e.preventDefault();
         if (player.playing) player.pause();
         if (!selection.includes(c.id)) selection = [c.id];
-        selKf = { id: c.id, t };
-        const x0 = e.clientX, f = frame(), before = snapshot();
+        const f = frame();
+        // Ctrl = 하나씩 더하고 빼기, Shift = 먼저 고른 것부터 여기까지 전부 (같은 클립 안에서만) — 2026-12-18
+        if (e.ctrlKey || e.metaKey) {
+          if (selKf && selKf.id === c.id) { const has = selKf.ts.findIndex(q => Math.abs(q - t) < f / 2); if (has >= 0) selKf.ts.splice(has, 1); else selKf.ts.push(t); selKf.a = t; if (!selKf.ts.length) selKf = null; }
+          else selKf = { id: c.id, ts: [t], a: t };
+          renderTimeline(); return;
+        }
+        if (e.shiftKey && selKf && selKf.id === c.id && selKf.a != null) {
+          const lo = Math.min(selKf.a, t) - f / 2, hi = Math.max(selKf.a, t) + f / 2;
+          selKf.ts = kfTimes(c).filter(q => q >= lo && q <= hi);
+          renderTimeline(); return;
+        }
+        const multi = kfGrabbed(c.id, t) && selKf.ts.length > 1;   // 여럿 고른 것 중 하나를 잡으면 다 같이 끔
+        if (!multi) selKf = { id: c.id, ts: [t], a: t };
+        const moveTs = selKf.ts.slice();
+        const x0 = e.clientX, before = snapshot();
         const orig = clone(c.kfs || {});
         let dragging = false, nt = t;
         const mm = (ev) => {
           if (!dragging && Math.abs(ev.clientX - x0) < 4) return;
           dragging = true;
-          nt = clamp(Math.round((t + (ev.clientX - x0) / pps) / f) * f, 0, Math.max(0, c.dur - f));
+          const lo = -Math.min(...moveTs), hi = Math.max(0, c.dur - f) - Math.max(...moveTs);
+          const dlt = clamp(Math.round((t + (ev.clientX - x0) / pps) / f) * f - t, lo, hi);
+          nt = t + dlt;
           const kfs = clone(orig);
           for (const g of Object.keys(kfs)) {
-            const list = kfs[g], k = list.find(k => Math.abs(k.t - t) < f / 2); if (!k) continue;
-            const rest = list.filter(o => o !== k && Math.abs(o.t - nt) >= f / 2);   // 옮긴 자리에 있던 같은 값 키프레임은 덮어씀
-            k.t = nt; kfs[g] = [...rest, k].sort((a, b) => a.t - b.t);
+            const list = kfs[g], mv = list.filter(k => moveTs.some(q => Math.abs(k.t - q) < f / 2)); if (!mv.length) continue;
+            mv.forEach(k => { k.t = Math.round((k.t + dlt) / f) * f; });
+            const rest = list.filter(o => !mv.includes(o) && !mv.some(k => Math.abs(o.t - k.t) < f / 2));   // 옮긴 자리에 있던 같은 값 키프레임은 덮어씀
+            kfs[g] = [...rest, ...mv].sort((a, b) => a.t - b.t);
           }
-          c.kfs = kfs; dot.style.left = nt * pps + 'px'; dot.dataset.t = nt; dot.classList.add('drag');
+          c.kfs = kfs;
+          if (moveTs.length === 1) { dot.style.left = nt * pps + 'px'; dot.dataset.t = nt; dot.classList.add('drag'); }
+          else { selKf.ts = moveTs.map(q => q + dlt); selKf.a = nt; renderTimelineFast(); }
           requestDraw();   // 재생선은 그대로 둠 (끄는 마름모와 겹쳐 보여서 불편 — 2026-12-16 사용자)
         };
         const mu = () => {
           window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
-          if (dragging && Math.abs(nt - t) >= f / 2) { selKf = { id: c.id, t: nt }; commit(before); renderTimeline(); renderInspector(); requestDraw(); }
-          else if (dragging) { c.kfs = orig; renderTimeline(); requestDraw(); }   // 제자리로 돌아오면 아무것도 안 바뀜
-          else { seek(c.start + t); renderTimeline(); renderInspector(); }       // 그냥 누르기 = 그 키프레임으로 가기
+          if (dragging && Math.abs(nt - t) >= f / 2) { selKf = { id: c.id, ts: moveTs.map(q => q + (nt - t)), a: nt }; commit(before); renderTimeline(); renderInspector(); requestDraw(); }
+          else if (dragging) { c.kfs = orig; selKf = { id: c.id, ts: moveTs, a: t }; renderTimeline(); requestDraw(); }   // 제자리로 돌아오면 아무것도 안 바뀜
+          else { selKf = { id: c.id, ts: [t], a: t }; seek(c.start + t); renderTimeline(); renderInspector(); }       // 그냥 누르기 = 그 키프레임으로 가기 (여럿 고른 것도 이 하나로)
         };
         window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
       });
@@ -2010,10 +2043,18 @@ function edgeAutoScroll(getPos, onTick) {
   }, 30);
   return () => clearInterval(timer);
 }
+let selAnchor = null;   // Shift 범위 고르기 기준 클립 id (마지막으로 누른 것)
 function startClipDrag(e, c, mode) {
-  if (e.shiftKey || e.ctrlKey) {
+  const anc = selAnchor && clipById(selAnchor);
+  if (e.shiftKey && !e.ctrlKey && anc && anc.track === c.track && anc !== c) {
+    // Shift = 같은 줄에서 기준 클립부터 여기까지 전부 (2026-12-18)
+    const lo = Math.min(anc.start, c.start), hi = Math.max(anc.start, c.start);
+    const range = clipsOn(c.track).filter(x => x.start >= lo - 1e-6 && x.start <= hi + 1e-6 && !isLocked(x)).map(x => x.id);
+    selection = [...new Set([...selection, ...range])];
+  } else if (e.shiftKey || e.ctrlKey) {
     selection = selection.includes(c.id) ? selection.filter(i => i !== c.id) : [...selection, c.id];
-  } else if (!selection.includes(c.id)) selection = [c.id];
+    selAnchor = c.id;
+  } else { if (!selection.includes(c.id)) selection = [c.id]; selAnchor = c.id; }
   renderTimeline(); renderInspector(); requestDraw();
   const before = snapshot();
   const x0 = e.clientX, y0 = e.clientY, sl0 = tlScroll.scrollLeft, st0 = tlScroll.scrollTop;
@@ -2024,6 +2065,8 @@ function startClipDrag(e, c, mode) {
     if (ids0.size) moving = [...new Set([...moving, ...project.clips.filter(x => x.linkId && ids0.has(x.linkId) && !isLocked(x))])];
   }
   const orig = new Map(moving.map(m => [m.id, { start: m.start, dur: m.dur, in: m.in, sp: m.speed || 1, track: m.track, kfs: m.kfs ? clone(m.kfs) : null }]));
+  const stretchCmp = (mode === 'l' || mode === 'r') && c.type === 'compound' && !c.tpl;   // 복합 클립 끝 = 안쪽을 같은 비율로 늘리고 줄임
+  const cmpInner0 = stretchCmp ? clone(c.clips) : null;
   const ids = moving.map(m => m.id);
   // 메인 트랙 컷 양끝 자르기 = 밀어내기 자르기: 앞뒤에 컷이 붙어 있어도 늘리고 줄일 수 있고,
   // 바뀐 길이만큼 뒤쪽 컷을 밀거나 당김. 뒤쪽 자막·소리는 「뒤쪽도 같이 당기기」가 켜져 있으면 같이 (잠긴 줄 빼고)
@@ -2109,6 +2152,26 @@ function startClipDrag(e, c, mode) {
         changeLenWithRipple(c, () => setSpeed(c, srcLen / nd), true);
       }
       speedTip(ev, c.speed);
+    } else if (stretchCmp) {
+      if (c.autoFit) c.autoFit = false;
+      const o = orig.get(c.id), oEnd = o.start + o.dur;
+      let nd, line;
+      if (mode === 'r') { let ne; [ne, line] = snap(oEnd + dt); nd = ne - o.start; }
+      else { let ns; [ns, line] = snap(o.start + dt); nd = oEnd - ns; }
+      let hi = 3600;
+      if (!rip) {
+        if (mode === 'l') { const prev = clipsOn(c.track).filter(x => x !== c && clipEnd(x) <= o.start + 1e-6).pop(); hi = oEnd - (prev ? clipEnd(prev) : 0); }
+        else { const next = clipsOn(c.track).find(x => x !== c && x.start >= oEnd - 1e-6); if (next) hi = next.start - o.start; }
+      } else if (mode === 'l' && !ripTr.magnet) hi = oEnd;
+      nd = clamp(nd, frame(), Math.max(frame(), hi));
+      showSnap(Math.abs((mode === 'r' ? o.start + nd : oEnd - nd) - (line ?? NaN)) < 1e-6 ? line : null);
+      const k = nd / o.dur;
+      c.clips = scaleInner(cmpInner0, k);
+      c.in = (o.in || 0) * k;
+      c.dur = nd;
+      c.start = mode === 'l' && !(rip && ripTr.magnet) ? oEnd - nd : o.start;
+      if (o.kfs) c.kfs = Object.fromEntries(Object.entries(o.kfs).map(([g, l]) => [g, l.map(q => ({ ...q, t: Math.min(nd, q.t * k) }))]));
+      if (rip) applyRip(c.start + c.dur - oEnd0);
     } else if (mode === 'l') {
       if (c.autoFit) c.autoFit = false;
       const o = orig.get(c.id);
@@ -2540,24 +2603,25 @@ async function sceneSplit(c) {
   toast(`장면 ${cuts.length}곳에서 나눴어요 (${pieces.length}조각)`);
 }
 // 타임라인 마름모를 누르면 그 키프레임을 「잡음」 — Delete 로 그 시각의 키프레임(모든 값·마스크 포함)을 지움
-let selKf = null;   // { id: 클립 id, t: 클립 안 시각 }
+let selKf = null;   // { id: 클립 id, ts: [고른 키프레임 시각(클립 안)], a: Shift 기준 시각 }
+function kfGrabbed(id, t) { return !!(selKf && selKf.id === id && selKf.ts.some(q => Math.abs(q - t) < frame() / 2)); }
 window.addEventListener('mousedown', (e) => { if (selKf && !e.target.closest('.clip .kfd')) { selKf = null; tlRows.querySelectorAll('.clip .kfd.grab').forEach(d => d.classList.remove('grab')); } }, true);
 function deleteGrabbedKf() {
   const c = selKf && clipById(selKf.id); if (!c || !c.kfs) { selKf = null; return false; }
-  const f = frame() / 2, before = snapshot();
+  const f = frame() / 2, before = snapshot(), cnt = selKf.ts.length;
   let n = 0;
   for (const g of Object.keys(c.kfs)) {
-    const list = c.kfs[g], i = list.findIndex(k => Math.abs(k.t - selKf.t) < f);
-    if (i < 0) continue;
+    const list = c.kfs[g], hit = list.filter(k => selKf.ts.some(q => Math.abs(k.t - q) < f));
+    if (!hit.length) continue;
     const val = curGroupVal(c, g);
-    list.splice(i, 1); n++;
-    if (!list.length) { delete c.kfs[g]; setGroupBase(c, g, val); }
+    c.kfs[g] = list.filter(k => !hit.includes(k)); n += hit.length;
+    if (!c.kfs[g].length) { delete c.kfs[g]; setGroupBase(c, g, val); }
   }
   if (!Object.keys(c.kfs).length) delete c.kfs;
   selKf = null;
   if (!n) return false;
   commit(before); renderTimeline(); renderInspector(); requestDraw();
-  toast('키프레임을 지웠어요 (Ctrl+Z로 되돌리기)');
+  toast(`키프레임${cnt > 1 ? ' ' + cnt + '개' : ''}를 지웠어요 (Ctrl+Z로 되돌리기)`);
   return true;
 }
 function deleteSel() {
@@ -2666,6 +2730,7 @@ function changeLenWithRipple(c, fn, quiet) {
 }
 function setSpeed(c, sp) {
   sp = clamp(+sp || 1, 0.1, 10);
+  delete c.gsBase; delete c.gsMul;   // 따로 바꾼 배속 = 새 기준 (그룹 배속 칸은 1× 부터)
   const old = c.speed || 1;
   const srcLen = c.dur * old;
   let nd = srcLen / sp;
@@ -2678,8 +2743,12 @@ function setSpeed(c, sp) {
 // 여러 클립 한 번에 배속 (2026-12-18): 고른 영상·소리 클립의 「지금 배속」에 k를 곱함(0.8배 컷에 1.2 → 0.96배) — 컷마다 원본 구간은 그대로, 길이만 모두 1/k.
 // 줄어든(늘어난) 만큼 뒤쪽 클립을 모든 줄에서 당김(밂). 함께 막는 것: 고른 영상에서 떼어 낸 원본 소리(같은 원본·같은 시작)도 같이 배속,
 // 컷 경계는 프레임에 맞춤, 걸친 자막은 같은 비율, 템플릿(사전 설정)은 줄어든 만큼 뒤에서 자름, 나레이션 겹침·배속 한계는 알림. 잠긴 줄은 그대로, 실행 취소 한 번
-function speedMany(k) {
-  k = +k; if (!(k > 0)) return;
+// (2026-12-18 바꿈) 숫자는 「기준 배속 × 숫자」 — 기준 = 그룹 배속을 처음 걸 때의 배속(c.gsBase). 1.2 다음 1.1 은 1.32 가 아니라 1.1, 1 이면 처음 그대로.
+// 기준 길이는 저장하지 않고 늘 「지금 원본 구간 ÷ 기준 배속」으로 셈 → 배속 뒤에 끝을 자르거나 늘려도 맞음. 컷 길이는 기준에서 바로 프레임에 맞춰 계산해 오가도 안 어긋남.
+// 클립 하나 배속을 따로 바꾸면(setSpeed) 기준이 지워짐 = 그 값이 새 기준.
+const gsMul = (c) => c.gsBase ? (c.gsMul || 1) : 1;   // 건 숫자를 그대로 기억 (프레임에 맞추느라 배속이 아주 조금 달라져도 같은 숫자로 보이게)
+function speedMany(m) {
+  m = +m; if (!(m > 0)) return;
   const F = frame(), total0 = R.projectDuration(project);
   const tpl = (c) => isTemplateClip(c, total0) || (trackById(c.track) || {}).name === '템플릿';
   const contentEnd0 = Math.max(0, ...project.clips.filter(c => !tpl(c)).map(clipEnd));
@@ -2690,12 +2759,28 @@ function speedMany(k) {
   const linked = project.clips.filter(a => a.type === 'audio' && !picked0.has(a.id) && !isLocked(a) && vids.some(v => v.mediaId === a.mediaId && Math.abs(a.start - v.start) < 0.05 && Math.abs((a.in || 0) - (v.in || 0)) < 0.05));
   cs = [...cs, ...linked].sort((a, b) => a.start - b.start);
   const before = snapshot();
-  // 클립마다 새 배속(한계 안), 그 비율로 시간 구간을 늘이고 줄임 — 겹친 클립은 한 구간, 비율은 가장 긴 클립 것
-  const nsp = new Map(); let capped = 0;
-  for (const c of cs) { const o = c.speed || 1, n = clamp(o * k, SPEED_MIN, SPEED_MAX); if (Math.abs(n - o * k) > 1e-6) capped++; nsp.set(c.id, n); }
-  const segs = [];
+  // 기준 맞추기: 컷(영상) 쪽에 걸린 배수(가장 많은 것)를 기준 배수로 — 다른 배수의 클립(예: 처음 고른 나레이션)은 그 배수가 걸려 있던 것으로 봄. 그래야 둘이 같은 방향으로 움직임
+  const ref = cs.filter(c => c.type === 'video').length ? cs.filter(c => c.type === 'video') : cs;
+  const cnt = new Map(); for (const c of ref) { const q = +gsMul(c).toFixed(3); cnt.set(q, (cnt.get(q) || 0) + 1); }
+  const M = [...cnt.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  let rebased = 0;
+  for (const c of cs) { const q = gsMul(c); if (!c.gsBase || Math.abs(q - M) > 1e-3) { if (Math.abs(q - M) > 1e-3) rebased++; c.gsBase = (c.speed || 1) / M; c.gsMul = M; } }
+  // 나레이션 등이 고르지 않은 컷에 걸쳐 있으면 그 컷은 그대로라 말 끝이 어긋남 → 알림만
+  const baseTr = R.baseVideoTrack(project), pickedIds = new Set(cs.map(c => c.id));
+  const straddle = baseTr ? cs.filter(c => c.type === 'audio' && c.track !== baseTr.id && project.clips.some(v => v.track === baseTr.id && !pickedIds.has(v.id) && v.start < clipEnd(c) - 0.02 && clipEnd(v) > c.start + 0.02)).length : 0;
+  // 클립마다 새 배속(한계 안)과 새 길이(기준 길이 ÷ 숫자, 프레임에 맞춤). 그 비율로 시간 구간을 늘이고 줄임 — 겹친 클립은 한 구간, 비율은 가장 긴 클립 것
+  const nsp = new Map(), ndur = new Map(); let capped = 0;
   for (const c of cs) {
-    const r = (c.speed || 1) / nsp.get(c.id), a = c.start, b = clipEnd(c), last = segs[segs.length - 1];
+    const want = c.gsBase * m, n = clamp(want, SPEED_MIN, SPEED_MAX); if (Math.abs(n - want) > 1e-6) capped++; nsp.set(c.id, n);
+    ndur.set(c.id, Math.max(F, Math.round(c.dur * (c.speed || 1) / n / F) * F));
+  }
+  // 시간 구간은 컷(맨 아래 영상 줄의 고른 영상)으로만 정함 — 떼어 낸 소리·나레이션은 그 구간을 따라감(두 컷에 걸친 소리가 구간을 합쳐 버리지 않게)
+  let segSrc = cs.filter(c => c.type === 'video' && baseTr && c.track === baseTr.id);
+  if (!segSrc.length) segSrc = cs.filter(c => c.type === 'video');
+  if (!segSrc.length) segSrc = cs;
+  const segs = [];
+  for (const c of segSrc) {
+    const r = ndur.get(c.id) / c.dur, a = c.start, b = clipEnd(c), last = segs[segs.length - 1];
     if (last && a < last.b - 1e-6) { if (b - a > last.len) { last.r = r; last.len = b - a; } last.b = Math.max(last.b, b); }
     else segs.push({ a, b, r, len: b - a });
   }
@@ -2717,6 +2802,7 @@ function speedMany(k) {
       const src = c.dur * (c.speed || 1);
       c.start = snapF(warp(s0)); const ne = Math.max(c.start + F, snapF(warp(e0)));
       c.dur = ne - c.start; c.speed = +(src / c.dur).toFixed(6);    // 프레임에 맞춘 길이로 배속을 아주 조금 고침
+      c.gsMul = m;
       if (c.kfs) { const ratio = c.dur / (e0 - s0); c.kfs = mapKfs(c.kfs, t => t * ratio); }
     } else if (tpl(c)) {
       c.start = warp(s0); if (e0 >= contentEnd0 - 0.05) c._tplEnd = true;   // 끝까지 덮던 템플릿 — 아래에서 새 내용 끝에 맞춰 자름
@@ -2731,7 +2817,11 @@ function speedMany(k) {
   // 템플릿(사전 설정)은 뒤에서 잘라 새 내용 끝(템플릿 뺀 클립 중 가장 늦게 끝나는 것)에 맞춤 — 앞은 그대로.
   // 전엔 「줄어든 만큼」만 잘라서, 원래 내용보다 길게 덮여 있던 꼬리(빈 영상 창)가 그대로 남았음
   const contentEnd1 = Math.max(0, ...project.clips.filter(c => !tpl(c) && !c._tplEnd).map(clipEnd));
-  for (const c of project.clips) if (c._tplEnd) { delete c._tplEnd; c.dur = Math.max(F, contentEnd1 - c.start); }
+  for (const c of project.clips) if (c._tplEnd) {
+    delete c._tplEnd; c.dur = Math.max(F, contentEnd1 - c.start);   // 줄면 자르고, 늘면(되돌릴 때) 다시 늘림
+    if (c.type === 'compound') { const innerEnd = c.dur + (c.in || 0); for (const x of c.clips) if (x.start < 1e-4 && x.type !== 'audio') x.dur = Math.max(x.dur, innerEnd); c.dur = Math.min(c.dur, R.innerDuration(c) - (c.in || 0)); }
+    else if (c.type === 'video' || c.type === 'audio') c.dur = Math.min(c.dur, maxDur(c));
+  }
   // 나레이션 겹침 — 나레이션은 빨라지지 않고 자리만 당겨져서 서로 닿을 수 있음
   const narr = project.clips.filter(c => c.type === 'audio' && /나레이션/.test((trackById(c.track) || {}).name || '')).sort((a, b) => a.start - b.start);
   let over = 0; for (let i = 1; i < narr.length; i++) if (narr[i].start < clipEnd(narr[i - 1]) - 0.02) over++;
@@ -2739,9 +2829,9 @@ function speedMany(k) {
   const tailOver = contentEnd1 - visEnd;   // 빨라진 영상보다 나레이션·소리가 길게 남음 → 그동안 영상 창이 빔
   commit(before); renderTimeline(); renderInspector(); requestDraw();
   const d = R.projectDuration(project) - total0;
-  const extra = [tailOver > 0.05 ? `⚠ 마지막 컷 뒤로 소리·자막이 ${tailOver.toFixed(2)}초 남음(템플릿은 거기까지)` : '', linked.length ? `떼어 낸 소리 ${linked.length}개도 같이` : '', capped ? `${capped}개는 배속 한계(${SPEED_MIN}~${SPEED_MAX})에 걸림` : '', over ? `⚠ 나레이션 ${over}곳 겹침` : ''].filter(Boolean).join(' · ');
-  toast(`${cs.length}개 클립 배속 ×${+k.toFixed(3)} · 전체 ${Math.abs(d).toFixed(2)}초 ${d <= 0 ? '짧아짐' : '길어짐'}${extra ? ' · ' + extra : ''}`, extra ? 6000 : 3000);
-  return { n: cs.length, linked: linked.length, capped, over, delta: d };
+  const extra = [tailOver > 0.05 ? `⚠ 마지막 컷 뒤로 소리·자막이 ${tailOver.toFixed(2)}초 남음(템플릿은 거기까지)` : '', linked.length ? `떼어 낸 소리 ${linked.length}개도 같이` : '', rebased ? `${rebased}개는 기준을 컷에 맞춤` : '', capped ? `${capped}개는 배속 한계(${SPEED_MIN}~${SPEED_MAX})에 걸림` : '', over ? `⚠ 나레이션 ${over}곳 겹침` : '', straddle ? `⚠ 나레이션 ${straddle}개가 고르지 않은 컷에 걸쳐 있어 말 끝이 어긋날 수 있음(그 컷도 같이 고르면 맞음)` : ''].filter(Boolean).join(' · ');
+  toast(`${cs.length}개 클립 배속 기준×${+m.toFixed(3)} · 전체 ${Math.abs(d).toFixed(2)}초 ${d <= 0 ? '짧아짐' : '길어짐'}${extra ? ' · ' + extra : ''}`, extra ? 6000 : 3000);
+  return { n: cs.length, linked: linked.length, capped, over, rebased, straddle, delta: d };
 }
 function matchLength() {
   const cs = selClips();
@@ -2943,12 +3033,41 @@ function unwrapCompound(c) {
   const W = project.width, H = project.height;
   const ctf = { x: c.x || 0, y: c.y || 0, s: c.scale == null ? 1 : c.scale, r: c.rot || 0, o: c.opacity == null ? 1 : c.opacity, v: c.volume == null ? 1 : c.volume };
   const ident = !c.kfs && ctf.x === 0 && ctf.y === 0 && ctf.s === 1 && ctf.r === 0 && ctf.o === 1;
-  if (c.kfs && Object.keys(c.kfs).some(g => g !== 'volume')) toast('복합 클립의 화면 키프레임은 풀 때 반영되지 않아요', 3500);
   const a = ctf.r * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
-  const mapPos = (x, y) => {
-    const px = (x * W / 2) * ctf.s, py = (-y * H / 2) * ctf.s;            // 화면 가운데 기준 px (아래 +)
-    const rx = px * cos - py * sin, ry = px * sin + py * cos;
-    return [(rx + ctf.x * W / 2) / (W / 2), -(ry - ctf.y * H / 2) / (H / 2)];
+  const mapPosBy = (x, y, f) => {   // f = 복합 클립의 { x, y, scale, rot }
+    const ar = f.rot * Math.PI / 180, co = Math.cos(ar), si = Math.sin(ar);
+    const px = (x * W / 2) * f.scale, py = (-y * H / 2) * f.scale;        // 화면 가운데 기준 px (아래 +)
+    const rx = px * co - py * si, ry = px * si + py * co;
+    return [(rx + f.x * W / 2) / (W / 2), -(ry - f.y * H / 2) / (H / 2)];
+  };
+  const mapPos = (x, y) => mapPosBy(x, y, { x: ctf.x, y: ctf.y, scale: ctf.s, rot: ctf.r });
+  // 복합 클립에 화면 키프레임(트래킹 등)이 있으면 안쪽 클립마다 키프레임으로 구워 넣음 (2026-12-18)
+  const SCR = ['pos', 'scale', 'rot', 'opacity'];
+  const cAnim = !!(c.kfs && SCR.some(g => c.kfs[g] && c.kfs[g].length));
+  const F = 1 / (project.fps || 30);
+  const bake = (v) => {
+    const vk = v.kfs || {}, ts = new Set([0, v.dur]);
+    for (const g of SCR) { for (const k of (c.kfs[g] || [])) ts.add(k.t + c.start - v.start); for (const k of (vk[g] || [])) ts.add(k.t); }
+    // 둘 다 움직이면 키 사이도 곱해져 곧은 줄이 아니라서 3칸마다 더 찍음
+    const cMove = (c.kfs.scale && c.kfs.scale.length > 1) || (c.kfs.rot && c.kfs.rot.length > 1);
+    const vMove = (vk.pos && vk.pos.length > 1) || (vk.scale && vk.scale.length > 1);
+    if (cMove && vMove) for (let t = 0; t < v.dur; t += 3 * F) ts.add(t);
+    const T = [...ts].filter(t => t >= -1e-6 && t <= v.dur + 1e-6).map(t => Math.min(v.dur, Math.max(0, +t.toFixed(4)))).sort((x, y) => x - y)
+      .filter((t, i, arr) => i === 0 || t - arr[i - 1] > 1e-4);
+    const pos = [], sc = [], rot = [], op = [];
+    for (const t of T) {
+      const it = R.transformAt(v, v.start + t), ct = R.transformAt(c, v.start + t);
+      const [x, y] = mapPosBy(it.x, it.y, ct);
+      pos.push({ t, x, y }); sc.push({ t, v: it.scale * ct.scale }); rot.push({ t, v: it.rot + ct.rot }); op.push({ t, v: it.opacity * ct.opacity });
+    }
+    const same = (l, ks) => l.every(k => ks.every(n => Math.abs(k[n] - l[0][n]) < 1e-6));
+    const nk = { ...vk };
+    if (same(pos, ['x', 'y'])) { delete nk.pos; } else nk.pos = pos;
+    if (same(sc, ['v'])) { delete nk.scale; } else nk.scale = sc;
+    if (same(rot, ['v'])) { delete nk.rot; } else nk.rot = rot;
+    if (same(op, ['v'])) { delete nk.opacity; } else nk.opacity = op;
+    v.x = pos[0].x; v.y = pos[0].y; v.scale = sc[0].v; v.rot = rot[0].v; v.opacity = op[0].v;
+    v.kfs = Object.keys(nk).length ? nk : undefined; if (!v.kfs) delete v.kfs;
   };
   const ti = Math.max(0, project.tracks.findIndex(t => t.id === c.track));
   const newTracks = c.tracks.map(t => ({ id: 'tr' + uid(), name: t.name }));
@@ -2958,7 +3077,8 @@ function unwrapCompound(c) {
     const v = R.trimToWindow(Object.assign(clone(ic), { start: ic.start + off }), c.start, c.start + c.dur);
     if (!v) continue;
     v.id = 'c' + uid(); v.track = tmap.get(ic.track) || newTracks[0].id;
-    if (!ident && v.type !== 'audio') {
+    if (cAnim && v.type !== 'audio') bake(v);
+    else if (!ident && v.type !== 'audio') {
       [v.x, v.y] = mapPos(v.x || 0, v.y || 0);
       v.scale = (v.scale == null ? 1 : v.scale) * ctf.s; v.rot = (v.rot || 0) + ctf.r; v.opacity = (v.opacity == null ? 1 : v.opacity) * ctf.o;
       if (v.kfs) {
@@ -2972,13 +3092,25 @@ function unwrapCompound(c) {
     made.push(v);
   }
   project.clips = project.clips.filter(x => x !== c);
+  // 꺼낸 클립을 바깥에 이미 있는 줄로 돌려보냄 (2026-12-18) — 풀 때마다 줄이 늘어나지 않게.
+  // 안쪽 줄마다: 이름이 같은 바깥 줄 → (영상 줄이면) 복합 클립이 있던 줄 순서로, 그 구간이 비어 있으면 거기에 둠. 못 둔 것만 새 줄.
+  const origTr = trackById(c.track);
+  const baseIn = R.baseVideoTrack({ tracks: c.tracks, clips: c.clips });
+  const fits = (tid, group) => group.every(v => ![...project.clips, ...made].some(o => o !== v && !group.includes(o) && o.track === tid && v.start < clipEnd(o) - 1e-6 && clipEnd(v) > o.start + 1e-6));
+  c.tracks.forEach((it, i) => {
+    const group = made.filter(v => v.track === newTracks[i].id); if (!group.length) return;
+    const cands = project.tracks.filter(t => t.name === it.name && t.name !== '템플릿');
+    if (origTr && baseIn && baseIn.id === it.id && !cands.includes(origTr)) cands.push(origTr);
+    if (origTr && cands.includes(origTr)) { cands.splice(cands.indexOf(origTr), 1); cands.unshift(origTr); }
+    const home = cands.find(t => fits(t.id, group));
+    if (home) group.forEach(v => { v.track = home.id; });
+  });
   project.tracks.splice(ti, 0, ...newTracks);
   for (const v of made) { project.clips.push(v); }
   // 원래 트랙이 비었으면 거기로 (메인 영상 자리 유지)
-  const origTr = trackById(c.track);
-  if (origTr && !project.clips.some(x => x.track === origTr.id)) {
-    const vis = made.filter(v => v.type !== 'audio' && v.type !== 'text');
-    if (vis.length && vis.every(v => v.track === vis[0].track)) for (const v of vis) v.track = origTr.id;
+  if (origTr && !project.clips.some(x => x.track === origTr.id && !made.includes(x))) {
+    const vis = made.filter(v => v.type !== 'audio' && v.type !== 'text' && newTracks.some(t => t.id === v.track));
+    if (vis.length && vis.every(v => v.track === vis[0].track) && fits(origTr.id, vis)) for (const v of vis) v.track = origTr.id;
   }
   project.tracks = project.tracks.filter(t => !newTracks.includes(t) || project.clips.some(x => x.track === t.id));
   compactMain();
@@ -3338,13 +3470,14 @@ function projectPane() {
 function multiSpeedSec(cs) {
         const av = cs.filter(c => c.type === 'video' || c.type === 'audio'); if (!av.length) return '';
         const sps = [...new Set(av.map(c => +(c.speed || 1).toFixed(2)))];
-        return sec('mspeed', `배속 (영상·소리 ${av.length}개)`, `<div class="prow"><div class="pl">지금 배속에 곱하기</div><div class="pc"><div class="nbox"><input class="num" id="iMSpeed" value="1"><span class="u">×</span></div></div></div>
-          <div class="prow"><div class="pl">자주 쓰는 배속</div><div class="chips">${speedChipsHtml('msp', null)}</div></div>
-          <div class="mini">지금 배속: ${sps.slice(0, 6).map(x => x + 'x').join(' · ')}${sps.length > 6 ? ' …' : ''}. 각 클립의 지금 배속에 곱해요(0.8배 컷에 1.2 → 0.96배) — 컷 길이가 모두 같은 비율로 줄고, 뒤쪽 클립이 그만큼 당겨지고, 템플릿은 뒤에서 잘려요. 떼어 낸 원본 소리도 같이, 음 높이는 그대로예요.</div>`);
+        const muls = [...new Set(av.map(c => +gsMul(c).toFixed(2)))], one = muls.length === 1 ? muls[0] : null;
+        return sec('mspeed', `배속 (영상·소리 ${av.length}개)`, `<div class="prow"><div class="pl">기준 배속에 곱하기</div><div class="pc"><div class="nbox"><input class="num" id="iMSpeed" value="${one == null ? '' : one}" placeholder="여러 값"><span class="u">×</span></div></div></div>
+          <div class="prow"><div class="pl">자주 쓰는 배속</div><div class="chips">${speedChipsHtml('msp', one)}</div></div>
+          <div class="mini">지금 배속: ${sps.slice(0, 6).map(x => x + 'x').join(' · ')}${sps.length > 6 ? ' …' : ''}. 숫자는 늘 기준(그룹 배속 걸기 전 배속) × 숫자예요 — 0.8배 컷에 1.2 → 0.96배, 다시 1.1 → 0.88배, 1 → 0.8배로 돌아와요. 컷 길이가 같은 비율로 바뀌고 뒤쪽 클립·템플릿 끝이 따라가요. 떼어 낸 원본 소리도 같이, 음 높이는 그대로예요.</div>`);
 }
 function bindMultiSpeed() {
   const mi = $('#iMSpeed'); if (!mi) return;
-  mi.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') mi.blur(); }); mi.addEventListener('focus', () => mi.select()); mi.addEventListener('change', () => { const v = parseFloat(mi.value); if (v > 0 && Math.abs(v - 1) > 1e-6) speedMany(v); else renderInspector(); });
+  mi.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') mi.blur(); }); mi.addEventListener('focus', () => mi.select()); mi.addEventListener('change', () => { const v = parseFloat(mi.value); if (v > 0) speedMany(v); else renderInspector(); });
   bindSpeedChips('msp', speedMany);
 }
 function renderInspector() {
@@ -5014,7 +5147,9 @@ async function exportVideo(out, opt, setP) {
   const SP = clamp(+opt.speed || 1, 0.25, 4), outTotal = total / SP;   // 배속해서 내보내기: 화면은 SP배 간격으로 뽑고, 소리는 음 높이 그대로 빠르게
   const nFrames = Math.max(1, Math.round(outTotal * F));
   let cancelled = false; const procs = new Set();
-  exportCancel = () => { cancelled = true; for (const p of procs) try { p.kill(); } catch { } };
+  // 취소하면 기다리던 것(인코더가 더 받을 준비, 원본 장면 읽기)도 바로 풀어 줌 — 안 그러면 꺼진 ffmpeg 를 영영 기다려 앱이 멈춤 (2026-12-18)
+  let cancelRes; const cancelP = new Promise(r => { cancelRes = r; });
+  exportCancel = () => { cancelled = true; cancelRes(); for (const p of procs) try { p.kill(); } catch { } };
   await ensureAllFonts();
   // 이미지 미리 불러오기
   for (const c of R.leafClips(project)) if (c.type === 'image') { const m = mediaById(c.mediaId); if (m) await loadImage(resolveMediaPath(m)); }
@@ -5100,7 +5235,8 @@ async function exportVideo(out, opt, setP) {
     '-c:a', 'aac', '-b:a', '384k', '-ar', '48000', '-ac', '2', '-shortest', '-movflags', '+faststart', out], { windowsHide: true });
   procs.add(enc);
   let encErr = ''; enc.stderr.on('data', d => encErr += d);
-  const encDone = new Promise(res => enc.on('close', res));
+  let encClosed = false;
+  const encDone = new Promise(res => enc.on('close', (c) => { encClosed = true; res(c); }));
   enc.stdin.on('error', () => { });
   const decoders = new Map();
   const t0 = performance.now();
@@ -5108,7 +5244,7 @@ async function exportVideo(out, opt, setP) {
     const prof = opt.profile || {}; Object.assign(prof, { decode: 0, render: 0, read: 0, write: 0, frames: 0 });
     const pnow = () => performance.now();
     for (let n = 0; n < nFrames; n++) {
-      if (cancelled) break;
+      if (cancelled || encClosed) break;   // 인코더가 먼저 죽으면(디스크 꽉 참 등) 더 그리지 않고 아래에서 오류로
       const t = n / F * SP;
       let q0 = pnow();
       // 필요한 디코더 열고 끝난 것 닫기
@@ -5120,7 +5256,7 @@ async function exportVideo(out, opt, setP) {
           let d = decoders.get(c.id);
           const m = mediaById(c.mediaId);
           if (!d && m && m.w && fs.existsSync(resolveMediaPath(m))) { d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height), opt.scale); decoders.set(c.id, d); procs.add(d.p); }
-          if (d) sources.set(c.id, await d.frameAt(t - c.start));
+          if (d) sources.set(c.id, await Promise.race([d.frameAt(t - c.start), cancelP.then(() => null)]));
         } else if (decoders.has(c.id) && t >= clipEnd(c)) { decoders.get(c.id).kill(); decoders.delete(c.id); }
         else if (!decoders.has(c.id) && c.start > t && c.start - t < PREFETCH_SEC) {   // 곧 시작할 컷은 미리 열어 앞부분을 읽어 둠
           const m = mediaById(c.mediaId);
@@ -5136,7 +5272,8 @@ async function exportVideo(out, opt, setP) {
       let q2 = pnow(); prof.render += q2 - q1;
       const data = ctx.getImageData(0, 0, W, H).data;
       let q3 = pnow(); prof.read += q3 - q2;
-      if (!enc.stdin.write(Buffer.from(data.buffer, data.byteOffset, data.length))) await new Promise(r => enc.stdin.once('drain', r));
+      if (cancelled) break;
+      if (!enc.stdin.write(Buffer.from(data.buffer, data.byteOffset, data.length))) await Promise.race([new Promise(r => enc.stdin.once('drain', r)), encDone, cancelP]);
       prof.write += pnow() - q3; prof.frames++;
       if (n % 5 === 0) {
         const el = (performance.now() - t0) / 1000, rate = (n + 1) / el, left = (nFrames - n) / rate;
@@ -5148,7 +5285,7 @@ async function exportVideo(out, opt, setP) {
     for (const d of decoders.values()) d.kill();
     enc.stdin.end();
   }
-  const code = await encDone;
+  const code = await Promise.race([encDone, cancelP.then(() => new Promise(r => setTimeout(r, 3000))).then(() => { try { enc.kill('SIGKILL'); } catch { } return -1; })]);   // 취소 뒤 3초 안에 안 닫히면 강제로
   try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { }
   if (cancelled) { try { fs.unlinkSync(out); } catch { } return 'cancel'; }
   if (code !== 0) throw new Error('인코딩 실패: ' + encErr.slice(-300));

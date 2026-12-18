@@ -2425,9 +2425,10 @@ tlScroll.addEventListener('scroll', () => {
 });
 // 휠 확대 — 캡컷과 같은 단계식 (2026-12-18 캡컷 화면 녹화를 프레임마다 재서 맞춤):
 //  · 단계 간격은 초당 px 로 일정한 덧셈. 25~62px/초 구간은 2.44씩, 62~155 구간은 6.1씩 — 구간마다 2.5배
-//  · 휠 신호가 조금씩 쌓여 한 칸(델타 33)이 되면 한 단계. 밀린 단계는 한 프레임에 하나씩 바로 바꿈(여운 없음)
+//  · 휠 한 칸 = 3단계, 한 프레임에 하나씩 바로 바꿈(여운 없음). 세게 굴려도 한 칸에 3단계 그대로
 //  · 도는 동안엔 클립 위치·폭만 옮기고(썸네일·파형은 늘려서 보여 줌), 멈추면 한 번만 새로 그림
 const wheelZoom = { acc: 0, steps: 0, x: 0, raf: 0, done: 0 };
+const WHEEL_STEPS = 3;   // 휠 한 칸에 움직이는 단계 수 (캡컷 녹화: 한 칸에 3~4단계)
 function zoomLevelStep(p, dir) {
   const band = (q) => Math.floor(Math.log(q / 25) / Math.log(2.5) + 1e-9);
   const k = band(dir > 0 ? p : p - 1e-6);               // 줄일 땐 아래 구간 간격으로 (경계에서 같은 값으로 돌아오게)
@@ -2450,9 +2451,15 @@ function applyWheelZoom() {
 tlScroll.addEventListener('wheel', (e) => {
   if (e.ctrlKey || e.metaKey) {   // 맥은 Command+휠 (트랙패드 벌리기는 ctrlKey 로 옴)
     e.preventDefault();
-    if (Math.sign(e.deltaY) === Math.sign(wheelZoom.steps)) { wheelZoom.steps = 0; wheelZoom.acc = 0; }   // 방향을 바꾸면 밀린 단계는 버림
-    wheelZoom.acc -= clamp(e.deltaY, -300, 300);
-    const n = Math.trunc(wheelZoom.acc / 33); wheelZoom.acc -= n * 33; wheelZoom.steps += n;
+    // 세게 굴려도 빨라지지 않게: 휠 신호 크기(맥은 빨리 굴리면 델타가 커짐)는 안 보고 방향만 봄.
+    // 신호 하나 = 3단계(한 프레임에 하나씩). 밀린 단계는 3을 넘지 않게 — 손을 떼면 바로 멈춤
+    const dir = -Math.sign(e.deltaY); if (!dir) return;
+    if (dir !== Math.sign(wheelZoom.acc)) wheelZoom.acc = 0;
+    wheelZoom.acc += Math.abs(e.deltaY) * dir;
+    if (Math.abs(wheelZoom.acc) < 4) return;   // 트랙패드처럼 아주 잘게 오면 조금 모아서
+    wheelZoom.acc = 0;
+    if (dir !== Math.sign(wheelZoom.steps)) wheelZoom.steps = 0;
+    wheelZoom.steps = dir * WHEEL_STEPS;
     wheelZoom.x = e.clientX - tlScroll.getBoundingClientRect().left;
     clearTimeout(wheelZoom.done);
     if (!wheelZoom.raf) wheelZoom.raf = requestAnimationFrame(applyWheelZoom);

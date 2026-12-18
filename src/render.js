@@ -345,7 +345,7 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   ctx.translate(cx, cy);
   if (tf.rot) ctx.rotate(tf.rot * Math.PI / 180);
   ctx.globalAlpha *= tf.opacity;
-  ctx.font = `${px}px "${family}", "Malgun Gothic", sans-serif`;
+  ctx.font = `${px}px "${family}", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif`;
   ctx.letterSpacing = ((clip.letterSpacing || 0) * px) + 'px';
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
@@ -522,7 +522,7 @@ function maskShape(g, m, dw, dh) {
   g.translate((m.x || 0) * dw / 2, -(m.y || 0) * dh / 2); g.rotate((m.rot || 0) * Math.PI / 180);
   if (m.type === 'text') {
     const w = Math.abs((m.w ?? 0.5) * dw), h = Math.abs((m.h ?? 0.5) * dh);
-    const txt = String(m.text || '텍스트').split('\n'), fam = m.font || '"Pretendard", "Malgun Gothic", sans-serif';
+    const txt = String(m.text || '텍스트').split('\n'), fam = m.font || '"Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
     g.font = `900 100px ${fam}`; g.textAlign = 'center'; g.textBaseline = 'middle';
     const tw = Math.max(1, ...txt.map(x => g.measureText(x).width)), th = 115 * txt.length;
     g.scale(w / tw, h / th);

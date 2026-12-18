@@ -6,6 +6,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
+    "pack:mac": "bash scripts/pack-mac.sh",
     "pack:win": "electron-packager . ShortsStudio --platform=win32 --arch=x64 --out=dist --overwrite --icon=assets/icon.ico --ignore=\"^/(dist|test|tools|vendor|HANDOFF.md|CLAUDE.md)\" --extra-resource=vendor/ffmpeg.exe"
   },
   "devDependencies": {

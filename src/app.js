@@ -352,6 +352,7 @@ function scanFonts() {
   const dirs = [];
   if (process.env.WINDIR) dirs.push(path.join(process.env.WINDIR, 'Fonts'));
   if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Windows', 'Fonts'));
+  if (process.platform === 'darwin') dirs.push('/System/Library/Fonts', '/System/Library/Fonts/Supplemental', '/Library/Fonts', path.join(os.homedir(), 'Library', 'Fonts'));   // 맥 글꼴 폴더
   dirs.push(path.join(PATHS.userData, 'fonts'));
   if (process.env.SHORTS_FONT_DIR) dirs.push(process.env.SHORTS_FONT_DIR);
   const cacheFile = path.join(PATHS.userData, 'fontnames.json');
@@ -1286,7 +1287,7 @@ function drawLoading() {
   if (now - loadingSince < 1000) return;
   const sr = stageRectIn(), cx = sr.ox + sr.w / 2, cy = sr.oy + sr.h / 2;
   octx.save();
-  octx.font = '600 13px "Malgun Gothic", sans-serif'; octx.textAlign = 'center'; octx.textBaseline = 'middle';
+  octx.font = '600 13px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif'; octx.textAlign = 'center'; octx.textBaseline = 'middle';
   const msg = '영상 불러오는 중…', w = octx.measureText(msg).width + 46;
   octx.fillStyle = 'rgba(0,0,0,.72)'; octx.beginPath(); octx.roundRect(cx - w / 2, cy - 18, w, 36, 18); octx.fill();
   const a = (now / 160) % (Math.PI * 2);
@@ -1337,7 +1338,7 @@ function drawShortsUI(g, sr) {
   gr = g.createLinearGradient(0, Y(0.78), 0, oy + h); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.55)'); g.fillStyle = gr; g.fillRect(ox, Y(0.78), w, h * 0.22);
   g.fillStyle = '#fff'; g.strokeStyle = '#fff'; g.lineCap = 'round'; g.lineJoin = 'round';
   g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = u * 0.8;
-  const font = (px, wgt = 600) => { g.font = `${wgt} ${px}px "Malgun Gothic", sans-serif`; };
+  const font = (px, wgt = 600) => { g.font = `${wgt} ${px}px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif`; };
   // 상태 표시줄
   font(u * 4.2); g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText('9:41', X(0.07), Y(0.033));
   for (let i = 0; i < 4; i++) g.fillRect(X(0.80) + i * u * 1.5, Y(0.04) - (i + 1) * u * 0.7, u * 1, (i + 1) * u * 0.7);
@@ -3823,13 +3824,18 @@ function deserialize(txt) {
 // ───────────────────────── CapCut 프로젝트 가져오기 ─────────────────────────
 // 사용자 본인의 CapCut 프로젝트(draft_content.json)를 읽기만 해서 강냉컷 프로젝트로 옮김. CapCut 파일은 건드리지 않음.
 // (폭싹 세션의 capcut_to_ssp.py 를 옮긴 것)
-const capcutDir = () => path.join(process.env.LOCALAPPDATA || '', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft');
+// 맥: ~/Movies/CapCut/User Data/Projects/com.lveditor.draft · SHORTS_CAPCUT_DIR 로 다른 폴더(시험용 사본) 지정 가능
+const capcutDir = () => process.env.SHORTS_CAPCUT_DIR || (process.platform === 'darwin'
+  ? path.join(os.homedir(), 'Movies', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft')
+  : path.join(process.env.LOCALAPPDATA || '', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft'));
+// 윈도 CapCut = draft_content.json · 맥 CapCut = draft_info.json (내용 형식은 같음)
+const ccDraftFile = (folder) => ['draft_content.json', 'draft_info.json'].map(n => path.join(folder, n)).find(p => fs.existsSync(p)) || null;
 function listCapcutDrafts() {
   const dir = capcutDir(); if (!fs.existsSync(dir)) return [];
   const out = [];
   for (const n of fs.readdirSync(dir)) {
     const f = path.join(dir, n);
-    if (!fs.existsSync(path.join(f, 'draft_content.json'))) continue;
+    if (!ccDraftFile(f)) continue;
     let meta = {}; try { meta = JSON.parse(fs.readFileSync(path.join(f, 'draft_meta_info.json'), 'utf8')); } catch { }
     const cover = path.join(f, 'draft_cover.jpg');
     out.push({ folder: f, name: meta.draft_name || n, duration: (meta.tm_duration || 0) / 1e6, modified: meta.tm_draft_modified ? meta.tm_draft_modified / 1000 : fs.statSync(f).mtimeMs, cover: fs.existsSync(cover) ? cover : null });
@@ -3838,7 +3844,7 @@ function listCapcutDrafts() {
 }
 async function convertCapcut(folder, onStep) {
   const US = 1e6, IMG = /\.(png|jpe?g|webp|bmp|gif)$/i;
-  const d = JSON.parse(fs.readFileSync(path.join(folder, 'draft_content.json'), 'utf8').replace(/^﻿/, ''));
+  const d = JSON.parse(fs.readFileSync(ccDraftFile(folder), 'utf8').replace(/^﻿/, ''));
   const hexc = (c) => '#' + c.slice(0, 3).map(v => Math.round(clamp(v, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
   const media = new Map(), warn = new Set();
   let n = 0; const nid = (p) => p + (++n);
@@ -3959,9 +3965,9 @@ function showCapcutPicker() {
   m.querySelector('#ccSearch').addEventListener('input', draw);
   m.querySelector('#ccSearch').addEventListener('keydown', (e) => e.stopPropagation());
   m.querySelector('#ccFolder').onclick = async () => {
-    const [f] = await ipcRenderer.invoke('open-files', { title: 'CapCut 프로젝트 폴더 (draft_content.json 이 있는 폴더)', properties: ['openDirectory'], defaultPath: capcutDir() });
+    const [f] = await ipcRenderer.invoke('open-files', { title: 'CapCut 프로젝트 폴더 (draft_content.json · 맥은 draft_info.json 이 있는 폴더)', properties: ['openDirectory'], defaultPath: capcutDir() });
     if (!f) return;
-    if (!fs.existsSync(path.join(f, 'draft_content.json'))) { m.querySelector('#ccMsg').textContent = '그 폴더엔 draft_content.json 이 없어요.'; return; }
+    if (!ccDraftFile(f)) { m.querySelector('#ccMsg').textContent = '그 폴더엔 draft_content.json(맥: draft_info.json) 이 없어요.'; return; }
     doImport(f, path.basename(f));
   };
   let busy = false;
@@ -4006,6 +4012,7 @@ const crypto = require('crypto');
 const ccUuid = () => crypto.randomUUID().toUpperCase();
 const US = 1e6, usOf = (t) => Math.round(t * US);
 function capcutRunning() {
+  if (process.platform === 'darwin') { try { execSync('pgrep -x CapCut', { stdio: 'ignore' }); return true; } catch { return false; } }   // pgrep: 없으면 끝 코드 1
   try { return /CapCut\.exe/i.test(execSync('tasklist /FI "IMAGENAME eq CapCut.exe" /NH', { encoding: 'utf8', windowsHide: true })); } catch { return false; }
 }
 // 바탕 프로젝트의 견본 모으기 (안쪽 복합 클립 초안까지)
@@ -4033,7 +4040,7 @@ function pickCapcutBase(prefer) {
   const order = prefer ? [...list.filter(p => p.folder === prefer), ...list.filter(p => p.folder !== prefer)] : list;
   for (const p of order.slice(0, 25)) {
     try {
-      const d = JSON.parse(fs.readFileSync(path.join(p.folder, 'draft_content.json'), 'utf8').replace(/^﻿/, ''));
+      const d = JSON.parse(fs.readFileSync(ccDraftFile(p.folder), 'utf8').replace(/^﻿/, ''));
       const ex = collectExemplars(d);
       if (ex.video && ex.audio && ex.text) return { ...p, d, ex };
     } catch { }
@@ -4222,7 +4229,7 @@ async function exportToCapcut() {
     }
     // 3) 새 초안 쓰기 (Timelines 안 사본까지)
     const txt = JSON.stringify(built.draft);
-    for (const f of walkFiles(N)) if (/[\\/]draft_content\.json(\.bak)?$/i.test(f)) fs.writeFileSync(f, txt);
+    for (const f of walkFiles(N)) if (/[\\/]draft_(content|info)\.json(\.bak)?$/i.test(f)) fs.writeFileSync(f, txt);   // 맥은 draft_info.json
     // 4) 프로젝트 정보
     const now = Date.now() * 1000;
     const meta = JSON.parse(fs.readFileSync(path.join(N, 'draft_meta_info.json'), 'utf8'));
@@ -4243,7 +4250,7 @@ async function exportToCapcut() {
       fs.copyFileSync(rp, rp + '.before_jjapcut_' + Date.now());
       const r = JSON.parse(fs.readFileSync(rp, 'utf8').replace(/^﻿/, ''));
       const tpl = clone((r.all_draft_store || []).find(x => x.draft_name === base.name) || (r.all_draft_store || [])[0] || {});
-      Object.assign(tpl, { draft_fold_path: newFold, draft_id: newId, draft_json_file: newFold + '/draft_content.json', draft_name: name, draft_cover: newFold + '/draft_cover.jpg', tm_draft_create: now, tm_draft_modified: now, tm_duration: built.draft.duration });
+      Object.assign(tpl, { draft_fold_path: newFold, draft_id: newId, draft_json_file: newFold + '/' + path.basename(ccDraftFile(N)), draft_name: name, draft_cover: newFold + '/draft_cover.jpg', tm_draft_create: now, tm_draft_modified: now, tm_duration: built.draft.duration });
       (r.all_draft_store = r.all_draft_store || []).unshift(tpl);
       if (typeof r.draft_ids === 'number') r.draft_ids += 1;
       fs.writeFileSync(rp, JSON.stringify(r));
@@ -4737,7 +4744,7 @@ $('#btnExport').onclick = () => {
   $('#exFps').value = localStorage.getItem('exFps') || 'auto'; if (!$('#exFps').value) $('#exFps').value = 'auto'; fillFpsAuto();
   $('#exName').value = root.exportName || safeName(root.name) || '쇼츠'; fillExportPlace();
   $('#exportModal').classList.remove('hidden');
-  hwEncoder().then(e => { $('#exEncInfo').textContent = e ? `이 PC: ${({ h264_nvenc: 'NVIDIA', h264_qsv: '인텔', h264_amf: 'AMD' })[e]} 그래픽카드 인코더 사용 가능` : '그래픽카드 인코더 없음 — CPU로 만들어요'; });
+  hwEncoder().then(e => { $('#exEncInfo').textContent = e ? `이 PC: ${({ h264_nvenc: 'NVIDIA', h264_qsv: '인텔', h264_amf: 'AMD', h264_videotoolbox: '맥(VideoToolbox)' })[e]} 그래픽카드 인코더 사용 가능` : '그래픽카드 인코더 없음 — CPU로 만들어요'; });
 };
 // 내보내기 배속: 1~3배. 목록·직접 입력·원하는 길이(초) 셋 중 무엇을 바꿔도 나머지가 따라옴
 let exMissing = 0;
@@ -4762,7 +4769,7 @@ $('#exLenN').onchange = () => setExSpeed(exSpeed());
 for (const id of ['#exSpeedN', '#exLenN']) $(id).addEventListener('keydown', (e) => e.stopPropagation());
 $('#exCancel').onclick = () => { if (exporting) { exportCancel && exportCancel(); } else $('#exportModal').classList.add('hidden'); };
 // 프로젝트 이름별 마지막 내보낸 폴더 — 창 없이 내보내기(--export, 설정 폴더가 임시)도 진짜 설정 폴더에 남김
-const exportsFile = () => path.join(PATHS.cli && PATHS.cli.exportIn ? path.join(process.env.APPDATA || os.homedir(), 'ShortsStudio') : PATHS.userData, 'exports.json');
+const exportsFile = () => path.join(PATHS.cli && PATHS.cli.exportIn ? (process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support', 'ShortsStudio') : path.join(process.env.APPDATA || os.homedir(), 'ShortsStudio')) : PATHS.userData, 'exports.json');
 function loadExports() { try { return JSON.parse(fs.readFileSync(exportsFile(), 'utf8')); } catch { return {}; } }
 function recordExport(name, out) {
   if (!name || !out) return;
@@ -4886,7 +4893,7 @@ let hwEncCache;
 async function hwEncoder() {
   if (hwEncCache !== undefined) return hwEncCache;
   hwEncCache = null;
-  for (const e of ['h264_nvenc', 'h264_qsv', 'h264_amf']) {
+  for (const e of process.platform === 'darwin' ? ['h264_videotoolbox'] : ['h264_nvenc', 'h264_qsv', 'h264_amf']) {
     const r = await run(['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=320x240:d=0.2', '-c:v', e, '-f', 'null', '-']);
     if (r.code === 0) { hwEncCache = e; break; }
   }
@@ -5085,6 +5092,7 @@ async function exportVideo(out, opt, setP) {
   const vcodec = useHw === 'h264_nvenc' ? ['-c:v', 'h264_nvenc', '-preset', 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', String(opt.crf + 1), '-b:v', '0', '-spatial-aq', '1']
     : useHw === 'h264_qsv' ? ['-c:v', 'h264_qsv', '-preset', 'medium', '-global_quality', String(opt.crf + 2)]
     : useHw === 'h264_amf' ? ['-c:v', 'h264_amf', '-quality', 'quality', '-rc', 'cqp', '-qp_i', String(opt.crf), '-qp_p', String(opt.crf + 2)]
+    : useHw === 'h264_videotoolbox' ? ['-c:v', 'h264_videotoolbox', '-q:v', String(Math.max(1, Math.min(100, Math.round(100 - opt.crf * 1.6)))), '-allow_sw', '0']   // 맥 하드웨어 인코더 (crf 18 → q 71)
     : ['-c:v', 'libx264', '-preset', 'medium', '-crf', String(opt.crf)];
   if (process.env.SHORTS_TEST) console.log('ENCODER ' + (useHw || 'libx264'));
   const enc = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', RATE, '-i', 'pipe:0', '-i', audioFile,
@@ -5468,7 +5476,8 @@ bootWhenReady(async function boot() {
   PATHS = await ipcRenderer.invoke('paths');
   loadMyEffects();
   const bundled = path.join(PATHS.resources, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
-  FFMPEG = fs.existsSync(bundled) ? bundled : 'ffmpeg';
+  // 맥에서 Finder·Dock 으로 켜면 PATH 에 homebrew 가 없음 → 흔한 자리를 직접 찾아봄
+  FFMPEG = fs.existsSync(bundled) ? bundled : (['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg'].find(p => process.platform === 'darwin' && fs.existsSync(p)) || 'ffmpeg');
   scanFonts();
   await Promise.all(['GmarketSansTTFBold', 'GmarketSansTTFMedium'].map(ensureFont));
   if (!fontFiles.has('GmarketSansTTFBold')) toast('G마켓산스 폰트가 PC에 없어요. 설치하면 자막이 캡컷과 똑같이 나와요.', 5000);

@@ -5,7 +5,8 @@
    의존 패키지 없음 (MCP stdio = 줄 단위 JSON-RPC). 등록: claude mcp add gangnaengcut -s user -- node <이 파일> */
 const fs = require('fs'), path = require('path'), os = require('os'), http = require('http');
 
-const CTL = process.env.GANNYEONGCUT_CONTROL || path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'ShortsStudio', 'control.json');
+const CTL = process.env.GANNYEONGCUT_CONTROL || path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support')   // 맥
+  : (process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming')), 'ShortsStudio', 'control.json');
 const CTL_DIR = path.join(path.dirname(CTL), 'control');
 
 /* 창 여러 개 (2026-12-18): 앱 창마다 control/w<창>.json. 이 서버(= 클로드 세션 하나)는 open 한 프로젝트의 창을 기억해(bound)

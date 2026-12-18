@@ -16,7 +16,8 @@ function codeName(code) {
 const MOD_CODES = /^(Control|Shift|Alt|Meta)(Left|Right)$/;
 function comboOf(e) {
   if (MOD_CODES.test(e.code) || !e.code) return null;
-  return (e.ctrlKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + codeName(e.code);
+  // 맥: Cmd(⌘) 를 Ctrl 로 봄 — 기본 단축키(Ctrl+Z 등)를 ⌘Z 로 씀
+  return (e.ctrlKey || (process.platform === 'darwin' && e.metaKey) ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + codeName(e.code);
 }
 
 // 바꿀 수 있는 동작들 (keys = 기본값)

@@ -187,6 +187,8 @@ ipcMain.on('open-path', (_e, p) => { shell.openPath(p); });
 ipcMain.handle('free-space', (_e, p) => { try { const s = fs.statfsSync(p); return s.bavail * s.bsize; } catch { return -1; } });
 ipcMain.handle('trash', async (_e, p) => { try { await shell.trashItem(p); return true; } catch { return false; } });
 ipcMain.on('toggle-devtools', (e) => W(e).webContents.toggleDevTools());
+// 맥: 앱 메뉴를 꺼 둬서 글자 칸의 ⌘C·⌘V 등이 안 먹음 → 페이지가 부탁하면 여기서 실행
+ipcMain.on('edit-cmd', (e, c) => { if (['copy', 'paste', 'cut', 'selectAll', 'undo', 'redo'].includes(c)) e.sender[c](); });
 
 app.whenReady().then(() => createWindow());
 app.on('window-all-closed', () => app.quit());

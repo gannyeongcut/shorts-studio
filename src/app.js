@@ -9,6 +9,9 @@ const { pathToFileURL } = require('url');
 const R = require('./render.js');
 
 const $ = (s) => document.querySelector(s);
+// 맥: 윈도우의 Ctrl 자리는 Command(⌘), Alt 자리는 Option(⌥). 맥의 Control+클릭은 우클릭이라 쓰지 않음
+const IS_MAC = process.platform === 'darwin';
+const modKey = (e) => IS_MAC ? e.metaKey : e.ctrlKey;
 const ASSETS = path.join(__dirname, '..', 'assets');
 const PREVIEW_SCALE = 2 / 3;            // 미리보기 캔버스 720x1280
 const SNAP_PX = 8;
@@ -124,7 +127,7 @@ function fmtTC(t) {
 }
 const icon = (name, cls = '') => `<svg class="ic ${cls}"><use href="#i-${name}"/></svg>`;
 function toast(msg, ms = 2200) {
-  const el = $('#toast'); el.textContent = msg; el.classList.remove('hidden');
+  const el = $('#toast'); el.textContent = typeof macText === 'function' ? macText(msg) : msg; el.classList.remove('hidden');
   clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add('hidden'), ms);
 }
 
@@ -1575,7 +1578,7 @@ overlay.addEventListener('mousedown', (e) => {
       let r = tf0.rot + (a1 - a0) * 180 / Math.PI;
       r = ((r + 540) % 360) - 180;
       if (ev.shiftKey) r = Math.round(r / 15) * 15;
-      else if (!ev.ctrlKey) for (const s of [-180, -90, 0, 90, 180]) if (Math.abs(r - s) < 3) r = s;
+      else if (!modKey(ev)) for (const s of [-180, -90, 0, 90, 180]) if (Math.abs(r - s) < 3) r = s;
       setTf(c, { rot: +r.toFixed(2) });
     } else if (hd) {
       const d0 = Math.hypot(px - b0.cx, py - b0.cy), d1 = Math.hypot(qx - b0.cx, qy - b0.cy);
@@ -1585,7 +1588,7 @@ overlay.addEventListener('mousedown', (e) => {
       else if (!axis && Math.hypot(qx - px, qy - py) > 6) axis = Math.abs(qx - px) >= Math.abs(qy - py) ? 'x' : 'y';
       if (axis === 'x') qy = py; else if (axis === 'y') qx = px;
       let nx = tf0.x + (qx - px) / (project.width / 2), ny = tf0.y - (qy - py) / (project.height / 2);
-      if (!ev.ctrlKey) { if (Math.abs(nx) < 0.015) nx = 0; if (Math.abs(ny) < 0.01) ny = 0; } // 가운데 붙기 (Ctrl 누르면 안 붙음)
+      if (!modKey(ev)) { if (Math.abs(nx) < 0.015) nx = 0; if (Math.abs(ny) < 0.01) ny = 0; } // 가운데 붙기 (Ctrl 누르면 안 붙음)
       const moveAll = pos0 && (ev.altKey !== (localStorage.getItem('moveAllKf') === '1'));
       if (moveAll) {   // 위치 키프레임 전부를 같은 만큼 평행 이동 (움직임 모양은 그대로)
         const dx = nx - tf0.x, dy = ny - tf0.y;
@@ -1985,7 +1988,7 @@ function clipEl(c) {
     // 속도 탭이면 끝 손잡이 위쪽 절반 = 속도 손잡이(하얀 괄호), 아래쪽 절반 = 보통 자르기
     if (mode !== 'move' && speedHandleOn(c)) { const r = d.getBoundingClientRect(); if (e.clientY < r.top + r.height / 2) mode = mode === 'l' ? 'sl' : 'sr'; }
     // Ctrl+끌기는 클립 위에서 시작해도 사각형으로 (더하기/빼기는 상자 안을 보고) — 안 움직이고 떼면 그 클립만 넣고 빼기
-    if (e.ctrlKey && !e.shiftKey && mode === 'move') {
+    if (modKey(e) && !e.shiftKey && mode === 'move') {
       e.preventDefault();
       startMarquee(e, () => { selection = selection.includes(c.id) ? selection.filter(i => i !== c.id) : [...selection, c.id]; renderTimeline(); renderInspector(); requestDraw(); });
       return;
@@ -2053,12 +2056,12 @@ function edgeAutoScroll(getPos, onTick) {
 let selAnchor = null;   // Shift 범위 고르기 기준 클립 id (마지막으로 누른 것)
 function startClipDrag(e, c, mode) {
   const anc = selAnchor && clipById(selAnchor);
-  if (e.shiftKey && !e.ctrlKey && anc && anc.track === c.track && anc !== c) {
+  if (e.shiftKey && !modKey(e) && anc && anc.track === c.track && anc !== c) {
     // Shift = 같은 줄에서 기준 클립부터 여기까지 전부 (2026-12-18)
     const lo = Math.min(anc.start, c.start), hi = Math.max(anc.start, c.start);
     const range = clipsOn(c.track).filter(x => x.start >= lo - 1e-6 && x.start <= hi + 1e-6 && !isLocked(x)).map(x => x.id);
     selection = [...new Set([...selection, ...range])];
-  } else if (e.shiftKey || e.ctrlKey) {
+  } else if (e.shiftKey || modKey(e)) {
     selection = selection.includes(c.id) ? selection.filter(i => i !== c.id) : [...selection, c.id];
     selAnchor = c.id;
   } else { if (!selection.includes(c.id)) selection = [c.id]; selAnchor = c.id; }
@@ -2223,7 +2226,7 @@ function startClipDrag(e, c, mode) {
       project.tracks.splice(insAt, 0, nt);
       for (const m of moving) m.track = nt.id;
     }
-    if (!changed) { if (mode === 'move' && !e.shiftKey && !e.ctrlKey) { selection = [c.id]; renderTimeline(); renderInspector(); } return; }
+    if (!changed) { if (mode === 'move' && !e.shiftKey && !modKey(e)) { selection = [c.id]; renderTimeline(); renderInspector(); } return; }
     if (mode === 'r' && isSfxClip(c) && c.dur < orig.get(c.id).dur - 1e-3 && !c.fadeOut) c.fadeOut = +Math.min(0.2, c.dur / 2).toFixed(3);   // 효과음 꼬리는 뚝 자르지 않고 0.2초 페이드
     if (mode === 'move') {
       for (const m of moving) {
@@ -2307,7 +2310,7 @@ function rulerScrub(e) {
   if (player.playing) player.pause();          // 직접 눌러 옮기면 재생은 멈춤
   const pts = [];
   for (const c of project.clips) pts.push(c.start, clipEnd(c));
-  let lastX = e.clientX, lastCtrl = e.ctrlKey;
+  let lastX = e.clientX, lastCtrl = modKey(e);
   const go = () => {
     let t = Math.max(0, (lastX - tlRows.getBoundingClientRect().left) / pps);
     let snapped = null;
@@ -2328,7 +2331,7 @@ function rulerScrub(e) {
     else if (lastX < r.left + edge && tlScroll.scrollLeft > 0) v = -Math.min(40, ((r.left + edge) - lastX) * 0.6 + 4);
     if (v) { tlScroll.scrollLeft += v; go(); }
   }, 30);
-  const mm = (ev) => { lastX = ev.clientX; lastCtrl = ev.ctrlKey; go(); };
+  const mm = (ev) => { lastX = ev.clientX; lastCtrl = modKey(ev); go(); };
   const mu = () => { clearInterval(timer); showSnap(null); document.body.classList.remove('ph-drag'); window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu); };
   window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
 }
@@ -2340,7 +2343,7 @@ $('#tlPlayhead .grab').addEventListener('mousedown', (e) => { e.stopPropagation(
 // onClick: 움직이지 않고 뗐을 때 할 일 (없으면 빈 곳 클릭 동작)
 function startMarquee(e, onClick) {
   const x0 = e.clientX, y0 = e.clientY;
-  const mode = e.ctrlKey && !e.shiftKey ? 'auto' : e.shiftKey ? 'add' : 'set';
+  const mode = modKey(e) && !e.shiftKey ? 'auto' : e.shiftKey ? 'add' : 'set';
   const base = mode === 'set' ? [] : [...selection];
   let box = null, lastEv = null;
   const ax0 = x0 - tlInner.getBoundingClientRect().left, ay0 = y0 - tlInner.getBoundingClientRect().top;   // 시작점을 타임라인 안 좌표로 (화면이 넘어가도 그 자리)
@@ -2366,7 +2369,7 @@ function startMarquee(e, onClick) {
     window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
     if (box) { box.remove(); renderTimeline(); renderInspector(); requestDraw(); return; }
     if (onClick) { onClick(); return; }
-    if (!e.shiftKey && !e.ctrlKey) { selection = []; renderTimeline(); renderInspector(); requestDraw(); }
+    if (!e.shiftKey && !modKey(e)) { selection = []; renderTimeline(); renderInspector(); requestDraw(); }
     if (player.playing) player.pause();
     seek((x0 - tlRows.getBoundingClientRect().left) / pps);
   };
@@ -3218,6 +3221,18 @@ async function saveSnapshot() {
 }
 ipcRenderer.on('snapshot', saveSnapshot);
 window.addEventListener('keyup', (e) => { if (e.key === 'PrintScreen' && e.ctrlKey) saveSnapshot(); });
+// 맥 전용 (메뉴를 꺼 둬서 맥이 알아서 해 주던 것들이 안 됨 → 여기서):
+//  · 글자 칸에서 ⌘C·⌘V·⌘X·⌘A·⌘Z·⌘⇧Z  · ⌘Q 끄기  · ⌘⇧P 화면을 PNG로 (맥엔 PrtSc 키가 없음)
+if (IS_MAC) window.addEventListener('keydown', (e) => {
+  if (!e.metaKey || e.ctrlKey) return;
+  if (e.code === 'KeyQ') { e.preventDefault(); window.close(); return; }
+  if (e.code === 'KeyP' && e.shiftKey && !homeOpen) { e.preventDefault(); saveSnapshot(); return; }
+  const t = e.target, tag = (t.tagName || '').toLowerCase();
+  const editable = t.isContentEditable || tag === 'textarea' || (tag === 'input' && !['range', 'checkbox', 'radio', 'button', 'color', 'file'].includes(t.type));
+  if (!editable) return;
+  const cmd = { KeyC: 'copy', KeyV: 'paste', KeyX: 'cut', KeyA: 'selectAll', KeyZ: e.shiftKey ? 'redo' : 'undo' }[e.code];
+  if (cmd) { e.preventDefault(); e.stopImmediatePropagation(); ipcRenderer.send('edit-cmd', cmd); }
+}, true);
 // ── 클립 우클릭 메뉴 ──
 function openClipMenu(x, y) {
   const cs = selClips(); if (!cs.length) return;
@@ -3252,7 +3267,7 @@ function openClipMenu(x, y) {
     ['키프레임 넣기/빼기', 'K', !!(one && one.type !== 'audio' && R.isActive(one, T())) || !!(one && one.type === 'audio'), () => toggleKeyframe(one)],
     ['영상 속도를 나레이션 길이에 맞추기', '', has('video') && (has('audio') || has('text')) && cs.length >= 2, matchLength]
   ];
-  for (const it of items) { const mk = menuKey(it[0]); if (mk !== null) it[1] = mk; }   // 지금 단축키로 표시
+  for (const it of items) { const mk = menuKey(it[0]); if (mk !== null) it[1] = keyText(mk); }   // 지금 단축키로 표시
   const menu = $('#clipMenu');
   menu.innerHTML = items.map((it, i) => it === '-' ? '<hr>' : `<button data-i="${i}" ${it[2] ? '' : 'disabled'}>${it[0]}${it[1] ? `<kbd>${it[1]}</kbd>` : ''}</button>`).join('');
   menu.classList.remove('hidden');
@@ -5583,14 +5598,14 @@ window.addEventListener('keydown', (e) => {
   if (runShortcut(e)) return;                       // 바꿀 수 있는 단축키 (keys.js — 자판 위치로 판단)
   const k = e.key.toLowerCase();
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat && !spaceDown) { spaceDown = true; spaceDragged = false; document.body.classList.add('space-pan'); } }
-  else if (e.altKey && e.ctrlKey && (k === 'arrowleft' || k === 'arrowright') && selClips().length) {   // Ctrl+Alt+← → = 고른 클립의 맨 앞·맨 끝으로 재생선
+  else if (e.altKey && modKey(e) && (k === 'arrowleft' || k === 'arrowright') && selClips().length) {   // Ctrl+Alt+← → = 고른 클립의 맨 앞·맨 끝으로 재생선
     e.preventDefault(); if (player.playing) player.pause();
     const cs = selClips(), t = k === 'arrowleft' ? Math.min(...cs.map(c => c.start)) : Math.max(...cs.map(clipEnd));
     seek(t);
     const x = t * pps, w = tlScroll.clientWidth;
     if (x < tlScroll.scrollLeft + 20 || x > tlScroll.scrollLeft + w - 20) tlScroll.scrollLeft = Math.max(0, x - w / 2);
   }
-  else if (e.altKey && k.startsWith('arrow')) { e.preventDefault(); if (nudgeTargets().length) nudgeSel(k, setting(e.shiftKey ? 'nudge10' : e.ctrlKey ? 'nudge5' : 'nudge1')); }   // Alt+방향키 = 고른 영상·자막 옮기기 (그냥 방향키는 늘 재생선)
+  else if (e.altKey && k.startsWith('arrow')) { e.preventDefault(); if (nudgeTargets().length) nudgeSel(k, setting(e.shiftKey ? 'nudge10' : modKey(e) ? 'nudge5' : 'nudge1')); }   // Alt+방향키 = 고른 영상·자막 옮기기 (그냥 방향키는 늘 재생선)
   else if (k === 'arrowleft') { e.preventDefault(); seek(time - (e.shiftKey ? 1 : frame())); }
   else if (k === 'arrowright') { e.preventDefault(); seek(time + (e.shiftKey ? 1 : frame())); }
   else if (k === 'escape' && scopePath.length) exitCompound();   // 복합 클립 안이면 Esc 한 번에 바깥으로

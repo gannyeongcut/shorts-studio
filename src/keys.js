@@ -16,8 +16,25 @@ function codeName(code) {
 const MOD_CODES = /^(Control|Shift|Alt|Meta)(Left|Right)$/;
 function comboOf(e) {
   if (MOD_CODES.test(e.code) || !e.code) return null;
-  // 맥: Cmd(⌘) 를 Ctrl 로 봄 — 기본 단축키(Ctrl+Z 등)를 ⌘Z 로 씀
-  return (e.ctrlKey || (process.platform === 'darwin' && e.metaKey) ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + codeName(e.code);
+  if (IS_MAC && e.ctrlKey) return null;            // 맥의 Control 은 안 씀 (Control+클릭 = 우클릭과 헷갈림)
+  // 저장은 늘 'Ctrl+…' 이름으로 (윈도우와 같은 키맵) — 맥에선 ⌘ 가 Ctrl 자리
+  return (modKey(e) ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + codeName(e.code);
+}
+// 화면에 보이는 키 이름 — 맥은 ⌘ ⌥ ⇧, 맥 자판에 없는 키는 Fn 조합으로
+const MAC_KEY_NAMES = { PageUp: 'Fn+↑', PageDown: 'Fn+↓', Home: 'Fn+←', End: 'Fn+→', Delete: 'Fn+⌫', Backspace: '⌫', Enter: '↩', Esc: 'Esc' };
+function keyText(combo) {
+  if (!IS_MAC || !combo) return combo;
+  const parts = combo.split('+'), key = parts.pop();
+  const mods = parts.map(m => ({ Ctrl: '⌘', Alt: '⌥', Shift: '⇧' })[m] || m).join('');
+  return mods + (MAC_KEY_NAMES[key] || key);
+}
+// 안내 글 속 키 이름 — 맥이면 Ctrl→⌘ 등으로
+function macText(s) {
+  if (!IS_MAC || !s) return s;
+  return s.replace(/Ctrl\+Alt\+/g, '⌘⌥').replace(/Ctrl\+Shift\+/g, '⌘⇧').replace(/Alt\+Shift\+/g, '⌥⇧')
+    .replace(/Ctrl\+PrtSc|Ctrl\+PrintScreen/g, '⌘⇧P').replace(/Ctrl\+/g, '⌘').replace(/Alt\+/g, '⌥').replace(/Shift\+/g, '⇧')
+    .replace(/\bCtrl\b/g, '⌘').replace(/\bAlt\b/g, '⌥')
+    .replace(/\bPageUp\b/g, 'Fn+↑').replace(/\bPageDown\b/g, 'Fn+↓').replace(/\bHome\b/g, 'Fn+←').replace(/\bEnd\b/g, 'Fn+→');
 }
 
 // 바꿀 수 있는 동작들 (keys = 기본값)
@@ -85,7 +102,7 @@ function loadKeymap() {
 let keymap = loadKeymap();
 const saveKeymap = () => { const diff = {}; for (const a of KEY_ACTIONS) if (JSON.stringify(keymap[a.id]) !== JSON.stringify(a.keys)) diff[a.id] = keymap[a.id]; localStorage.setItem('keymap', JSON.stringify(diff)); refreshKeyHints(); };
 const keysFor = (id) => keymap[id] || [];
-const keyLabel = (id) => keysFor(id).join(' · ');
+const keyLabel = (id) => keysFor(id).map(keyText).join(' · ');
 function actionFor(combo) { for (const a of KEY_ACTIONS) if (keysFor(a.id).includes(combo)) return a; return null; }
 
 // app.js 의 keydown 이 먼저 이걸 부름 — 처리했으면 true
@@ -120,7 +137,7 @@ const menuKey = (label) => MENU_ACT[label] ? (keysFor(MENU_ACT[label])[0] || '')
 // 오른쪽 「단축키」 안내 목록 (아무것도 안 골랐을 때)
 function keysHelpHtml() {
   const rows = KEY_ACTIONS.filter(a => keysFor(a.id).length).map(a => `<b>${escapeHtml(keyLabel(a.id))}</b><span>${escapeHtml(a.label)}</span>`);
-  const fixed = FIXED_KEYS.map(([k, l]) => `<b>${escapeHtml(k)}</b><span>${escapeHtml(l)}</span>`);
+  const fixed = FIXED_KEYS.map(([k, l]) => `<b>${escapeHtml(macText(k))}</b><span>${escapeHtml(macText(l))}</span>`);
   return rows.concat(fixed).join('\n') + `<span></span><span class="mini">바꾸기: 메뉴 → 설정 → 단축키</span>`;
 }
 
@@ -128,7 +145,7 @@ function keysHelpHtml() {
 function keymapSectionHtml() {
   return `<h3 style="margin:18px 0 8px;font-size:13px">단축키 <button class="kf-btn km-reset-all" style="float:right">전부 기본값</button></h3>
     <div class="mini" style="margin-bottom:6px">「바꾸기」를 누르고 새 키를 누르세요. 한글 입력 상태여도 같은 자리 키로 동작해요. Esc = 취소 · Backspace = 비우기(그 동작은 키 없음)</div>
-    <div class="km-list">${KEY_ACTIONS.map(a => `<div class="km-row" data-act="${a.id}"><span class="km-l">${escapeHtml(a.label)}</span><span class="km-k">${keysFor(a.id).map(k => `<kbd>${escapeHtml(k)}</kbd>`).join(' ') || '<span class="mini">없음</span>'}</span><button class="kf-btn km-set">바꾸기</button><button class="kf-btn km-def" ${JSON.stringify(keysFor(a.id)) === JSON.stringify(a.keys) ? 'disabled' : ''}>기본값</button></div>`).join('')}</div>`;
+    <div class="km-list">${KEY_ACTIONS.map(a => `<div class="km-row" data-act="${a.id}"><span class="km-l">${escapeHtml(a.label)}</span><span class="km-k">${keysFor(a.id).map(k => `<kbd>${escapeHtml(keyText(k))}</kbd>`).join(' ') || '<span class="mini">없음</span>'}</span><button class="kf-btn km-set">바꾸기</button><button class="kf-btn km-def" ${JSON.stringify(keysFor(a.id)) === JSON.stringify(a.keys) ? 'disabled' : ''}>기본값</button></div>`).join('')}</div>`;
 }
 function wireKeymapSection(box) {
   const redraw = () => { const sec = box.querySelector('.km-wrap'); sec.innerHTML = keymapSectionHtml(); wire(); };
@@ -146,9 +163,9 @@ function wireKeymapSection(box) {
           if (e.code === 'Escape') { redraw(); return; }
           if (e.code === 'Backspace' && !e.ctrlKey && !e.altKey && !e.shiftKey) { keymap[id] = []; saveKeymap(); redraw(); return; }
           const combo = comboOf(e);
-          if (RESERVED.has(combo)) { toast(`「${combo}」는 바꿀 수 없는 키예요`, 3000); redraw(); return; }
+          if (RESERVED.has(combo) || (IS_MAC && ['Ctrl+Q', 'Ctrl+Alt+I', 'Ctrl+Shift+P'].includes(combo))) { toast(`「${keyText(combo)}」는 바꿀 수 없는 키예요`, 3000); redraw(); return; }
           const other = KEY_ACTIONS.find(o => o.id !== id && keysFor(o.id).includes(combo));
-          if (other) { keymap[other.id] = keysFor(other.id).filter(k => k !== combo); toast(`「${combo}」는 「${other.label}」에서 빼고 「${act.label}」에 붙였어요`, 4000); }
+          if (other) { keymap[other.id] = keysFor(other.id).filter(k => k !== combo); toast(`「${keyText(combo)}」는 「${other.label}」에서 빼고 「${act.label}」에 붙였어요`, 4000); }
           keymap[id] = [combo]; saveKeymap(); redraw();
         };
         window.addEventListener('keydown', onKey, true);
@@ -158,3 +175,16 @@ function wireKeymapSection(box) {
   wire();
 }
 refreshKeyHints();
+// 맥: 화면 곳곳의 안내 글·풍선 도움말에 적힌 Ctrl·Alt 를 ⌘·⌥ 로 (새로 그려지는 것도 따라가며)
+if (IS_MAC) {
+  const SKIP = 'textarea, input, .clip, canvas, [contenteditable]';
+  const fixNode = (n) => {
+    if (n.nodeType === 3) { if (/Ctrl|Alt|PrtSc|PageUp|PageDown/.test(n.nodeValue) && !n.parentElement?.closest(SKIP)) { const v = macText(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; } return; }
+    if (n.nodeType !== 1 || n.closest(SKIP)) return;
+    for (const el of [n, ...n.querySelectorAll('[title]')]) if (el.title && /Ctrl|Alt|PrtSc|PageUp|PageDown/.test(el.title)) el.title = macText(el.title);
+    const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT); let t; while ((t = w.nextNode())) fixNode(t);
+  };
+  fixNode(document.body);
+  new MutationObserver((ms) => { for (const m of ms) { if (m.type === 'attributes') { if (m.target.title && /Ctrl|Alt/.test(m.target.title)) m.target.title = macText(m.target.title); } else if (m.type === 'characterData') fixNode(m.target); else m.addedNodes.forEach(fixNode); } })
+    .observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['title'] });
+}

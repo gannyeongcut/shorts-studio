@@ -110,6 +110,8 @@ function applyLinkage(beforeJson) {
     const anchor = prevMain.find(a => p.start >= a.start - 1e-6 && p.start < a.start + a.dur - 1e-6); if (!anchor) continue;
     const now = curById.get(anchor.id); if (!now || now.track !== mn.id) continue;   // 그 컷이 지워졌으면 제자리
     const d = now.start - anchor.start;
+    // 컷이 통째로 옮겨졌을 때만(시작·끝이 같이 움직임) 따라감 — 왼끝을 늘이거나 줄여 시작만 바뀐 건 옮긴 게 아님
+    if (Math.abs((now.start + now.dur) - (anchor.start + anchor.dur) - d) > 1e-4) continue;
     if (Math.abs(d) > 1e-6) c.start = Math.max(0, c.start + d);
   }
 }

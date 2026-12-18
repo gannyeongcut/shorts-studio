@@ -268,6 +268,20 @@ function mediaLen(clip) {
   if (!m || m.type === 'image' || !m.duration) return Infinity;
   return m.duration;
 }
+// 복합 클립 늘리기·줄이기 (2026-12-18): 안쪽 클립 전부를 같은 비율(k)로 — 시작·길이·키프레임 시각 ×k.
+// 자막·이미지·효과는 그대로 길어지고, 영상·소리는 배속 그대로 원본을 더 꺼냄(원본이 모자라면 거기까지), 안쪽 복합 클립은 그 안도 같은 비율로.
+function scaleInner(src, k) {
+  const sk = (kfs, len) => kfs ? Object.fromEntries(Object.entries(kfs).map(([g, l]) => [g, l.map(q => ({ ...q, t: Math.min(len, q.t * k) }))])) : kfs;
+  return src.map(o => {
+    const x = clone(o);
+    x.start = o.start * k;
+    if (x.type === 'compound') { x.clips = scaleInner(o.clips, k); x.in = (o.in || 0) * k; x.dur = Math.min(o.dur * k, R.innerDuration(x) - x.in); }
+    else if (x.type === 'video' || x.type === 'audio') { const room = (mediaLen(x) - (x.in || 0)) / (x.speed || 1); x.dur = Math.max(frame(), Math.min(o.dur * k, room)); }
+    else x.dur = o.dur * k;
+    if (o.kfs) x.kfs = sk(o.kfs, x.dur);
+    return x;
+  });
+}
 function maxDur(clip) {
   if (clip.type === 'compound') return R.innerDuration(clip) - (clip.in || 0);
   if (clip.type === 'text' || clip.type === 'image' || clip.type === 'effect') return Infinity;
@@ -1901,35 +1915,54 @@ function clipEl(c) {
     let lastX = -1e9;
     for (const t of kfTimes(c)) {
       const x = t * pps; if (x - lastX < 8) continue; lastX = x;
-      const dot = document.createElement('div'); dot.className = 'kfd'; dot.style.left = x + 'px'; dot.dataset.t = t; if (Math.abs(T() - (c.start + t)) < frame() / 2) dot.classList.add('on'); if (selKf && selKf.id === c.id && Math.abs(selKf.t - t) < frame() / 2) dot.classList.add('grab'); dot.title = '누르면 이 키프레임으로 가기 (가서 미리보기나 오른쪽 칸에서 값을 고치면 이 키프레임이 바뀌어요) · 좌우로 끌면 시각 옮기기 (재생선은 그대로)';
+      const dot = document.createElement('div'); dot.className = 'kfd'; dot.style.left = x + 'px'; dot.dataset.t = t; if (Math.abs(T() - (c.start + t)) < frame() / 2) dot.classList.add('on'); if (kfGrabbed(c.id, t)) dot.classList.add('grab'); dot.title = '누르면 이 키프레임으로 가기 (가서 미리보기나 오른쪽 칸에서 값을 고치면 이 키프레임이 바뀌어요) · 좌우로 끌면 시각 옮기기 (재생선은 그대로) · Ctrl+누르기 = 하나씩 더 고르기, Shift+누르기 = 그 사이 전부 · Delete = 고른 것 지우기';
       // 누르면 재생선을 그 키프레임에 맞춤 → 그 자리에서 끌거나 값을 바꾸면 이 키프레임이 고쳐짐 (캡컷처럼)
       // 끌면 그 시각의 키프레임(확대·위치·회전 등 그 자리 전부)을 옮김. 한 프레임 단위, 컷 안에서만
       dot.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return; e.stopPropagation(); e.preventDefault();
         if (player.playing) player.pause();
         if (!selection.includes(c.id)) selection = [c.id];
-        selKf = { id: c.id, t };
-        const x0 = e.clientX, f = frame(), before = snapshot();
+        const f = frame();
+        // Ctrl = 하나씩 더하고 빼기, Shift = 먼저 고른 것부터 여기까지 전부 (같은 클립 안에서만) — 2026-12-18
+        if (e.ctrlKey || e.metaKey) {
+          if (selKf && selKf.id === c.id) { const has = selKf.ts.findIndex(q => Math.abs(q - t) < f / 2); if (has >= 0) selKf.ts.splice(has, 1); else selKf.ts.push(t); selKf.a = t; if (!selKf.ts.length) selKf = null; }
+          else selKf = { id: c.id, ts: [t], a: t };
+          renderTimeline(); return;
+        }
+        if (e.shiftKey && selKf && selKf.id === c.id && selKf.a != null) {
+          const lo = Math.min(selKf.a, t) - f / 2, hi = Math.max(selKf.a, t) + f / 2;
+          selKf.ts = kfTimes(c).filter(q => q >= lo && q <= hi);
+          renderTimeline(); return;
+        }
+        const multi = kfGrabbed(c.id, t) && selKf.ts.length > 1;   // 여럿 고른 것 중 하나를 잡으면 다 같이 끔
+        if (!multi) selKf = { id: c.id, ts: [t], a: t };
+        const moveTs = selKf.ts.slice();
+        const x0 = e.clientX, before = snapshot();
         const orig = clone(c.kfs || {});
         let dragging = false, nt = t;
         const mm = (ev) => {
           if (!dragging && Math.abs(ev.clientX - x0) < 4) return;
           dragging = true;
-          nt = clamp(Math.round((t + (ev.clientX - x0) / pps) / f) * f, 0, Math.max(0, c.dur - f));
+          const lo = -Math.min(...moveTs), hi = Math.max(0, c.dur - f) - Math.max(...moveTs);
+          const dlt = clamp(Math.round((t + (ev.clientX - x0) / pps) / f) * f - t, lo, hi);
+          nt = t + dlt;
           const kfs = clone(orig);
           for (const g of Object.keys(kfs)) {
-            const list = kfs[g], k = list.find(k => Math.abs(k.t - t) < f / 2); if (!k) continue;
-            const rest = list.filter(o => o !== k && Math.abs(o.t - nt) >= f / 2);   // 옮긴 자리에 있던 같은 값 키프레임은 덮어씀
-            k.t = nt; kfs[g] = [...rest, k].sort((a, b) => a.t - b.t);
+            const list = kfs[g], mv = list.filter(k => moveTs.some(q => Math.abs(k.t - q) < f / 2)); if (!mv.length) continue;
+            mv.forEach(k => { k.t = Math.round((k.t + dlt) / f) * f; });
+            const rest = list.filter(o => !mv.includes(o) && !mv.some(k => Math.abs(o.t - k.t) < f / 2));   // 옮긴 자리에 있던 같은 값 키프레임은 덮어씀
+            kfs[g] = [...rest, ...mv].sort((a, b) => a.t - b.t);
           }
-          c.kfs = kfs; dot.style.left = nt * pps + 'px'; dot.dataset.t = nt; dot.classList.add('drag');
+          c.kfs = kfs;
+          if (moveTs.length === 1) { dot.style.left = nt * pps + 'px'; dot.dataset.t = nt; dot.classList.add('drag'); }
+          else { selKf.ts = moveTs.map(q => q + dlt); selKf.a = nt; renderTimelineFast(); }
           requestDraw();   // 재생선은 그대로 둠 (끄는 마름모와 겹쳐 보여서 불편 — 2026-12-16 사용자)
         };
         const mu = () => {
           window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
-          if (dragging && Math.abs(nt - t) >= f / 2) { selKf = { id: c.id, t: nt }; commit(before); renderTimeline(); renderInspector(); requestDraw(); }
-          else if (dragging) { c.kfs = orig; renderTimeline(); requestDraw(); }   // 제자리로 돌아오면 아무것도 안 바뀜
-          else { seek(c.start + t); renderTimeline(); renderInspector(); }       // 그냥 누르기 = 그 키프레임으로 가기
+          if (dragging && Math.abs(nt - t) >= f / 2) { selKf = { id: c.id, ts: moveTs.map(q => q + (nt - t)), a: nt }; commit(before); renderTimeline(); renderInspector(); requestDraw(); }
+          else if (dragging) { c.kfs = orig; selKf = { id: c.id, ts: moveTs, a: t }; renderTimeline(); requestDraw(); }   // 제자리로 돌아오면 아무것도 안 바뀜
+          else { selKf = { id: c.id, ts: [t], a: t }; seek(c.start + t); renderTimeline(); renderInspector(); }       // 그냥 누르기 = 그 키프레임으로 가기 (여럿 고른 것도 이 하나로)
         };
         window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
       });
@@ -2009,10 +2042,18 @@ function edgeAutoScroll(getPos, onTick) {
   }, 30);
   return () => clearInterval(timer);
 }
+let selAnchor = null;   // Shift 범위 고르기 기준 클립 id (마지막으로 누른 것)
 function startClipDrag(e, c, mode) {
-  if (e.shiftKey || e.ctrlKey) {
+  const anc = selAnchor && clipById(selAnchor);
+  if (e.shiftKey && !e.ctrlKey && anc && anc.track === c.track && anc !== c) {
+    // Shift = 같은 줄에서 기준 클립부터 여기까지 전부 (2026-12-18)
+    const lo = Math.min(anc.start, c.start), hi = Math.max(anc.start, c.start);
+    const range = clipsOn(c.track).filter(x => x.start >= lo - 1e-6 && x.start <= hi + 1e-6 && !isLocked(x)).map(x => x.id);
+    selection = [...new Set([...selection, ...range])];
+  } else if (e.shiftKey || e.ctrlKey) {
     selection = selection.includes(c.id) ? selection.filter(i => i !== c.id) : [...selection, c.id];
-  } else if (!selection.includes(c.id)) selection = [c.id];
+    selAnchor = c.id;
+  } else { if (!selection.includes(c.id)) selection = [c.id]; selAnchor = c.id; }
   renderTimeline(); renderInspector(); requestDraw();
   const before = snapshot();
   const x0 = e.clientX, y0 = e.clientY, sl0 = tlScroll.scrollLeft, st0 = tlScroll.scrollTop;
@@ -2023,6 +2064,8 @@ function startClipDrag(e, c, mode) {
     if (ids0.size) moving = [...new Set([...moving, ...project.clips.filter(x => x.linkId && ids0.has(x.linkId) && !isLocked(x))])];
   }
   const orig = new Map(moving.map(m => [m.id, { start: m.start, dur: m.dur, in: m.in, sp: m.speed || 1, track: m.track, kfs: m.kfs ? clone(m.kfs) : null }]));
+  const stretchCmp = (mode === 'l' || mode === 'r') && c.type === 'compound' && !c.tpl;   // 복합 클립 끝 = 안쪽을 같은 비율로 늘리고 줄임
+  const cmpInner0 = stretchCmp ? clone(c.clips) : null;
   const ids = moving.map(m => m.id);
   // 메인 트랙 컷 양끝 자르기 = 밀어내기 자르기: 앞뒤에 컷이 붙어 있어도 늘리고 줄일 수 있고,
   // 바뀐 길이만큼 뒤쪽 컷을 밀거나 당김. 뒤쪽 자막·소리는 「뒤쪽도 같이 당기기」가 켜져 있으면 같이 (잠긴 줄 빼고)
@@ -2108,6 +2151,26 @@ function startClipDrag(e, c, mode) {
         changeLenWithRipple(c, () => setSpeed(c, srcLen / nd), true);
       }
       speedTip(ev, c.speed);
+    } else if (stretchCmp) {
+      if (c.autoFit) c.autoFit = false;
+      const o = orig.get(c.id), oEnd = o.start + o.dur;
+      let nd, line;
+      if (mode === 'r') { let ne; [ne, line] = snap(oEnd + dt); nd = ne - o.start; }
+      else { let ns; [ns, line] = snap(o.start + dt); nd = oEnd - ns; }
+      let hi = 3600;
+      if (!rip) {
+        if (mode === 'l') { const prev = clipsOn(c.track).filter(x => x !== c && clipEnd(x) <= o.start + 1e-6).pop(); hi = oEnd - (prev ? clipEnd(prev) : 0); }
+        else { const next = clipsOn(c.track).find(x => x !== c && x.start >= oEnd - 1e-6); if (next) hi = next.start - o.start; }
+      } else if (mode === 'l' && !ripTr.magnet) hi = oEnd;
+      nd = clamp(nd, frame(), Math.max(frame(), hi));
+      showSnap(Math.abs((mode === 'r' ? o.start + nd : oEnd - nd) - (line ?? NaN)) < 1e-6 ? line : null);
+      const k = nd / o.dur;
+      c.clips = scaleInner(cmpInner0, k);
+      c.in = (o.in || 0) * k;
+      c.dur = nd;
+      c.start = mode === 'l' && !(rip && ripTr.magnet) ? oEnd - nd : o.start;
+      if (o.kfs) c.kfs = Object.fromEntries(Object.entries(o.kfs).map(([g, l]) => [g, l.map(q => ({ ...q, t: Math.min(nd, q.t * k) }))]));
+      if (rip) applyRip(c.start + c.dur - oEnd0);
     } else if (mode === 'l') {
       if (c.autoFit) c.autoFit = false;
       const o = orig.get(c.id);
@@ -2539,24 +2602,25 @@ async function sceneSplit(c) {
   toast(`장면 ${cuts.length}곳에서 나눴어요 (${pieces.length}조각)`);
 }
 // 타임라인 마름모를 누르면 그 키프레임을 「잡음」 — Delete 로 그 시각의 키프레임(모든 값·마스크 포함)을 지움
-let selKf = null;   // { id: 클립 id, t: 클립 안 시각 }
+let selKf = null;   // { id: 클립 id, ts: [고른 키프레임 시각(클립 안)], a: Shift 기준 시각 }
+function kfGrabbed(id, t) { return !!(selKf && selKf.id === id && selKf.ts.some(q => Math.abs(q - t) < frame() / 2)); }
 window.addEventListener('mousedown', (e) => { if (selKf && !e.target.closest('.clip .kfd')) { selKf = null; tlRows.querySelectorAll('.clip .kfd.grab').forEach(d => d.classList.remove('grab')); } }, true);
 function deleteGrabbedKf() {
   const c = selKf && clipById(selKf.id); if (!c || !c.kfs) { selKf = null; return false; }
-  const f = frame() / 2, before = snapshot();
+  const f = frame() / 2, before = snapshot(), cnt = selKf.ts.length;
   let n = 0;
   for (const g of Object.keys(c.kfs)) {
-    const list = c.kfs[g], i = list.findIndex(k => Math.abs(k.t - selKf.t) < f);
-    if (i < 0) continue;
+    const list = c.kfs[g], hit = list.filter(k => selKf.ts.some(q => Math.abs(k.t - q) < f));
+    if (!hit.length) continue;
     const val = curGroupVal(c, g);
-    list.splice(i, 1); n++;
-    if (!list.length) { delete c.kfs[g]; setGroupBase(c, g, val); }
+    c.kfs[g] = list.filter(k => !hit.includes(k)); n += hit.length;
+    if (!c.kfs[g].length) { delete c.kfs[g]; setGroupBase(c, g, val); }
   }
   if (!Object.keys(c.kfs).length) delete c.kfs;
   selKf = null;
   if (!n) return false;
   commit(before); renderTimeline(); renderInspector(); requestDraw();
-  toast('키프레임을 지웠어요 (Ctrl+Z로 되돌리기)');
+  toast(`키프레임${cnt > 1 ? ' ' + cnt + '개' : ''}를 지웠어요 (Ctrl+Z로 되돌리기)`);
   return true;
 }
 function deleteSel() {

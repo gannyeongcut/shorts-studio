@@ -1904,7 +1904,7 @@ function clipSub(c) {
 function clipEl(c) {
   const d = document.createElement('div');
   d.dataset.id = c.id;
-  d.className = `clip ${c.type}` + (selection.includes(c.id) ? ' sel' : '') + (c.muted ? ' muted' : '') + (c.noAudio ? ' noaudio' : '');
+  d.className = `clip ${c.type}` + (dragPh.has(c.id) ? ' ph' : '') + (selection.includes(c.id) ? ' sel' : '') + (c.muted ? ' muted' : '') + (c.noAudio ? ' noaudio' : '');
   d.style.left = c.start * pps + 'px';
   d.style.width = Math.max(4, c.dur * pps) + 'px';
   const m = mediaById(c.mediaId);
@@ -2054,6 +2054,9 @@ function edgeAutoScroll(getPos, onTick) {
   return () => clearInterval(timer);
 }
 let selAnchor = null;   // Shift 범위 고르기 기준 클립 id (마지막으로 누른 것)
+// 클립을 옮기는 동안: 진짜 클립 자리 = 놓일 자리 표시(점선), 마우스엔 떠다니는 복사본이 붙어 부드럽게 따라옴
+const dragPh = new Set();
+let dragFloat = null;   // { els: [[clone, left0, top0]], minDx }
 function startClipDrag(e, c, mode) {
   const anc = selAnchor && clipById(selAnchor);
   if (e.shiftKey && !modKey(e) && anc && anc.track === c.track && anc !== c) {
@@ -2115,8 +2118,25 @@ function startClipDrag(e, c, mode) {
     lastEv = ev;
     const dt = (ev.clientX - x0 + tlScroll.scrollLeft - sl0) / pps;   // 화면이 넘어간 만큼도 더함
     if (Math.abs(ev.clientX - x0) < 2 && Math.abs(ev.clientY - y0) < 2 && !changed) return;
+    if (!changed && mode === 'move') {
+      const ir = tlInner.getBoundingClientRect();
+      dragFloat = { els: [], minDx: -Math.min(...moving.map(m => orig.get(m.id).start)) * pps };
+      for (const m of moving) {
+        const el = tlRows.querySelector(`.clip[data-id="${m.id}"]`); if (!el) continue;
+        const r = el.getBoundingClientRect(), cl = el.cloneNode(true);
+        cl.classList.add('floating'); cl.classList.remove('ph');
+        const l0 = r.left - ir.left, t0 = r.top - ir.top;
+        Object.assign(cl.style, { left: l0 + 'px', top: t0 + 'px', width: r.width + 'px', height: r.height + 'px' });
+        tlInner.appendChild(cl); dragFloat.els.push([cl, l0, t0]);
+      }
+      for (const m of moving) dragPh.add(m.id);
+    }
     changed = true;
     if (mode === 'move') {
+      if (dragFloat) {   // 복사본은 붙기 없이 마우스 그대로
+        const dx = Math.max(dragFloat.minDx, ev.clientX - x0 + tlScroll.scrollLeft - sl0), dy = ev.clientY - y0 + tlScroll.scrollTop - st0;
+        for (const [cl, l0, t0] of dragFloat.els) cl.style.transform = `translate(${dx}px, ${dy}px)`;
+      }
       let delta = dt;
       // 맨 앞 클립 기준으로 붙기
       const lead = c, o = orig.get(lead.id);
@@ -2214,6 +2234,14 @@ function startClipDrag(e, c, mode) {
     }
     if (peek) time = (mode === 'l' || mode === 'sl') ? c.start : clipEnd(c);   // 끝에 대면 T()가 마지막 보이는 프레임을 줌
     renderTimelineFast(); requestDraw();
+    if (mode === 'move' && moving.length === 1) {
+      const tr = trackById(c.track), el = tlRows.querySelector(`.clip[data-id="${c.id}"]`);
+      if (el && tr && tr.main && tr.magnet && insAt == null) {
+        const others = clipsOn(tr.id).filter(x => x !== c);
+        let i = others.findIndex(x => x.start + x.dur / 2 > c.start); if (i < 0) i = others.length;
+        el.style.left = others.slice(0, i).reduce((t, x) => t + x.dur, 0) * pps + 'px';
+      }
+    }
   };
   const stopAuto = edgeAutoScroll(() => (changed && lastEv ? { x: lastEv.clientX, y: mode === 'move' ? lastEv.clientY : null } : null), () => lastEv && mm(lastEv));
   const mu = () => {
@@ -2221,6 +2249,7 @@ function startClipDrag(e, c, mode) {
     window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
     showSnap(null); speedTip(null); showInsBar(null);
     if (peek && changed) time = time0;   // 아래 그리기에서 미리보기도 원래 재생선 자리로
+    dragPh.clear(); if (dragFloat) { for (const [cl] of dragFloat.els) cl.remove(); dragFloat = null; }
     if (mode === 'move' && changed && insAt != null) {   // 새 줄을 만들어 거기로
       const nt = { id: 'tr' + uid(), name: c.type === 'audio' ? '오디오' : c.type === 'text' ? '글자' : '영상' };
       project.tracks.splice(insAt, 0, nt);

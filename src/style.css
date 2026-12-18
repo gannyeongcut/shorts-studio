@@ -710,3 +710,8 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .clip.compound .bar .nm, .clip.compound .bar .sub { background: rgba(0,0,0,.28); border-radius: 3px; padding: 0 5px; }
 .clip.sel { box-shadow: 0 0 0 2px #fff; }
 .tick span { color: #7a7a80; }
+/* 클립 끌기: 놓일 자리 = 점선 자리 표시, 마우스엔 떠다니는 복사본 */
+.clip.ph { background: rgba(255,255,255,.06) !important; box-shadow: none !important; outline: 1.5px dashed rgba(255,255,255,.55); outline-offset: -1.5px; }
+.clip.ph > * { visibility: hidden; }
+.clip.floating { position: absolute; z-index: 9; pointer-events: none; opacity: .85; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
+

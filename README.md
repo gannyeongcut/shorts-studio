@@ -96,6 +96,8 @@ claude mcp add gangnaengcut -s user -- node "<설치 폴더>\resources\app\mcp\s
 
 도구: `state` · `clips` · `clip` · `seek` · `select` · `snapshot`(화면 그림) · `edit`(set/shift/split/delete/add_text — 한 번에, Ctrl+Z 한 번에 되돌아감) · `undo`/`redo` · `notes`/`note_done`/`note_add` · `edit_log` · `check` · `save` · `open` · `export`/`export_status`
 
+**창 여러 개:** 창마다 `%APPDATA%\ShortsStudio\control\w<창 번호>.json`을 남겨요. Claude 세션은 `open`한 프로젝트의 창만 고쳐요. 그 프로젝트가 이미 어느 창에 열려 있으면(사용자가 편집 중이어도) 그 창을 같이 쓰고, 아니면 새 창을 띄워요. 그래서 세션 둘이 다른 프로젝트를 고쳐도 서로 안 섞여요. 한 프로젝트는 한 창에서만 열리고(다른 창이면 그 창을 앞으로), Claude가 붙은 창은 제목에 「· 클로드 작업 중」이 붙어요.
+
 흔한 흐름: 사용자가 보면서 **M**으로 메모 → Claude에게 「메모 처리해」 → 핀이 초록으로 바뀌면 끝.
 
 ---

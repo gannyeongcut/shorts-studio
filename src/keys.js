@@ -29,6 +29,9 @@ const KEY_ACTIONS = [
   { id: 'copy', label: '복사', keys: ['Ctrl+C'], run: () => copySel() },
   { id: 'cut', label: '잘라내기', keys: ['Ctrl+X'], run: () => { copySel(); deleteSel(); } },
   { id: 'paste', label: '붙여넣기', keys: ['Ctrl+V'], run: () => pasteClips() },
+  { id: 'copyAttr', label: '특성 복사 (클립 하나의 위치·마스크·글자 모양 등)', keys: ['Ctrl+Alt+C'], run: () => copyAttrs() },
+  { id: 'pasteAttr', label: '특성 붙여넣기 (지난번 고른 대로 바로)', keys: ['Ctrl+Alt+V'], run: () => pasteAttrs() },
+  { id: 'pasteAttrPick', label: '특성 골라 붙여넣기 (창)', keys: ['Ctrl+Alt+Shift+V'], run: () => pasteAttrsDialog() },
   { id: 'selectAll', label: '클립 전부 고르기', keys: ['Ctrl+A'], run: () => { selection = project.clips.filter(c => !isLocked(c)).map(c => c.id); renderTimeline(); renderInspector(); toast(`클립 ${selection.length}개를 골랐어요`, 1500); } },
   { id: 'prevClip', label: '같은 줄 이전 클립 고르기 (하나 골랐을 때, 재생선 그대로)', keys: ['Z'], run: () => selectNeighbor(-1) },
   { id: 'nextClip', label: '같은 줄 다음 클립 고르기 (하나 골랐을 때, 재생선 그대로)', keys: ['X'], run: () => selectNeighbor(1) },
@@ -110,7 +113,7 @@ function refreshKeyHints() {
     const k = keyLabel(act); el.title = el.dataset.baseTitle + (k ? ` (${k})` : '');
   }
 }
-const MENU_ACT = { '복사': 'copy', '잘라내기': 'cut', '붙여넣기': 'paste', '삭제': 'delete', '분할': 'split', '합치기': 'merge', '장면 분할': 'scene', '오디오 분리': 'detach', '복합 클립 만들기': 'compound', '복합 클립 풀기': 'uncompound', '화면 꽉 채우기': 'fit', '키프레임 넣기/빼기': 'keyframe' };
+const MENU_ACT = { '복사': 'copy', '잘라내기': 'cut', '붙여넣기': 'paste', '특성 복사': 'copyAttr', '특성 붙여넣기': 'pasteAttr', '특성 골라 붙여넣기…': 'pasteAttrPick', '삭제': 'delete', '분할': 'split', '합치기': 'merge', '장면 분할': 'scene', '오디오 분리': 'detach', '복합 클립 만들기': 'compound', '복합 클립 풀기': 'uncompound', '화면 꽉 채우기': 'fit', '키프레임 넣기/빼기': 'keyframe' };
 const menuKey = (label) => MENU_ACT[label] ? (keysFor(MENU_ACT[label])[0] || '') : null;
 
 // 오른쪽 「단축키」 안내 목록 (아무것도 안 골랐을 때)

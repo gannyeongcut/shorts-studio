@@ -91,7 +91,7 @@ body { display: grid; grid-template-rows: 34px minmax(0,1fr) 5px var(--tl-h); gr
 .tpl-btn:hover .fx-box { border-color: #4a4a4f; }
 #textPresetList { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
 .preset-btn { display: flex; flex-direction: column; align-items: stretch; text-align: center; padding: 0; background: none; }
-.preset-btn .sample-box { background: #0b0b0c; border-radius: 5px; height: 62px; display: flex; align-items: center; justify-content: center; border: 2px solid transparent; }
+.preset-btn .sample-box { position: relative; background: #0b0b0c; border-radius: 5px; height: 62px; display: flex; align-items: center; justify-content: center; border: 2px solid transparent; }
 .preset-btn:hover .sample-box { border-color: #4a4a4f; }
 .preset-btn .sample { font-size: 19px; font-style: italic; font-weight: 700; -webkit-text-stroke: 1px #000; paint-order: stroke fill; white-space: nowrap; overflow: hidden; }
 .preset-btn .desc { color: #bdbdc2; font-size: 11px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -113,7 +113,7 @@ body { display: grid; grid-template-rows: 34px minmax(0,1fr) 5px var(--tl-h); gr
 #stageWrap:fullscreen { background: #000; }
 #stage { background: #000; height: 100%; width: auto; max-width: 100%; aspect-ratio: 9/16; object-fit: contain; cursor: default; min-height: 0; }
 #transport { height: 38px; flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 10px; font-variant-numeric: tabular-nums; }
-.tc { font-size: 11px; display: flex; gap: 6px; }
+.tc { font-size: 11px; display: flex; gap: 6px; font-variant-numeric: tabular-nums; }
 #timeNow { color: var(--accent); } #timeTotal { color: #cfcfd3; } .slash { color: var(--dim2); }
 .tp-mid { display: flex; gap: 6px; align-items: center; }
 .tp-mid .play .ic { width: 22px; height: 22px; }
@@ -236,6 +236,7 @@ textarea.txt { width: 100%; height: 76px; resize: vertical; font-size: 14px; bac
 .modal-box { background: #232325; border: 1px solid #333336; border-radius: 10px; padding: 20px 22px; width: 440px; }
 .modal-box h2 { margin: 0 0 16px; font-size: 15px; }
 .modal-box .row { display: grid; grid-template-columns: 90px 1fr; align-items: center; margin-bottom: 10px; }
+.attr-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 13px; cursor: pointer; }
 .modal-box .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .warn { color: #ffb44d; font-size: 12px; min-height: 16px; }
 .progress .bar { height: 6px; background: #111; border-radius: 3px; overflow: hidden; margin: 10px 0 6px; }
@@ -648,6 +649,9 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .tts-cnt { color: #8a8a90; font-size: 11px; }
 .tts-res { background: #26262a; border: 1px solid #3a3a40; border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
 .tts-play { min-width: 64px; }
+.tts-spd { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tts-spd input[type=range] { flex: 1; min-width: 40px; }
+.tts-spd input[type=number] { width: 52px; }
 .tts-wave { display: block; width: 100%; height: 30px; margin-top: 6px; border-radius: 4px; background: #1d1d20; }
 .tts-pieces { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 4px; }
 .tts-pc { background: #5a3b8a; border: 1px solid #7550ad; border-radius: 4px; padding: 3px 7px; color: #fff; font: inherit; font-size: 12px; field-sizing: content; min-width: 30px; }
@@ -681,6 +685,9 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .an-mine { position: absolute; top: 3px; left: 3px; font-size: 10px; line-height: 14px; padding: 0 4px; border-radius: 3px; background: #6e66d6; color: #fff; }
 .an-ctl { margin-top: 12px; border-top: 1px solid #2c2c2f; padding-top: 8px; }
 .an-v { min-width: 44px; text-align: right; color: #ddd; font-size: 12px; }
+
+.chips .spd-add{min-width:28px;font-weight:600}
+.chips input.spd-new{width:56px;height:24px}
 
 /* 같은 종류 여러 개 고름 */
 .multi-bar { margin: 2px 0 10px; padding: 8px 10px; border-radius: 6px; background: #1d5fbf22; border: 1px solid #1d5fbf66; font-size: 12px; color: #c9c9cf; line-height: 1.5; }

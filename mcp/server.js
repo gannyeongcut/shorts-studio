@@ -6,11 +6,58 @@
 const fs = require('fs'), path = require('path'), os = require('os'), http = require('http');
 
 const CTL = process.env.GANNYEONGCUT_CONTROL || path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'ShortsStudio', 'control.json');
+const CTL_DIR = path.join(path.dirname(CTL), 'control');
 
+/* 창 여러 개 (2026-12-18): 앱 창마다 control/w<창>.json. 이 서버(= 클로드 세션 하나)는 open 한 프로젝트의 창을 기억해(bound)
+   그 뒤 명령은 그 창에만 보냄 → 다른 세션·사용자가 다른 창에서 다른 프로젝트를 열어도 안 섞임.
+   open 규칙: 그 프로젝트가 이미 어느 창에 열려 있으면 그 창을 같이 씀 / 아니면 새 창 (창이 하나뿐이고 홈 화면이면 그 창) */
+let bound = null;   // { win, folder }
+const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const sameFolder = (a, b) => !!a && !!b && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+function windows() {
+  let names = []; try { names = fs.readdirSync(CTL_DIR); } catch { }
+  const out = [];
+  for (const n of names) { if (!/^w\d+\.json$/.test(n)) continue; try { const j = JSON.parse(fs.readFileSync(path.join(CTL_DIR, n), 'utf8')); if (pidAlive(j.pid)) out.push(j); } catch { } }
+  if (!out.length) { try { const c = JSON.parse(fs.readFileSync(CTL, 'utf8')); if (c.port) out.push(c); } catch { } }   // 예전 앱
+  return out.sort((a, b) => (b.focus || 0) - (a.focus || 0));
+}
+function target() {
+  const ws = windows();
+  if (!ws.length) throw new Error('강냉컷이 안 켜져 있어요 — 앱을 먼저 켜 주세요');
+  if (!bound) return ws[0];   // 아직 open 안 했으면 마지막으로 앞에 있던 창
+  const w = ws.find(x => x.win === bound.win);
+  if (!w) { bound = null; throw new Error('연결된 강냉컷 창이 닫혔어요 — open 으로 프로젝트를 다시 열어 주세요'); }
+  if (!sameFolder(w.folder, bound.folder)) { const f = bound.folder; bound = null; throw new Error('연결된 창에서 다른 프로젝트를 열었거나 홈으로 갔어요(원래: ' + f + ') — open 으로 다시 열어 주세요'); }
+  return w;
+}
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+async function openBound(params) {
+  const any = windows()[0];
+  if (!any) throw new Error('강냉컷이 안 켜져 있어요 — 앱을 먼저 켜 주세요');
+  if (any.win == null) { const r = await rpc(any, 'open', params); return r; }   // 예전 앱(창 하나)
+  const hit = await rpc(any, 'find_project', params);
+  let ws = windows();
+  let w = ws.find(x => sameFolder(x.folder, hit.folder))            // 이미 열린 창 → 같이 씀
+    || (bound && ws.find(x => x.win === bound.win && x.home))      // 내가 쓰던 창이 홈 화면이면 그 창
+    || null;
+  if (!w && ws.length === 1 && ws[0].home) { const me = await rpc(ws[0], 'whoami', {}); if (me.home) w = ws[0]; }   // 창 하나뿐이고 지금도 홈 화면이면 그 창
+  if (!w) {
+    const { win } = await rpc(any, 'new_window', { folder: hit.folder });
+    for (let i = 0; i < 120 && !w; i++) { await sleep(250); w = windows().find(x => x.win === win && sameFolder(x.folder, hit.folder)); }
+    if (!w) throw new Error('새 창에서 프로젝트를 열지 못했어요');
+  }
+  const r = await rpc(w, 'open', { folder: hit.folder });
+  bound = { win: w.win, folder: hit.folder };
+  await rpc(w, 'claude_bind', {});
+  return { ...r, window: w.win, windows: windows().length };
+}
 function call(method, params) {
+  if (method === 'open') return openBound(params);
+  let c; try { c = target(); } catch (e) { return Promise.reject(e); }
+  return rpc(c, method, params).then(r => (method === 'state' && r && typeof r === 'object' && !Array.isArray(r)) ? { ...r, window: c.win, bound: !!bound, windows: windows().map(w => ({ win: w.win, name: w.name || null, home: !!w.home, claude: !!w.claude })) } : r);
+}
+function rpc(c, method, params) {
   return new Promise((resolve, reject) => {
-    let c;
-    try { c = JSON.parse(fs.readFileSync(CTL, 'utf8')); } catch { return reject(new Error('강냉컷이 안 켜져 있어요 — 앱을 먼저 켜 주세요 (control.json 없음)')); }
     const body = JSON.stringify({ method, params: params || {} });
     const req = http.request({ host: '127.0.0.1', port: c.port, path: '/rpc', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), Authorization: 'Bearer ' + c.token }, timeout: method === 'export_phone' ? 900000 : 120000 }, (res) => {
       let d = ''; res.setEncoding('utf8');
@@ -40,7 +87,7 @@ const TOOLS = [
   { name: 'edit_log', desc: '손봄 기록: 되돌리기 단계마다 바뀐 것(클립·필드·전→후). source="user"면 사용자가 직접 바꾼 것만, "claude"면 이 통로로 바꾼 것만.', props: { limit: num, source: { type: 'string', enum: ['user', 'claude'] } } },
   { name: 'save', desc: '지금 프로젝트를 바로 저장(평소엔 앱이 몇 초마다 알아서 저장).', props: {} },
   { name: 'export_phone', desc: '강냉컷 폰 앱(안드로이드)용 파일 만들기 — 앱 「메뉴 → 폰으로 보내기」와 같음. 프로젝트 + 쓰는 구간만 720p로 줄인 영상·소리·그림·글꼴·내 효과를 .kangcut.zip 하나로(압축 없음). 끝날 때까지 기다리고 { file, mb } 를 돌려줌. out 없으면 사용자 동영상 폴더/<프로젝트 이름>.kangcut.zip. 폰 앱 「가져오기」로 엶.', props: { out: str } },
-  { name: 'open', desc: '홈 화면의 프로젝트를 이름(일부도 됨)으로 열기. 사본을 만들지 않고 그 프로젝트를 그대로 다시 엶(이미 열려 있어도 저장 뒤 다시 읽음). 길이가 바뀐 소리·영상 파일은 다시 재서 refreshed 로 알려 줌.', props: { name: str }, req: ['name'] },
+  { name: 'open', desc: '홈 화면의 프로젝트를 이름(일부도 됨)으로 열기. 사본을 만들지 않고 그 프로젝트를 그대로 다시 엶(이미 열려 있어도 저장 뒤 다시 읽음). 길이가 바뀐 소리·영상 파일은 다시 재서 refreshed 로 알려 줌. 강냉컷은 창이 여러 개일 수 있음: 그 프로젝트가 이미 어느 창에 열려 있으면(사용자가 편집 중이어도) 그 창을 같이 쓰고, 아니면 새 창을 띄워 엶 — 사용자 창의 프로젝트를 바꾸지 않음. 이 뒤 모든 도구는 그 창에만 감. 그 창이 닫히거나 다른 프로젝트로 바뀌면 도구가 실패하니 open 을 다시. 작업 시작 때 꼭 먼저 open.', props: { name: str }, req: ['name'] },
   { name: 'export', desc: '영상 내보내기 시작(1080×1920, 유튜브 음량 맞춤). 바로 돌아오고, 끝났는지는 export_status로 봄. out 없으면 사용자 동영상 폴더/<프로젝트 이름>.mp4.', props: { out: str } },
   { name: 'check', desc: '자동 점검: 말 도중 끊긴 컷(가운데 채널 목소리가 컷 경계 앞뒤로 이어짐 — 쇼츠 도구 tlvoice.edge_voiced와 같은 기준, msg에 원본 시각)·1~2프레임 조각·메인 영상 빈틈·영상 끝 밖으로 나간 자막·0.5초 미만 자막·화면 밖 자막·너무 크거나 작은 소리. 각 항목: t(초)·kind·msg·id(클립). 고친 뒤 다시 돌려 0개인지 확인.', props: {} },
   { name: 'export_status', desc: '내보내기 진행 상황: state(running/done/failed/cancelled)·progress(0~1)·msg·out.', props: {} }
@@ -49,7 +96,7 @@ const TOOLS = [
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 async function handle(m) {
   const { id, method, params } = m;
-  if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'gangnaengcut', version: '1.0.0' }, instructions: '강냉컷(쇼츠 편집기)이 켜져 있어야 씀. 시간 단위는 초. 위치 x,y는 -1~1(가운데 0, y는 위가 +), 1080×1920 기준 1픽셀 = x 2/1080, y 2/1920. 고친 뒤 snapshot으로 확인하고, 메모를 처리했으면 note_done으로 무엇을 했는지 남길 것.' } });
+  if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'gangnaengcut', version: '1.0.0' }, instructions: '강냉컷(쇼츠 편집기)이 켜져 있어야 씀. 시간 단위는 초. 위치 x,y는 -1~1(가운데 0, y는 위가 +), 1080×1920 기준 1픽셀 = x 2/1080, y 2/1920. 고친 뒤 snapshot으로 확인하고, 메모를 처리했으면 note_done으로 무엇을 했는지 남길 것. 쇼츠 편집에선 「메인 영상」 줄은 비워 두고 영상 컷은 그 위 「영상」 줄에 둘 것(메인 줄에 넣거나 옮기지 않음).' } });
   if (method === 'notifications/initialized' || (method && method.startsWith('notifications/'))) return;
   if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
   if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: TOOLS.map(t => ({ name: t.name, description: t.desc, inputSchema: { type: 'object', properties: t.props, required: t.req || [] } })) } });

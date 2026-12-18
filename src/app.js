@@ -4284,8 +4284,8 @@ async function goHome() {
   player.pause(); player.resetAll();
   projFolder = null; showHome();
 }
-function showEditor() { homeOpen = false; $('#home').classList.add('hidden'); requestDraw(); }
-function showHome() { homeOpen = true; $('#home').classList.remove('hidden'); renderHome(); updateTitle(); }
+function showEditor() { homeOpen = false; $('#home').classList.add('hidden'); requestDraw(); ipcRenderer.send('win-mode', 'project'); }
+function showHome() { homeOpen = true; $('#home').classList.remove('hidden'); renderHome(); updateTitle(); ipcRenderer.send('win-mode', 'home'); }
 // ── 홈 폴더 (작품별 정리) — userData/folders.json: { folders: [{id, name}], map: { 프로젝트id: 폴더id } } ──
 let homeFolder = null;          // 지금 보는 폴더 (null = 홈: 전부)
 const foldersFile = () => path.join(PATHS.userData, 'folders.json');

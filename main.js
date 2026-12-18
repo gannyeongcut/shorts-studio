@@ -62,7 +62,8 @@ if (EXPORT_MODE) {
 let win, lastFocused = null;
 const openFor = new Map();   // webContents.id → 새 창이 열 프로젝트 폴더
 const W = (e) => BrowserWindow.fromWebContents(e.sender) || win;
-// 창 크기 기억 (2026-12-18): 마지막으로 맞춘 크기·자리로 다시 켬. 화면 밖이거나 화면보다 크면 화면 안으로 줄임
+// 창 크기 기억 (2026-12-18): 홈(프로젝트 고르는 화면)은 늘 처음 크기, 프로젝트에 들어가면 마지막으로 맞춘 편집 창 크기·자리로 커짐.
+// 편집 중에 바꾼 크기만 기억하고, 홈으로 나오면 들어가기 전 크기로 돌아감. 화면 밖이거나 화면보다 크면 화면 안으로 줄임
 const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
 function savedBounds() {
   if (EXPORT_MODE || process.env.SHORTS_TEST) return null;
@@ -80,16 +81,36 @@ function rememberBounds(w) {
   if (EXPORT_MODE || process.env.SHORTS_TEST) return;
   let t = null;
   const save = () => { clearTimeout(t); t = setTimeout(() => {
-    if (w.isDestroyed() || w.isMinimized() || w.isFullScreen()) return;
+    if (w.isDestroyed() || w.isMinimized() || w.isFullScreen() || w.__mode !== 'project' || w.__moving) return;
     try { fs.writeFileSync(boundsFile(), JSON.stringify({ ...w.getNormalBounds(), max: w.isMaximized() })); } catch { }
   }, 400); };
   w.on('resize', save); w.on('move', save); w.on('maximize', save); w.on('unmaximize', save);
 }
+function setWinMode(w, mode) {
+  if (w.isDestroyed() || w.__mode === mode) return;
+  const was = w.__mode; w.__mode = mode;
+  if (EXPORT_MODE || process.env.SHORTS_TEST || !was) { if (mode === 'project' && !was) applyProjectBounds(w); return; }
+  w.__moving = true;
+  if (mode === 'project') applyProjectBounds(w);
+  else if (w.__home) { if (w.isMaximized()) w.unmaximize(); w.setBounds(w.__home); }
+  setTimeout(() => { w.__moving = false; }, 600);
+}
+function applyProjectBounds(w) {
+  if (EXPORT_MODE || process.env.SHORTS_TEST) return;
+  w.__moving = true;
+  if (!w.isMaximized()) w.__home = w.getBounds();
+  const sb = savedBounds();
+  if (sb) {
+    const multi = BrowserWindow.getAllWindows().filter(x => x !== w && !x.isDestroyed() && x.__mode === 'project').length;
+    w.setBounds(multi ? { width: sb.width, height: sb.height, x: Math.min(sb.x + 40 * multi, sb.x + 200), y: Math.min(sb.y + 40 * multi, sb.y + 200) } : sb);
+    if (sb.max) w.maximize();
+  }
+  setTimeout(() => { w.__moving = false; }, 600);
+}
 function createWindow(openFolder) {
   const first = !win;
-  const sb = savedBounds();
   const w = new BrowserWindow({
-    width: sb ? sb.width : 1600, height: sb ? sb.height : 960, ...(sb && first ? { x: sb.x, y: sb.y } : {}),
+    width: 1600, height: 960,
     minWidth: 1200, minHeight: 720, show: !EXPORT_MODE,
     backgroundColor: '#17181c',
     title: '강냉컷',
@@ -97,7 +118,6 @@ function createWindow(openFolder) {
     webPreferences: { nodeIntegration: true, contextIsolation: false, webSecurity: false, backgroundThrottling: false }
   });
   if (first) win = w;
-  if (sb && sb.max && first) w.maximize();
   rememberBounds(w);
   if (openFolder) openFor.set(w.webContents.id, openFolder);
   w.on('focus', () => { lastFocused = w; });
@@ -154,6 +174,7 @@ ipcMain.handle('paths', (e) => ({
   isPackaged: app.isPackaged
 }));
 ipcMain.handle('new-window', (_e, folder) => createWindow(folder).id);
+ipcMain.on('win-mode', (e, mode) => setWinMode(W(e), mode === 'project' ? 'project' : 'home'));
 ipcMain.on('focus-window', (_e, id) => { const w = BrowserWindow.fromId(+id); if (!w) return; if (w.isMinimized()) w.restore(); w.show(); w.focus(); });
 // 앱 전체 메모리 (모든 프로세스 합, MB) — 성능 측정용
 ipcMain.handle('mem', () => Math.round(app.getAppMetrics().reduce((a, p) => a + (p.memory.workingSetSize || 0), 0) / 1024));

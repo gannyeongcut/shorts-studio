@@ -9,6 +9,9 @@ const { pathToFileURL } = require('url');
 const R = require('./render.js');
 
 const $ = (s) => document.querySelector(s);
+// 맥: 윈도우의 Ctrl 자리는 Command(⌘), Alt 자리는 Option(⌥). 맥의 Control+클릭은 우클릭이라 쓰지 않음
+const IS_MAC = process.platform === 'darwin';
+const modKey = (e) => IS_MAC ? e.metaKey : e.ctrlKey;
 const ASSETS = path.join(__dirname, '..', 'assets');
 const PREVIEW_SCALE = 2 / 3;            // 미리보기 캔버스 720x1280
 const SNAP_PX = 8;
@@ -55,14 +58,21 @@ const SETTINGS_DEF = {
   nudge1: { label: 'Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 1, unit: 'px', help: '영상·자막을 고르고 Alt+방향키를 누를 때 움직이는 픽셀 (1080×1920 기준)' },
   nudge5: { label: 'Ctrl + Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 5, unit: 'px', help: 'Ctrl·Alt를 누른 채 ↑↓ (← →는 클립 맨 앞·끝으로 재생선)' },
   nudge10: { label: 'Shift + Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 10, unit: 'px', help: 'Shift·Alt를 누른 채 방향키' },
-  zoomSens: { label: 'Ctrl+휠 확대 민감도', min: 5, max: 100, step: 1, def: 25, unit: '%', help: '휠 한 칸에 컷 길이가 몇 % 늘어나거나 줄어드나 (기본 25%)' }
+  zoomSens: { label: '확대 버튼 민감도', min: 5, max: 100, step: 1, def: 25, unit: '%', help: '확대·축소 버튼 한 번에 컷 길이가 몇 % 늘어나거나 줄어드나 (기본 25%). 휠 확대는 캡컷처럼 정해진 단계로 움직여요' }
 };
 const setting = (k) => { const v = parseFloat(localStorage.getItem('set.' + k)); return isFinite(v) ? v : SETTINGS_DEF[k].def; };
 const zoomStep = () => 1 + setting('zoomSens') / 100;
 // 확대 막대는 로그 눈금: 0.3px/초(긴 영상 전체) ~ 1200px/초(프레임 단위)
-const ZMIN = 0.3, ZMAX = 1200;
-const zToPps = (v) => ZMIN * Math.pow(ZMAX / ZMIN, v / 1000);
-const ppsToZ = (p) => Math.log(p / ZMIN) / Math.log(ZMAX / ZMIN) * 1000;
+// 확대 범위 = 캡컷과 같게 (2026-12-18): 최대 = 1프레임에 약 113px.
+// 최소 = 프로젝트 전체가 타임라인 폭의 1/4 에 들어오는 크기 — 길이마다 달라짐 (캡컷 캡처 55초~24분 모두 끝이 같은 자리). 막대 양끝이 곧 이 두 값
+const ZMAX = 3400;
+const zmin = () => {
+  const w = document.getElementById('tlScroll').clientWidth || 1200;
+  const d = Math.max(1, (typeof project !== 'undefined' && project) ? R.projectDuration(project) : 60);
+  return clamp(w * 0.25 / d, 0.02, ZMAX / 2);
+};
+const zToPps = (v) => zmin() * Math.pow(ZMAX / zmin(), v / 1000);
+const ppsToZ = (p) => clamp(Math.log(p / zmin()) / Math.log(ZMAX / zmin()) * 1000, 0, 1000);
 const undoStack = [], redoStack = [];
 let clipboard = null;
 
@@ -117,7 +127,7 @@ function fmtTC(t) {
 }
 const icon = (name, cls = '') => `<svg class="ic ${cls}"><use href="#i-${name}"/></svg>`;
 function toast(msg, ms = 2200) {
-  const el = $('#toast'); el.textContent = msg; el.classList.remove('hidden');
+  const el = $('#toast'); el.textContent = typeof macText === 'function' ? macText(msg) : msg; el.classList.remove('hidden');
   clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add('hidden'), ms);
 }
 
@@ -366,6 +376,7 @@ function scanFonts() {
   const dirs = [];
   if (process.env.WINDIR) dirs.push(path.join(process.env.WINDIR, 'Fonts'));
   if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Windows', 'Fonts'));
+  if (process.platform === 'darwin') dirs.push('/System/Library/Fonts', '/System/Library/Fonts/Supplemental', '/Library/Fonts', path.join(os.homedir(), 'Library', 'Fonts'));   // 맥 글꼴 폴더
   dirs.push(path.join(PATHS.userData, 'fonts'));
   if (process.env.SHORTS_FONT_DIR) dirs.push(process.env.SHORTS_FONT_DIR);
   const cacheFile = path.join(PATHS.userData, 'fontnames.json');
@@ -1300,7 +1311,7 @@ function drawLoading() {
   if (now - loadingSince < 1000) return;
   const sr = stageRectIn(), cx = sr.ox + sr.w / 2, cy = sr.oy + sr.h / 2;
   octx.save();
-  octx.font = '600 13px "Malgun Gothic", sans-serif'; octx.textAlign = 'center'; octx.textBaseline = 'middle';
+  octx.font = '600 13px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif'; octx.textAlign = 'center'; octx.textBaseline = 'middle';
   const msg = '영상 불러오는 중…', w = octx.measureText(msg).width + 46;
   octx.fillStyle = 'rgba(0,0,0,.72)'; octx.beginPath(); octx.roundRect(cx - w / 2, cy - 18, w, 36, 18); octx.fill();
   const a = (now / 160) % (Math.PI * 2);
@@ -1351,7 +1362,7 @@ function drawShortsUI(g, sr) {
   gr = g.createLinearGradient(0, Y(0.78), 0, oy + h); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.55)'); g.fillStyle = gr; g.fillRect(ox, Y(0.78), w, h * 0.22);
   g.fillStyle = '#fff'; g.strokeStyle = '#fff'; g.lineCap = 'round'; g.lineJoin = 'round';
   g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = u * 0.8;
-  const font = (px, wgt = 600) => { g.font = `${wgt} ${px}px "Malgun Gothic", sans-serif`; };
+  const font = (px, wgt = 600) => { g.font = `${wgt} ${px}px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif`; };
   // 상태 표시줄
   font(u * 4.2); g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText('9:41', X(0.07), Y(0.033));
   for (let i = 0; i < 4; i++) g.fillRect(X(0.80) + i * u * 1.5, Y(0.04) - (i + 1) * u * 0.7, u * 1, (i + 1) * u * 0.7);
@@ -1567,7 +1578,7 @@ overlay.addEventListener('mousedown', (e) => {
       let r = tf0.rot + (a1 - a0) * 180 / Math.PI;
       r = ((r + 540) % 360) - 180;
       if (ev.shiftKey) r = Math.round(r / 15) * 15;
-      else if (!ev.ctrlKey) for (const s of [-180, -90, 0, 90, 180]) if (Math.abs(r - s) < 3) r = s;
+      else if (!modKey(ev)) for (const s of [-180, -90, 0, 90, 180]) if (Math.abs(r - s) < 3) r = s;
       setTf(c, { rot: +r.toFixed(2) });
     } else if (hd) {
       const d0 = Math.hypot(px - b0.cx, py - b0.cy), d1 = Math.hypot(qx - b0.cx, qy - b0.cy);
@@ -1577,7 +1588,7 @@ overlay.addEventListener('mousedown', (e) => {
       else if (!axis && Math.hypot(qx - px, qy - py) > 6) axis = Math.abs(qx - px) >= Math.abs(qy - py) ? 'x' : 'y';
       if (axis === 'x') qy = py; else if (axis === 'y') qx = px;
       let nx = tf0.x + (qx - px) / (project.width / 2), ny = tf0.y - (qy - py) / (project.height / 2);
-      if (!ev.ctrlKey) { if (Math.abs(nx) < 0.015) nx = 0; if (Math.abs(ny) < 0.01) ny = 0; } // 가운데 붙기 (Ctrl 누르면 안 붙음)
+      if (!modKey(ev)) { if (Math.abs(nx) < 0.015) nx = 0; if (Math.abs(ny) < 0.01) ny = 0; } // 가운데 붙기 (Ctrl 누르면 안 붙음)
       const moveAll = pos0 && (ev.altKey !== (localStorage.getItem('moveAllKf') === '1'));
       if (moveAll) {   // 위치 키프레임 전부를 같은 만큼 평행 이동 (움직임 모양은 그대로)
         const dx = nx - tf0.x, dy = ny - tf0.y;
@@ -1791,7 +1802,7 @@ function renderRuler(dur) {
   tlRuler.innerHTML = '';
   const [a, b] = visRange(); rulerRange = [a, b, pps];
   const steps = [1 / 30, 2 / 30, 5 / 30, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800];
-  const major = steps.find(s => s * pps >= 70) || 1800;
+  const major = steps.find(s => s * pps >= 110) || 1800;   // 숫자 사이를 넉넉히 (촘촘하면 답답해 보임)
   const minor = major / 5;
   const i0 = Math.max(0, Math.floor(a / minor)), i1 = Math.min(Math.ceil((dur + 20) / minor), Math.ceil(b / minor));
   for (let i = i0 - (i0 % 5); i <= i1; i++) {
@@ -1893,7 +1904,7 @@ function clipSub(c) {
 function clipEl(c) {
   const d = document.createElement('div');
   d.dataset.id = c.id;
-  d.className = `clip ${c.type}` + (selection.includes(c.id) ? ' sel' : '') + (c.muted ? ' muted' : '') + (c.noAudio ? ' noaudio' : '');
+  d.className = `clip ${c.type}` + (dragPh.has(c.id) ? ' ph' : '') + (selection.includes(c.id) ? ' sel' : '') + (c.muted ? ' muted' : '') + (c.noAudio ? ' noaudio' : '');
   d.style.left = c.start * pps + 'px';
   d.style.width = Math.max(4, c.dur * pps) + 'px';
   const m = mediaById(c.mediaId);
@@ -1977,7 +1988,7 @@ function clipEl(c) {
     // 속도 탭이면 끝 손잡이 위쪽 절반 = 속도 손잡이(하얀 괄호), 아래쪽 절반 = 보통 자르기
     if (mode !== 'move' && speedHandleOn(c)) { const r = d.getBoundingClientRect(); if (e.clientY < r.top + r.height / 2) mode = mode === 'l' ? 'sl' : 'sr'; }
     // Ctrl+끌기는 클립 위에서 시작해도 사각형으로 (더하기/빼기는 상자 안을 보고) — 안 움직이고 떼면 그 클립만 넣고 빼기
-    if (e.ctrlKey && !e.shiftKey && mode === 'move') {
+    if (modKey(e) && !e.shiftKey && mode === 'move') {
       e.preventDefault();
       startMarquee(e, () => { selection = selection.includes(c.id) ? selection.filter(i => i !== c.id) : [...selection, c.id]; renderTimeline(); renderInspector(); requestDraw(); });
       return;
@@ -2043,14 +2054,17 @@ function edgeAutoScroll(getPos, onTick) {
   return () => clearInterval(timer);
 }
 let selAnchor = null;   // Shift 범위 고르기 기준 클립 id (마지막으로 누른 것)
+// 클립을 옮기는 동안: 진짜 클립 자리 = 놓일 자리 표시(점선), 마우스엔 떠다니는 복사본이 붙어 부드럽게 따라옴
+const dragPh = new Set();
+let dragFloat = null;   // { els: [[clone, left0, top0]], minDx }
 function startClipDrag(e, c, mode) {
   const anc = selAnchor && clipById(selAnchor);
-  if (e.shiftKey && !e.ctrlKey && anc && anc.track === c.track && anc !== c) {
+  if (e.shiftKey && !modKey(e) && anc && anc.track === c.track && anc !== c) {
     // Shift = 같은 줄에서 기준 클립부터 여기까지 전부 (2026-12-18)
     const lo = Math.min(anc.start, c.start), hi = Math.max(anc.start, c.start);
     const range = clipsOn(c.track).filter(x => x.start >= lo - 1e-6 && x.start <= hi + 1e-6 && !isLocked(x)).map(x => x.id);
     selection = [...new Set([...selection, ...range])];
-  } else if (e.shiftKey || e.ctrlKey) {
+  } else if (e.shiftKey || modKey(e)) {
     selection = selection.includes(c.id) ? selection.filter(i => i !== c.id) : [...selection, c.id];
     selAnchor = c.id;
   } else { if (!selection.includes(c.id)) selection = [c.id]; selAnchor = c.id; }
@@ -2104,8 +2118,25 @@ function startClipDrag(e, c, mode) {
     lastEv = ev;
     const dt = (ev.clientX - x0 + tlScroll.scrollLeft - sl0) / pps;   // 화면이 넘어간 만큼도 더함
     if (Math.abs(ev.clientX - x0) < 2 && Math.abs(ev.clientY - y0) < 2 && !changed) return;
+    if (!changed && mode === 'move') {
+      const ir = tlInner.getBoundingClientRect();
+      dragFloat = { els: [], minDx: -Math.min(...moving.map(m => orig.get(m.id).start)) * pps };
+      for (const m of moving) {
+        const el = tlRows.querySelector(`.clip[data-id="${m.id}"]`); if (!el) continue;
+        const r = el.getBoundingClientRect(), cl = el.cloneNode(true);
+        cl.classList.add('floating'); cl.classList.remove('ph');
+        const l0 = r.left - ir.left, t0 = r.top - ir.top;
+        Object.assign(cl.style, { left: l0 + 'px', top: t0 + 'px', width: r.width + 'px', height: r.height + 'px' });
+        tlInner.appendChild(cl); dragFloat.els.push([cl, l0, t0]);
+      }
+      for (const m of moving) dragPh.add(m.id);
+    }
     changed = true;
     if (mode === 'move') {
+      if (dragFloat) {   // 복사본은 붙기 없이 마우스 그대로
+        const dx = Math.max(dragFloat.minDx, ev.clientX - x0 + tlScroll.scrollLeft - sl0), dy = ev.clientY - y0 + tlScroll.scrollTop - st0;
+        for (const [cl, l0, t0] of dragFloat.els) cl.style.transform = `translate(${dx}px, ${dy}px)`;
+      }
       let delta = dt;
       // 맨 앞 클립 기준으로 붙기
       const lead = c, o = orig.get(lead.id);
@@ -2203,6 +2234,14 @@ function startClipDrag(e, c, mode) {
     }
     if (peek) time = (mode === 'l' || mode === 'sl') ? c.start : clipEnd(c);   // 끝에 대면 T()가 마지막 보이는 프레임을 줌
     renderTimelineFast(); requestDraw();
+    if (mode === 'move' && moving.length === 1) {
+      const tr = trackById(c.track), el = tlRows.querySelector(`.clip[data-id="${c.id}"]`);
+      if (el && tr && tr.main && tr.magnet && insAt == null) {
+        const others = clipsOn(tr.id).filter(x => x !== c);
+        let i = others.findIndex(x => x.start + x.dur / 2 > c.start); if (i < 0) i = others.length;
+        el.style.left = others.slice(0, i).reduce((t, x) => t + x.dur, 0) * pps + 'px';
+      }
+    }
   };
   const stopAuto = edgeAutoScroll(() => (changed && lastEv ? { x: lastEv.clientX, y: mode === 'move' ? lastEv.clientY : null } : null), () => lastEv && mm(lastEv));
   const mu = () => {
@@ -2210,12 +2249,13 @@ function startClipDrag(e, c, mode) {
     window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
     showSnap(null); speedTip(null); showInsBar(null);
     if (peek && changed) time = time0;   // 아래 그리기에서 미리보기도 원래 재생선 자리로
+    dragPh.clear(); if (dragFloat) { for (const [cl] of dragFloat.els) cl.remove(); dragFloat = null; }
     if (mode === 'move' && changed && insAt != null) {   // 새 줄을 만들어 거기로
       const nt = { id: 'tr' + uid(), name: c.type === 'audio' ? '오디오' : c.type === 'text' ? '글자' : '영상' };
       project.tracks.splice(insAt, 0, nt);
       for (const m of moving) m.track = nt.id;
     }
-    if (!changed) { if (mode === 'move' && !e.shiftKey && !e.ctrlKey) { selection = [c.id]; renderTimeline(); renderInspector(); } return; }
+    if (!changed) { if (mode === 'move' && !e.shiftKey && !modKey(e)) { selection = [c.id]; renderTimeline(); renderInspector(); } return; }
     if (mode === 'r' && isSfxClip(c) && c.dur < orig.get(c.id).dur - 1e-3 && !c.fadeOut) c.fadeOut = +Math.min(0.2, c.dur / 2).toFixed(3);   // 효과음 꼬리는 뚝 자르지 않고 0.2초 페이드
     if (mode === 'move') {
       for (const m of moving) {
@@ -2299,7 +2339,7 @@ function rulerScrub(e) {
   if (player.playing) player.pause();          // 직접 눌러 옮기면 재생은 멈춤
   const pts = [];
   for (const c of project.clips) pts.push(c.start, clipEnd(c));
-  let lastX = e.clientX, lastCtrl = e.ctrlKey;
+  let lastX = e.clientX, lastCtrl = modKey(e);
   const go = () => {
     let t = Math.max(0, (lastX - tlRows.getBoundingClientRect().left) / pps);
     let snapped = null;
@@ -2320,7 +2360,7 @@ function rulerScrub(e) {
     else if (lastX < r.left + edge && tlScroll.scrollLeft > 0) v = -Math.min(40, ((r.left + edge) - lastX) * 0.6 + 4);
     if (v) { tlScroll.scrollLeft += v; go(); }
   }, 30);
-  const mm = (ev) => { lastX = ev.clientX; lastCtrl = ev.ctrlKey; go(); };
+  const mm = (ev) => { lastX = ev.clientX; lastCtrl = modKey(ev); go(); };
   const mu = () => { clearInterval(timer); showSnap(null); document.body.classList.remove('ph-drag'); window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu); };
   window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
 }
@@ -2332,7 +2372,7 @@ $('#tlPlayhead .grab').addEventListener('mousedown', (e) => { e.stopPropagation(
 // onClick: 움직이지 않고 뗐을 때 할 일 (없으면 빈 곳 클릭 동작)
 function startMarquee(e, onClick) {
   const x0 = e.clientX, y0 = e.clientY;
-  const mode = e.ctrlKey && !e.shiftKey ? 'auto' : e.shiftKey ? 'add' : 'set';
+  const mode = modKey(e) && !e.shiftKey ? 'auto' : e.shiftKey ? 'add' : 'set';
   const base = mode === 'set' ? [] : [...selection];
   let box = null, lastEv = null;
   const ax0 = x0 - tlInner.getBoundingClientRect().left, ay0 = y0 - tlInner.getBoundingClientRect().top;   // 시작점을 타임라인 안 좌표로 (화면이 넘어가도 그 자리)
@@ -2358,7 +2398,7 @@ function startMarquee(e, onClick) {
     window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
     if (box) { box.remove(); renderTimeline(); renderInspector(); requestDraw(); return; }
     if (onClick) { onClick(); return; }
-    if (!e.shiftKey && !e.ctrlKey) { selection = []; renderTimeline(); renderInspector(); requestDraw(); }
+    if (!e.shiftKey && !modKey(e)) { selection = []; renderTimeline(); renderInspector(); requestDraw(); }
     if (player.playing) player.pause();
     seek((x0 - tlRows.getBoundingClientRect().left) / pps);
   };
@@ -2420,15 +2460,63 @@ tlScroll.addEventListener('scroll', () => {
   const w = tlScroll.clientWidth || 1600, va = tlScroll.scrollLeft / pps, vb = (tlScroll.scrollLeft + w) / pps, pad = w * 0.25 / pps;
   if (!rulerRange || rulerRange[2] !== pps || (va < rulerRange[0] + pad && rulerRange[0] > 0) || vb > rulerRange[1] - pad) { renderRuler(); renderTimelineFast(); }
 });
+// 휠 확대 — 캡컷과 같은 단계식 (2026-12-18 캡컷 화면 녹화를 프레임마다 재서 맞춤):
+//  · 단계 간격은 초당 px 로 일정한 덧셈. 25~62px/초 구간은 2.44씩, 62~155 구간은 6.1씩 — 구간마다 2.5배
+//  · 휠 한 칸 = 3단계, 한 프레임에 하나씩 바로 바꿈(여운 없음). 세게 굴려도 한 칸에 3단계 그대로
+//  · 도는 동안엔 클립 위치·폭만 옮기고(썸네일·파형은 늘려서 보여 줌), 멈추면 한 번만 새로 그림
+const wheelZoom = { acc: 0, steps: 0, x: 0, t: 0, cx: -1e9, at: 0, raf: 0, done: 0 };
+const WHEEL_STEPS = 3;   // 휠 한 칸에 움직이는 단계 수 (캡컷 녹화: 한 칸에 3~4단계)
+// 단계 표 (캡컷 녹화에서 잰 값): …40.41, 42.85 … 59.87 까지 2.44씩, 그 위로 65.97, 72.07 … 6.1씩.
+// 기준 59.87 에서 위·아래 구간마다 간격 2.5배. 표의 칸을 오가므로 키웠다 줄이면 정확히 제자리
+const ZOOM_LEVELS = (() => {
+  const A = 59.87, up = [], down = [];
+  for (let p = A, k = 1; p <= ZMAX * 1.01; ) { const top = A * Math.pow(2.5, k); p += 2.44 * Math.pow(2.5, k); if (p > top + 1e-9) k++; up.push(p); }
+  for (let p = A, k = 0; p >= 0.015; ) { down.push(p); const bot = A * Math.pow(2.5, k - 1); p -= 2.44 * Math.pow(2.5, k); if (p < bot - 1e-9) k--; }
+  return down.reverse().concat(up);
+})();
+function zoomLevelStep(p, dir) {
+  // 지금 크기에서 가장 가까운 칸 → 한 칸 옆 (표 사이 값이면 그 방향 첫 칸)
+  let i = 0; while (i < ZOOM_LEVELS.length - 1 && ZOOM_LEVELS[i + 1] <= p * (1 + 1e-6)) i++;
+  const onLevel = Math.abs(ZOOM_LEVELS[i] - p) < p * 1e-6;
+  const ni = dir > 0 ? i + 1 : (onLevel ? i - 1 : i);
+  return clamp(ZOOM_LEVELS[clamp(ni, 0, ZOOM_LEVELS.length - 1)], zmin(), ZMAX);
+}
+function applyWheelZoom() {
+  wheelZoom.raf = 0;
+  if (!wheelZoom.steps) return;
+  const dir = Math.sign(wheelZoom.steps); wheelZoom.steps -= dir;
+  pps = zoomLevelStep(pps, dir); $('#tZoom').value = ppsToZ(pps);
+  const dur = Math.max(R.projectDuration(project), 60);
+  tlInner.style.width = (dur + 20) * pps + (tlScroll.clientWidth || 1200) + 'px';
+  // 마우스 아래 시각(wheelZoom.t)은 굴리는 동안 고정 — 실제 스크롤 값(0.5px 반올림)에서 다시 재면 오차가 쌓여 조금씩 밀림
+  // 가장 축소에 닿거나 끝(영상+20초)까지 한 화면에 다 들어오면, 어디를 보고 있었든 0초를 왼쪽 끝에 붙임 (캡컷처럼).
+  // 그 뒤 다시 키울 땐 이 화면에서 마우스 아래 시각을 기준으로
+  if (pps <= zmin() * (1 + 1e-6) || (dur + 20) * pps <= tlScroll.clientWidth) { tlScroll.scrollLeft = 0; wheelZoom.t = wheelZoom.x / pps; }
+  else tlScroll.scrollLeft = wheelZoom.t * pps - wheelZoom.x;
+  renderRuler(dur); renderTimelineFast(); updatePlayheadUI();
+  if (wheelZoom.steps) { wheelZoom.raf = requestAnimationFrame(applyWheelZoom); return; }
+  clearTimeout(wheelZoom.done);
+  wheelZoom.done = setTimeout(() => { const sl = tlScroll.scrollLeft; renderTimeline(); tlScroll.scrollLeft = sl; }, 120);
+}
 tlScroll.addEventListener('wheel', (e) => {
-  if (e.ctrlKey) {
+  if (e.ctrlKey || e.metaKey) {   // 맥은 Command+휠 (트랙패드 벌리기는 ctrlKey 로 옴)
     e.preventDefault();
-    const z = $('#tZoom'); const r = tlScroll.getBoundingClientRect();
-    const tAt = (e.clientX - r.left + tlScroll.scrollLeft) / pps;
-    // 휠 한 칸에 약 1.6배 (터치패드처럼 잘게 오면 그만큼 잘게)
-    const f = Math.pow(zoomStep(), -clamp(e.deltaY, -300, 300) / 100);
-    pps = clamp(pps * f, ZMIN, ZMAX); z.value = ppsToZ(pps); renderTimeline();
-    tlScroll.scrollLeft = tAt * pps - (e.clientX - r.left);
+    // 세게 굴려도 빨라지지 않게: 휠 신호 크기(맥은 빨리 굴리면 델타가 커짐)는 안 보고 방향만 봄.
+    // 신호 하나 = 3단계(한 프레임에 하나씩). 밀린 단계는 3을 넘지 않게 — 손을 떼면 바로 멈춤
+    const dir = -Math.sign(e.deltaY); if (!dir) return;
+    if (dir !== Math.sign(wheelZoom.acc)) wheelZoom.acc = 0;
+    wheelZoom.acc += Math.abs(e.deltaY) * dir;
+    if (Math.abs(wheelZoom.acc) < 4) return;   // 트랙패드처럼 아주 잘게 오면 조금 모아서
+    wheelZoom.acc = 0;
+    if (dir !== Math.sign(wheelZoom.steps)) wheelZoom.steps = 0;
+    wheelZoom.steps = dir * WHEEL_STEPS;
+    // 기준 = 마우스 아래 시각. 마우스가 움직였거나 잠깐 쉬었으면 새로 잼
+    const ox = tlRows.getBoundingClientRect().left + tlScroll.scrollLeft;   // 0초 자리 (스크롤과 상관없는 화면 좌표)
+    const x = e.clientX - ox, now = performance.now();
+    if (Math.abs(e.clientX - wheelZoom.cx) > 2 || now - wheelZoom.at > 400) wheelZoom.t = (e.clientX - tlRows.getBoundingClientRect().left) / pps;
+    wheelZoom.cx = e.clientX; wheelZoom.at = now; wheelZoom.x = x;
+    clearTimeout(wheelZoom.done);
+    if (!wheelZoom.raf) wheelZoom.raf = requestAnimationFrame(applyWheelZoom);
   } else if (!e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX) && tlScroll.scrollHeight <= tlScroll.clientHeight + 2) {
     e.preventDefault(); tlScroll.scrollLeft += e.deltaY;
   }
@@ -3162,6 +3250,18 @@ async function saveSnapshot() {
 }
 ipcRenderer.on('snapshot', saveSnapshot);
 window.addEventListener('keyup', (e) => { if (e.key === 'PrintScreen' && e.ctrlKey) saveSnapshot(); });
+// 맥 전용 (메뉴를 꺼 둬서 맥이 알아서 해 주던 것들이 안 됨 → 여기서):
+//  · 글자 칸에서 ⌘C·⌘V·⌘X·⌘A·⌘Z·⌘⇧Z  · ⌘Q 끄기  · ⌘⇧P 화면을 PNG로 (맥엔 PrtSc 키가 없음)
+if (IS_MAC) window.addEventListener('keydown', (e) => {
+  if (!e.metaKey || e.ctrlKey) return;
+  if (e.code === 'KeyQ') { e.preventDefault(); window.close(); return; }
+  if (e.code === 'KeyP' && e.shiftKey && !homeOpen) { e.preventDefault(); saveSnapshot(); return; }
+  const t = e.target, tag = (t.tagName || '').toLowerCase();
+  const editable = t.isContentEditable || tag === 'textarea' || (tag === 'input' && !['range', 'checkbox', 'radio', 'button', 'color', 'file'].includes(t.type));
+  if (!editable) return;
+  const cmd = { KeyC: 'copy', KeyV: 'paste', KeyX: 'cut', KeyA: 'selectAll', KeyZ: e.shiftKey ? 'redo' : 'undo' }[e.code];
+  if (cmd) { e.preventDefault(); e.stopImmediatePropagation(); ipcRenderer.send('edit-cmd', cmd); }
+}, true);
 // ── 클립 우클릭 메뉴 ──
 function openClipMenu(x, y) {
   const cs = selClips(); if (!cs.length) return;
@@ -3196,7 +3296,7 @@ function openClipMenu(x, y) {
     ['키프레임 넣기/빼기', 'K', !!(one && one.type !== 'audio' && R.isActive(one, T())) || !!(one && one.type === 'audio'), () => toggleKeyframe(one)],
     ['영상 속도를 나레이션 길이에 맞추기', '', has('video') && (has('audio') || has('text')) && cs.length >= 2, matchLength]
   ];
-  for (const it of items) { const mk = menuKey(it[0]); if (mk !== null) it[1] = mk; }   // 지금 단축키로 표시
+  for (const it of items) { const mk = menuKey(it[0]); if (mk !== null) it[1] = keyText(mk); }   // 지금 단축키로 표시
   const menu = $('#clipMenu');
   menu.innerHTML = items.map((it, i) => it === '-' ? '<hr>' : `<button data-i="${i}" ${it[2] ? '' : 'disabled'}>${it[0]}${it[1] ? `<kbd>${it[1]}</kbd>` : ''}</button>`).join('');
   menu.classList.remove('hidden');
@@ -3956,13 +4056,18 @@ function deserialize(txt) {
 // ───────────────────────── CapCut 프로젝트 가져오기 ─────────────────────────
 // 사용자 본인의 CapCut 프로젝트(draft_content.json)를 읽기만 해서 강냉컷 프로젝트로 옮김. CapCut 파일은 건드리지 않음.
 // (폭싹 세션의 capcut_to_ssp.py 를 옮긴 것)
-const capcutDir = () => path.join(process.env.LOCALAPPDATA || '', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft');
+// 맥: ~/Movies/CapCut/User Data/Projects/com.lveditor.draft · SHORTS_CAPCUT_DIR 로 다른 폴더(시험용 사본) 지정 가능
+const capcutDir = () => process.env.SHORTS_CAPCUT_DIR || (process.platform === 'darwin'
+  ? path.join(os.homedir(), 'Movies', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft')
+  : path.join(process.env.LOCALAPPDATA || '', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft'));
+// 윈도 CapCut = draft_content.json · 맥 CapCut = draft_info.json (내용 형식은 같음)
+const ccDraftFile = (folder) => ['draft_content.json', 'draft_info.json'].map(n => path.join(folder, n)).find(p => fs.existsSync(p)) || null;
 function listCapcutDrafts() {
   const dir = capcutDir(); if (!fs.existsSync(dir)) return [];
   const out = [];
   for (const n of fs.readdirSync(dir)) {
     const f = path.join(dir, n);
-    if (!fs.existsSync(path.join(f, 'draft_content.json'))) continue;
+    if (!ccDraftFile(f)) continue;
     let meta = {}; try { meta = JSON.parse(fs.readFileSync(path.join(f, 'draft_meta_info.json'), 'utf8')); } catch { }
     const cover = path.join(f, 'draft_cover.jpg');
     out.push({ folder: f, name: meta.draft_name || n, duration: (meta.tm_duration || 0) / 1e6, modified: meta.tm_draft_modified ? meta.tm_draft_modified / 1000 : fs.statSync(f).mtimeMs, cover: fs.existsSync(cover) ? cover : null });
@@ -3971,7 +4076,7 @@ function listCapcutDrafts() {
 }
 async function convertCapcut(folder, onStep) {
   const US = 1e6, IMG = /\.(png|jpe?g|webp|bmp|gif)$/i;
-  const d = JSON.parse(fs.readFileSync(path.join(folder, 'draft_content.json'), 'utf8').replace(/^﻿/, ''));
+  const d = JSON.parse(fs.readFileSync(ccDraftFile(folder), 'utf8').replace(/^﻿/, ''));
   const hexc = (c) => '#' + c.slice(0, 3).map(v => Math.round(clamp(v, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
   const media = new Map(), warn = new Set();
   let n = 0; const nid = (p) => p + (++n);
@@ -4092,9 +4197,9 @@ function showCapcutPicker() {
   m.querySelector('#ccSearch').addEventListener('input', draw);
   m.querySelector('#ccSearch').addEventListener('keydown', (e) => e.stopPropagation());
   m.querySelector('#ccFolder').onclick = async () => {
-    const [f] = await ipcRenderer.invoke('open-files', { title: 'CapCut 프로젝트 폴더 (draft_content.json 이 있는 폴더)', properties: ['openDirectory'], defaultPath: capcutDir() });
+    const [f] = await ipcRenderer.invoke('open-files', { title: 'CapCut 프로젝트 폴더 (draft_content.json · 맥은 draft_info.json 이 있는 폴더)', properties: ['openDirectory'], defaultPath: capcutDir() });
     if (!f) return;
-    if (!fs.existsSync(path.join(f, 'draft_content.json'))) { m.querySelector('#ccMsg').textContent = '그 폴더엔 draft_content.json 이 없어요.'; return; }
+    if (!ccDraftFile(f)) { m.querySelector('#ccMsg').textContent = '그 폴더엔 draft_content.json(맥: draft_info.json) 이 없어요.'; return; }
     doImport(f, path.basename(f));
   };
   let busy = false;
@@ -4139,6 +4244,7 @@ const crypto = require('crypto');
 const ccUuid = () => crypto.randomUUID().toUpperCase();
 const US = 1e6, usOf = (t) => Math.round(t * US);
 function capcutRunning() {
+  if (process.platform === 'darwin') { try { execSync('pgrep -x CapCut', { stdio: 'ignore' }); return true; } catch { return false; } }   // pgrep: 없으면 끝 코드 1
   try { return /CapCut\.exe/i.test(execSync('tasklist /FI "IMAGENAME eq CapCut.exe" /NH', { encoding: 'utf8', windowsHide: true })); } catch { return false; }
 }
 // 바탕 프로젝트의 견본 모으기 (안쪽 복합 클립 초안까지)
@@ -4166,7 +4272,7 @@ function pickCapcutBase(prefer) {
   const order = prefer ? [...list.filter(p => p.folder === prefer), ...list.filter(p => p.folder !== prefer)] : list;
   for (const p of order.slice(0, 25)) {
     try {
-      const d = JSON.parse(fs.readFileSync(path.join(p.folder, 'draft_content.json'), 'utf8').replace(/^﻿/, ''));
+      const d = JSON.parse(fs.readFileSync(ccDraftFile(p.folder), 'utf8').replace(/^﻿/, ''));
       const ex = collectExemplars(d);
       if (ex.video && ex.audio && ex.text) return { ...p, d, ex };
     } catch { }
@@ -4355,7 +4461,7 @@ async function exportToCapcut() {
     }
     // 3) 새 초안 쓰기 (Timelines 안 사본까지)
     const txt = JSON.stringify(built.draft);
-    for (const f of walkFiles(N)) if (/[\\/]draft_content\.json(\.bak)?$/i.test(f)) fs.writeFileSync(f, txt);
+    for (const f of walkFiles(N)) if (/[\\/]draft_(content|info)\.json(\.bak)?$/i.test(f)) fs.writeFileSync(f, txt);   // 맥은 draft_info.json
     // 4) 프로젝트 정보
     const now = Date.now() * 1000;
     const meta = JSON.parse(fs.readFileSync(path.join(N, 'draft_meta_info.json'), 'utf8'));
@@ -4376,7 +4482,7 @@ async function exportToCapcut() {
       fs.copyFileSync(rp, rp + '.before_jjapcut_' + Date.now());
       const r = JSON.parse(fs.readFileSync(rp, 'utf8').replace(/^﻿/, ''));
       const tpl = clone((r.all_draft_store || []).find(x => x.draft_name === base.name) || (r.all_draft_store || [])[0] || {});
-      Object.assign(tpl, { draft_fold_path: newFold, draft_id: newId, draft_json_file: newFold + '/draft_content.json', draft_name: name, draft_cover: newFold + '/draft_cover.jpg', tm_draft_create: now, tm_draft_modified: now, tm_duration: built.draft.duration });
+      Object.assign(tpl, { draft_fold_path: newFold, draft_id: newId, draft_json_file: newFold + '/' + path.basename(ccDraftFile(N)), draft_name: name, draft_cover: newFold + '/draft_cover.jpg', tm_draft_create: now, tm_draft_modified: now, tm_duration: built.draft.duration });
       (r.all_draft_store = r.all_draft_store || []).unshift(tpl);
       if (typeof r.draft_ids === 'number') r.draft_ids += 1;
       fs.writeFileSync(rp, JSON.stringify(r));
@@ -4640,6 +4746,7 @@ async function openProjectFolder(p, viaClaude) {
   showEditor();
   await ensureAllFonts();
   afterLoad(); updateTitle();
+  zoomFit();   // 열 때 전체 길이가 한 화면에 보이게
   const missing = project.media.filter(m => !m.builtin && !fs.existsSync(m.path));
   if (missing.length) toast(`찾을 수 없는 파일 ${missing.length}개가 있어요. 미디어 목록의 빨간 항목을 눌러 다시 연결하세요.`, 5000);
 }
@@ -4870,7 +4977,7 @@ $('#btnExport').onclick = () => {
   $('#exFps').value = localStorage.getItem('exFps') || 'auto'; if (!$('#exFps').value) $('#exFps').value = 'auto'; fillFpsAuto();
   $('#exName').value = root.exportName || safeName(root.name) || '쇼츠'; fillExportPlace();
   $('#exportModal').classList.remove('hidden');
-  hwEncoder().then(e => { $('#exEncInfo').textContent = e ? `이 PC: ${({ h264_nvenc: 'NVIDIA', h264_qsv: '인텔', h264_amf: 'AMD' })[e]} 그래픽카드 인코더 사용 가능` : '그래픽카드 인코더 없음 — CPU로 만들어요'; });
+  hwEncoder().then(e => { $('#exEncInfo').textContent = e ? `이 PC: ${({ h264_nvenc: 'NVIDIA', h264_qsv: '인텔', h264_amf: 'AMD', h264_videotoolbox: '맥(VideoToolbox)' })[e]} 그래픽카드 인코더 사용 가능` : '그래픽카드 인코더 없음 — CPU로 만들어요'; });
 };
 // 내보내기 배속: 1~3배. 목록·직접 입력·원하는 길이(초) 셋 중 무엇을 바꿔도 나머지가 따라옴
 let exMissing = 0;
@@ -4895,7 +5002,7 @@ $('#exLenN').onchange = () => setExSpeed(exSpeed());
 for (const id of ['#exSpeedN', '#exLenN']) $(id).addEventListener('keydown', (e) => e.stopPropagation());
 $('#exCancel').onclick = () => { if (exporting) { exportCancel && exportCancel(); } else $('#exportModal').classList.add('hidden'); };
 // 프로젝트 이름별 마지막 내보낸 폴더 — 창 없이 내보내기(--export, 설정 폴더가 임시)도 진짜 설정 폴더에 남김
-const exportsFile = () => path.join(PATHS.cli && PATHS.cli.exportIn ? path.join(process.env.APPDATA || os.homedir(), 'ShortsStudio') : PATHS.userData, 'exports.json');
+const exportsFile = () => path.join(PATHS.cli && PATHS.cli.exportIn ? (process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support', 'ShortsStudio') : path.join(process.env.APPDATA || os.homedir(), 'ShortsStudio')) : PATHS.userData, 'exports.json');
 function loadExports() { try { return JSON.parse(fs.readFileSync(exportsFile(), 'utf8')); } catch { return {}; } }
 function recordExport(name, out) {
   if (!name || !out) return;
@@ -5019,7 +5126,7 @@ let hwEncCache;
 async function hwEncoder() {
   if (hwEncCache !== undefined) return hwEncCache;
   hwEncCache = null;
-  for (const e of ['h264_nvenc', 'h264_qsv', 'h264_amf']) {
+  for (const e of process.platform === 'darwin' ? ['h264_videotoolbox'] : ['h264_nvenc', 'h264_qsv', 'h264_amf']) {
     const r = await run(['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=320x240:d=0.2', '-c:v', e, '-f', 'null', '-']);
     if (r.code === 0) { hwEncCache = e; break; }
   }
@@ -5220,6 +5327,7 @@ async function exportVideo(out, opt, setP) {
   const vcodec = useHw === 'h264_nvenc' ? ['-c:v', 'h264_nvenc', '-preset', 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', String(opt.crf + 1), '-b:v', '0', '-spatial-aq', '1']
     : useHw === 'h264_qsv' ? ['-c:v', 'h264_qsv', '-preset', 'medium', '-global_quality', String(opt.crf + 2)]
     : useHw === 'h264_amf' ? ['-c:v', 'h264_amf', '-quality', 'quality', '-rc', 'cqp', '-qp_i', String(opt.crf), '-qp_p', String(opt.crf + 2)]
+    : useHw === 'h264_videotoolbox' ? ['-c:v', 'h264_videotoolbox', '-q:v', String(Math.max(1, Math.min(100, Math.round(100 - opt.crf * 1.6)))), '-allow_sw', '0']   // 맥 하드웨어 인코더 (crf 18 → q 71)
     : ['-c:v', 'libx264', '-preset', 'medium', '-crf', String(opt.crf)];
   if (process.env.SHORTS_TEST) console.log('ENCODER ' + (useHw || 'libx264'));
   const enc = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', RATE, '-i', 'pipe:0', '-i', audioFile,
@@ -5462,13 +5570,13 @@ $('#tLink').onclick = () => { localStorage.setItem('linkage', linkOn() ? '0' : '
 setTimeout(updateLinkBtn, 0);
 $('#tSnapBtn').onclick = () => { const cb = $('#tSnap'); cb.checked = !cb.checked; $('#tSnapBtn').classList.toggle('on', cb.checked); toast(cb.checked ? '스냅 켬' : '스냅 끔'); };
 // 확대
-const zoomBy = (f) => { const z = $('#tZoom'); const r = tlScroll.getBoundingClientRect(); const mid = (tlScroll.scrollLeft + r.width / 2) / pps; pps = clamp(pps * f, ZMIN, ZMAX); z.value = ppsToZ(pps); renderTimeline(); tlScroll.scrollLeft = mid * pps - r.width / 2; };
+const zoomBy = (f) => { const z = $('#tZoom'); const r = tlScroll.getBoundingClientRect(); const mid = (tlScroll.scrollLeft + r.width / 2) / pps; pps = clamp(pps * f, zmin(), ZMAX); z.value = ppsToZ(pps); renderTimeline(); tlScroll.scrollLeft = mid * pps - r.width / 2; };
 $('#tZoomIn').onclick = () => zoomBy(zoomStep()); $('#tZoomOut').onclick = () => zoomBy(1 / zoomStep());
 // 한 화면에 다 들어오게 (Shift+Z) — 맨 끝 클립까지 화면 너비에 맞추고 스크롤은 맨 왼쪽으로
 function zoomFit() {
   const d = R.projectDuration(project); if (!(d > 0)) return;
   const w = tlScroll.clientWidth - 40;                 // 오른쪽 끝에 조금 여유
-  pps = clamp(w / d, ZMIN, ZMAX); $('#tZoom').value = ppsToZ(pps); renderTimeline();
+  pps = clamp(w / d, zmin(), ZMAX); $('#tZoom').value = ppsToZ(pps); renderTimeline();
   tlScroll.scrollLeft = 0;
 }
 // 아래 스크롤바를 맨 왼쪽(PageUp) / 맨 오른쪽(PageDown)으로 — 맨 오른쪽 = 영상 끝이 화면 오른쪽에 오게 (재생선은 그대로)
@@ -5519,14 +5627,14 @@ window.addEventListener('keydown', (e) => {
   if (runShortcut(e)) return;                       // 바꿀 수 있는 단축키 (keys.js — 자판 위치로 판단)
   const k = e.key.toLowerCase();
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat && !spaceDown) { spaceDown = true; spaceDragged = false; document.body.classList.add('space-pan'); } }
-  else if (e.altKey && e.ctrlKey && (k === 'arrowleft' || k === 'arrowright') && selClips().length) {   // Ctrl+Alt+← → = 고른 클립의 맨 앞·맨 끝으로 재생선
+  else if (e.altKey && modKey(e) && (k === 'arrowleft' || k === 'arrowright') && selClips().length) {   // Ctrl+Alt+← → = 고른 클립의 맨 앞·맨 끝으로 재생선
     e.preventDefault(); if (player.playing) player.pause();
     const cs = selClips(), t = k === 'arrowleft' ? Math.min(...cs.map(c => c.start)) : Math.max(...cs.map(clipEnd));
     seek(t);
     const x = t * pps, w = tlScroll.clientWidth;
     if (x < tlScroll.scrollLeft + 20 || x > tlScroll.scrollLeft + w - 20) tlScroll.scrollLeft = Math.max(0, x - w / 2);
   }
-  else if (e.altKey && k.startsWith('arrow')) { e.preventDefault(); if (nudgeTargets().length) nudgeSel(k, setting(e.shiftKey ? 'nudge10' : e.ctrlKey ? 'nudge5' : 'nudge1')); }   // Alt+방향키 = 고른 영상·자막 옮기기 (그냥 방향키는 늘 재생선)
+  else if (e.altKey && k.startsWith('arrow')) { e.preventDefault(); if (nudgeTargets().length) nudgeSel(k, setting(e.shiftKey ? 'nudge10' : modKey(e) ? 'nudge5' : 'nudge1')); }   // Alt+방향키 = 고른 영상·자막 옮기기 (그냥 방향키는 늘 재생선)
   else if (k === 'arrowleft') { e.preventDefault(); seek(time - (e.shiftKey ? 1 : frame())); }
   else if (k === 'arrowright') { e.preventDefault(); seek(time + (e.shiftKey ? 1 : frame())); }
   else if (k === 'escape' && scopePath.length) exitCompound();   // 복합 클립 안이면 Esc 한 번에 바깥으로
@@ -5605,7 +5713,8 @@ bootWhenReady(async function boot() {
   PATHS = await ipcRenderer.invoke('paths');
   loadMyEffects();
   const bundled = path.join(PATHS.resources, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
-  FFMPEG = fs.existsSync(bundled) ? bundled : 'ffmpeg';
+  // 맥에서 Finder·Dock 으로 켜면 PATH 에 homebrew 가 없음 → 흔한 자리를 직접 찾아봄
+  FFMPEG = fs.existsSync(bundled) ? bundled : (['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg'].find(p => process.platform === 'darwin' && fs.existsSync(p)) || 'ffmpeg');
   scanFonts();
   await Promise.all(['GmarketSansTTFBold', 'GmarketSansTTFMedium'].map(ensureFont));
   if (!fontFiles.has('GmarketSansTTFBold')) toast('G마켓산스 폰트가 PC에 없어요. 설치하면 자막이 캡컷과 똑같이 나와요.', 5000);

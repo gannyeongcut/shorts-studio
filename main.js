@@ -123,7 +123,9 @@ function createWindow(openFolder) {
   w.on('focus', () => { lastFocused = w; });
   w.on('closed', () => { if (lastFocused === w) lastFocused = null; if (win === w) win = BrowserWindow.getAllWindows()[0] || null; });
   if (!first) { const [x, y] = (BrowserWindow.getFocusedWindow() || win).getPosition(); w.setPosition(x + 40, y + 40); }
-  Menu.setApplicationMenu(null);
+  // 맥: 메뉴를 아예 없애면 ⌘Q·⌘H, 글 칸의 ⌘C/⌘V 가 안 됨 → 앱·편집 메뉴만 둠.
+  // 페이지가 먼저 키를 받으므로 앱 단축키(⌘Z 등, keys.js)가 처리하면 메뉴 쪽은 안 불림
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]) : null);
   // Ctrl+PrintScreen = 미리보기 화면 저장 (PrintScreen 은 페이지에 keydown 이 안 오는 경우가 있어 여기서도 잡음)
   w.webContents.on('before-input-event', (_e, input) => { if (input.key === 'PrintScreen' && input.control) w.webContents.send('snapshot'); });
   w.loadFile(path.join(__dirname, 'src', 'index.html'));
@@ -185,6 +187,8 @@ ipcMain.on('open-path', (_e, p) => { shell.openPath(p); });
 ipcMain.handle('free-space', (_e, p) => { try { const s = fs.statfsSync(p); return s.bavail * s.bsize; } catch { return -1; } });
 ipcMain.handle('trash', async (_e, p) => { try { await shell.trashItem(p); return true; } catch { return false; } });
 ipcMain.on('toggle-devtools', (e) => W(e).webContents.toggleDevTools());
+// 맥: 앱 메뉴를 꺼 둬서 글자 칸의 ⌘C·⌘V 등이 안 먹음 → 페이지가 부탁하면 여기서 실행
+ipcMain.on('edit-cmd', (e, c) => { if (['copy', 'paste', 'cut', 'selectAll', 'undo', 'redo'].includes(c)) e.sender[c](); });
 
 app.whenReady().then(() => createWindow());
 app.on('window-all-closed', () => app.quit());

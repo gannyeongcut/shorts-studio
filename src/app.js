@@ -1792,7 +1792,7 @@ function renderRuler(dur) {
   tlRuler.innerHTML = '';
   const [a, b] = visRange(); rulerRange = [a, b, pps];
   const steps = [1 / 30, 2 / 30, 5 / 30, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800];
-  const major = steps.find(s => s * pps >= 70) || 1800;
+  const major = steps.find(s => s * pps >= 110) || 1800;   // 숫자 사이를 넉넉히 (촘촘하면 답답해 보임)
   const minor = major / 5;
   const i0 = Math.max(0, Math.floor(a / minor)), i1 = Math.min(Math.ceil((dur + 20) / minor), Math.ceil(b / minor));
   for (let i = i0 - (i0 % 5); i <= i1; i++) {
@@ -4647,6 +4647,7 @@ async function openProjectFolder(p, viaClaude) {
   showEditor();
   await ensureAllFonts();
   afterLoad(); updateTitle();
+  zoomFit();   // 열 때 전체 길이가 한 화면에 보이게
   const missing = project.media.filter(m => !m.builtin && !fs.existsSync(m.path));
   if (missing.length) toast(`찾을 수 없는 파일 ${missing.length}개가 있어요. 미디어 목록의 빨간 항목을 눌러 다시 연결하세요.`, 5000);
 }

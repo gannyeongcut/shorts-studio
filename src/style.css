@@ -579,7 +579,13 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 #fontPop .fp-s .ic { width: 14px; height: 14px; opacity: .6; }
 #fontPop .fp-s input { flex: 1; min-width: 0; background: none; border: none; outline: none; color: #e6e6e6; font: inherit; height: 100%; padding: 0; }
 #fontPop .fp-l { overflow-y: auto; flex: 1; min-height: 0; }
-#fontPop .fp-i { padding: 5px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#fontPop .fp-i { display: flex; align-items: center; gap: 6px; padding: 5px 4px 5px 8px; border-radius: 4px; cursor: pointer; }
+#fontPop .fp-i .fp-n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#fontPop .fp-i.fav-end { box-shadow: 0 1px 0 #3a3a40; margin-bottom: 3px; }
+#fontPop .fp-star { flex: none; width: 20px; text-align: center; font-size: 14px; line-height: 1; color: #55555b; border-radius: 3px; }
+#fontPop .fp-star:hover { color: #c9c9cf; background: #ffffff14; }
+#fontPop .fp-star.on { color: #f5c518; }
+#fontPop .fp-i.hi .fp-star:not(.on) { color: #ffffff80; }
 #fontPop .fp-i.cur { color: var(--accent); }
 #fontPop .fp-i.hi { background: #1d5fbf; color: #fff; }
 #fontPop .fp-i mark { background: none; color: var(--accent); font-weight: 600; }

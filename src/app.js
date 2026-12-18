@@ -290,6 +290,9 @@ function fontMatch(name, q) {
   }
   return null;
 }
+// 글꼴 즐겨찾기 — 별을 켠 글꼴은 목록 맨 위 (이 PC에 저장, 모든 프로젝트 같이)
+const fontFavs = () => { try { return new Set(JSON.parse(localStorage.getItem('fontFavs') || '[]')); } catch { return new Set(); } };
+function toggleFontFav(f) { const s = fontFavs(); s.has(f) ? s.delete(f) : s.add(f); localStorage.setItem('fontFavs', JSON.stringify([...s])); return s.has(f); }
 function openFontPicker(anchor, fonts, cur, onPick) {
   document.getElementById('fontPop')?.remove();
   const pop = document.createElement('div'); pop.id = 'fontPop';
@@ -301,14 +304,18 @@ function openFontPicker(anchor, fonts, cur, onPick) {
   if (below >= 260 || below >= above) { pop.style.top = r.bottom + 2 + 'px'; pop.style.maxHeight = Math.max(160, below) + 'px'; }
   else { pop.style.bottom = (innerHeight - r.top + 2) + 'px'; pop.style.maxHeight = above + 'px'; }
   const inp = pop.querySelector('input'), list = pop.querySelector('.fp-l');
-  let shown = [], hi = 0;
+  let shown = [], hi = 0, keepHi = null;
   const label = (f) => fontLabel(f) + (fontFiles.has(f) ? '' : ' (이 PC에 없음)');
   const draw = () => {
     const q = inp.value;
     shown = [];
+    const favs = fontFavs();
     for (const f of fonts) { const nm = label(f); const m = fontMatch(nm, q) || (q.trim() && fontMatch(f, q) ? [0, 0] : null); if (m) shown.push([f, nm, m]); }
-    if (!q.trim()) hi = Math.max(0, shown.findIndex(x => x[0] === cur)); else hi = 0;
-    list.innerHTML = shown.length ? shown.map(([f, nm, [a, b]], i) => `<div class="fp-i${i === hi ? ' hi' : ''}${f === cur ? ' cur' : ''}" data-i="${i}">${escapeHtml(nm.slice(0, a))}${b > a ? `<mark>${escapeHtml(nm.slice(a, b))}</mark>` : ''}${escapeHtml(nm.slice(b))}</div>`).join('') : '<div class="fp-none">맞는 글꼴이 없어요</div>';
+    shown = [...shown.filter(x => favs.has(x[0])), ...shown.filter(x => !favs.has(x[0]))];   // 즐겨찾기 먼저 (각각 원래 순서대로)
+    const nFav = shown.filter(x => favs.has(x[0])).length;
+    if (keepHi) { hi = Math.max(0, shown.findIndex(x => x[0] === keepHi)); keepHi = null; }
+    else if (!q.trim()) hi = Math.max(0, shown.findIndex(x => x[0] === cur)); else hi = 0;
+    list.innerHTML = shown.length ? shown.map(([f, nm, [a, b]], i) => `<div class="fp-i${i === hi ? ' hi' : ''}${f === cur ? ' cur' : ''}${i === nFav - 1 && nFav < shown.length ? ' fav-end' : ''}" data-i="${i}"><span class="fp-n">${escapeHtml(nm.slice(0, a))}${b > a ? `<mark>${escapeHtml(nm.slice(a, b))}</mark>` : ''}${escapeHtml(nm.slice(b))}</span><span class="fp-star${favs.has(f) ? ' on' : ''}" title="${favs.has(f) ? '즐겨찾기 빼기' : '즐겨찾기 — 목록 맨 위에 둠'}">${favs.has(f) ? '★' : '☆'}</span></div>`).join('') : '<div class="fp-none">맞는 글꼴이 없어요</div>';
     const el = list.children[hi]; if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
   };
   const move = (d) => { if (!shown.length) return; list.children[hi]?.classList.remove('hi'); hi = (hi + d + shown.length) % shown.length; const el = list.children[hi]; el.classList.add('hi'); el.scrollIntoView({ block: 'nearest' }); };
@@ -323,7 +330,15 @@ function openFontPicker(anchor, fonts, cur, onPick) {
     else if (e.key === 'Enter') { e.preventDefault(); if (!e.isComposing) pick(hi); }
     else if (e.key === 'Escape') { e.preventDefault(); close(); }
   });
-  list.addEventListener('mousedown', (e) => { const it = e.target.closest('.fp-i'); if (it) { e.preventDefault(); pick(+it.dataset.i); } });
+  list.addEventListener('mousedown', (e) => {
+    const it = e.target.closest('.fp-i'); if (!it) return;
+    e.preventDefault();
+    if (e.target.closest('.fp-star')) {   // 별 = 즐겨찾기 켜고 끄기 (글꼴은 안 바뀜, 목록은 열린 채로)
+      const f = shown[+it.dataset.i][0], st = list.scrollTop;
+      toggleFontFav(f); keepHi = f; draw(); list.scrollTop = st; inp.focus(); return;
+    }
+    pick(+it.dataset.i);
+  });
   window.addEventListener('mousedown', outside, true);
   draw(); inp.focus();
 }

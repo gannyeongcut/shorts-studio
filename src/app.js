@@ -497,6 +497,8 @@ async function analyzeMedia(m) {
   redrawTimelineSoon();
 }
 // 클립 안에 장면 썸네일·파형 그리기
+// 썸네일·파형 그림이 달라지는 값 — 바뀐 클립만 끄는 동안 다시 그림
+const laneKey = (c) => `${c.dur.toFixed(4)},${(c.in || 0).toFixed(4)},${c.speed || 1},${pps}`;
 function paintLane(cv, c, laneH) {
   const m = mediaById(c.mediaId); if (!m) return;
   const wpx = Math.max(4, c.dur * pps), W = Math.min(Math.ceil(wpx), 16000), k = W / wpx;
@@ -1763,6 +1765,7 @@ function clipEl(c) {
     const cv = document.createElement('canvas'); cv.className = 'lane';
     const tr = trackById(c.track), laneH = (tr ? rowH(tr) : 56) - 4 - 2 - (c.type === 'audio' ? 0 : 14);
     try { paintLane(cv, c, laneH); } catch (e) { console.warn(e); }
+    cv.dataset.key = laneKey(c); cv.dataset.h = laneH;
     d.insertBefore(cv, d.firstChild);
   }
   if (selection.includes(c.id)) {   // 캡컷처럼 고른 클립에만, 너무 촘촘하면 건너뜀
@@ -1902,6 +1905,10 @@ function startClipDrag(e, c, mode) {
     ...(rippleOn() ? project.clips.filter(x => x !== c && !(trackById(x.track) || {}).main && !isLocked(x) && x.start >= oEnd0 - 1e-4) : []),
   ].map(x => [x, x.start]);
   const applyRip = (delta) => { for (const [x, s] of ripList) x.start = Math.max(0, s + delta); };
+  // 화면 있는 클립의 끝을 끄는 동안은 미리보기에 그 끝 프레임을 보여 줌(캡컷·프리미어처럼), 놓으면 재생선은 원래 자리로
+  const peek = mode !== 'move' && (c.type === 'video' || c.type === 'image' || c.type === 'compound');
+  const time0 = time;
+  if (peek && player.playing) player.pause();
   const pts = snapPoints([...ids, ...ripList.map(([x]) => x.id)]);   // 같이 밀리는 클립 자리에는 안 붙음
   const snapOn = $('#tSnap').checked;
   const rowRects = [...tlRows.children].map(r => r.getBoundingClientRect());
@@ -1996,6 +2003,7 @@ function startClipDrag(e, c, mode) {
       c.dur = clamp(ne, o.start + frame(), lim) - o.start;
       if (rip) applyRip(c.start + c.dur - oEnd0);   // 메인: 뒤 컷(과 자막·소리)을 바뀐 만큼 밀거나 당김
     }
+    if (peek) time = (mode === 'l' || mode === 'sl') ? c.start : clipEnd(c);   // 끝에 대면 T()가 마지막 보이는 프레임을 줌
     renderTimelineFast(); requestDraw();
   };
   const stopAuto = edgeAutoScroll(() => (changed && lastEv ? { x: lastEv.clientX, y: mode === 'move' ? lastEv.clientY : null } : null), () => lastEv && mm(lastEv));
@@ -2003,6 +2011,7 @@ function startClipDrag(e, c, mode) {
     stopAuto();
     window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
     showSnap(null); speedTip(null); showInsBar(null);
+    if (peek && changed) time = time0;   // 아래 그리기에서 미리보기도 원래 재생선 자리로
     if (mode === 'move' && changed && insAt != null) {   // 새 줄을 만들어 거기로
       const nt = { id: 'tr' + uid(), name: c.type === 'audio' ? '오디오' : c.type === 'text' ? '글자' : '영상' };
       project.tracks.splice(insAt, 0, nt);
@@ -2050,7 +2059,12 @@ function renderTimelineFast() {
     const tid = row.dataset.track;
     const cs = visClipsOn(tid), want = cs.map(c => c.id).join();
     if (row.dataset.ids !== want) { row.dataset.ids = want; row.innerHTML = ''; for (const c of cs) row.appendChild(clipEl(c)); continue; }
-    [...row.children].forEach((el, i) => { const c = cs[i]; if (!c) return; el.style.left = c.start * pps + 'px'; el.style.width = Math.max(4, c.dur * pps) + 'px'; const s = el.querySelector('.sub'); if (s) s.textContent = clipSub(c) + fmt(c.dur); });
+    [...row.children].forEach((el, i) => {
+      const c = cs[i]; if (!c) return; el.style.left = c.start * pps + 'px'; el.style.width = Math.max(4, c.dur * pps) + 'px'; const s = el.querySelector('.sub'); if (s) s.textContent = clipSub(c) + fmt(c.dur);
+      // 자르는 동안 썸네일·파형을 새 구간으로 다시 그림 (안 그리면 옛 그림이 늘어나거나 눌려 보임)
+      const cv = el.querySelector('canvas.lane');
+      if (cv && cv.dataset.key !== laneKey(c)) { try { paintLane(cv, c, +cv.dataset.h); } catch (e) { console.warn(e); } cv.dataset.key = laneKey(c); }
+    });
   }
 }
 // 재생선이 올라간 키프레임 마름모만 채워 보이기

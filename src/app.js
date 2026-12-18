@@ -118,6 +118,15 @@ function fmtSec(t) {
   const m = Math.floor(t / 60), s = t - m * 60;
   return m + ':' + s.toFixed(2).padStart(5, '0');
 }
+// 재생 시간 칸을 눌러 「초(15.67초)」 ↔ 「분:초:프레임(00:15:20)」 바꾸기 — 사람마다 편한 게 달라 컴퓨터마다 기억.
+// 시간 자리는 없음: 1시간 16분이면 분이 76
+const timeFrames = () => localStorage.getItem('timeFmt') === 'frames';
+function fmtMSF(t) {
+  const f = fps(), tot = Math.round(Math.max(0, t) * f), s = Math.floor(tot / f);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(Math.floor(s / 60))}:${p(s % 60)}:${p(tot % f)}`;
+}
+const fmtClock = (t) => timeFrames() ? fmtMSF(t) : fmtSec(t);
 function fmtTC(t) {
   t = Math.max(0, t);
   const f = fps(), tot = Math.round(t * f);
@@ -2314,11 +2323,15 @@ function markKfDots() {
     dot.classList.toggle('on', Math.abs(now - (c.start + +dot.dataset.t)) < f);
   }
 }
+document.querySelector('.tc').addEventListener('click', () => {
+  localStorage.setItem('timeFmt', timeFrames() ? 'sec' : 'frames'); updatePlayheadUI();
+  toast(timeFrames() ? '시간을 분:초:프레임으로 보여요 (끝 두 자리 = 프레임)' : '시간을 초로 보여요');
+});
 function updatePlayheadUI() {
   markKfDots();
   $('#tlPlayhead').style.left = time * pps + 'px';
-  $('#timeNow').textContent = fmtSec(time);
-  $('#timeTotal').textContent = fmtSec(R.projectDuration(project));
+  $('#timeNow').textContent = fmtClock(time);
+  $('#timeTotal').textContent = fmtClock(R.projectDuration(project));
   if (player.playing && player.follow) {
     const x = time * pps, sl = tlScroll.scrollLeft, w = tlScroll.clientWidth;
     if (x > sl + w - 60 || x < sl) { tlScroll.scrollLeft = x - 80; autoSL = tlScroll.scrollLeft; }

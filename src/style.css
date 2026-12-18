@@ -113,7 +113,7 @@ body { display: grid; grid-template-rows: 34px minmax(0,1fr) 5px var(--tl-h); gr
 #stageWrap:fullscreen { background: #000; }
 #stage { background: #000; height: 100%; width: auto; max-width: 100%; aspect-ratio: 9/16; object-fit: contain; cursor: default; min-height: 0; }
 #transport { height: 38px; flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 10px; font-variant-numeric: tabular-nums; }
-.tc { font-size: 11px; display: flex; gap: 6px; font-variant-numeric: tabular-nums; }
+.tc { cursor: pointer; font-size: 11px; display: flex; gap: 6px; font-variant-numeric: tabular-nums; }
 #timeNow { color: var(--accent); } #timeTotal { color: #cfcfd3; } .slash { color: var(--dim2); }
 .tp-mid { display: flex; gap: 6px; align-items: center; }
 .tp-mid .play .ic { width: 22px; height: 22px; }

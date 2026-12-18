@@ -1892,7 +1892,17 @@ function startClipDrag(e, c, mode) {
   }
   const orig = new Map(moving.map(m => [m.id, { start: m.start, dur: m.dur, in: m.in, sp: m.speed || 1, track: m.track, kfs: m.kfs ? clone(m.kfs) : null }]));
   const ids = moving.map(m => m.id);
-  const pts = snapPoints(ids);
+  // 메인 트랙 컷 양끝 자르기 = 밀어내기 자르기: 앞뒤에 컷이 붙어 있어도 늘리고 줄일 수 있고,
+  // 바뀐 길이만큼 뒤쪽 컷을 밀거나 당김. 뒤쪽 자막·소리는 「뒤쪽도 같이 당기기」가 켜져 있으면 같이 (잠긴 줄 빼고)
+  const ripTr = trackById(c.track) || {};
+  const rip = (mode === 'l' || mode === 'r') && ripTr.main;
+  const oEnd0 = c.start + c.dur;
+  const ripList = !rip ? [] : [
+    ...clipsOn(c.track).filter(x => x !== c && x.start >= oEnd0 - 1e-4),
+    ...(rippleOn() ? project.clips.filter(x => x !== c && !(trackById(x.track) || {}).main && !isLocked(x) && x.start >= oEnd0 - 1e-4) : []),
+  ].map(x => [x, x.start]);
+  const applyRip = (delta) => { for (const [x, s] of ripList) x.start = Math.max(0, s + delta); };
+  const pts = snapPoints([...ids, ...ripList.map(([x]) => x.id)]);   // 같이 밀리는 클립 자리에는 안 붙음
   const snapOn = $('#tSnap').checked;
   const rowRects = [...tlRows.children].map(r => r.getBoundingClientRect());
   const rowsTop0 = tlRows.getBoundingClientRect().top;
@@ -1959,13 +1969,22 @@ function startClipDrag(e, c, mode) {
     } else if (mode === 'l') {
       if (c.autoFit) c.autoFit = false;
       const o = orig.get(c.id);
-      let ns = o.start + dt; let line; [ns, line] = snap(ns); showSnap(line);
+      let ns = o.start + dt; let line = null;
+      if (!(rip && ripTr.magnet)) [ns, line] = snap(ns);   // 자석 메인은 왼끝이 제자리라 붙기 없음
+      showSnap(line);
       const sp = c.speed || 1;
       const minS = c.type === 'video' || c.type === 'audio' ? o.start - o.in / sp : -Infinity;
       const prev = clipsOn(c.track).filter(x => x !== c && clipEnd(x) <= o.start + 1e-6).pop();
-      ns = clamp(ns, Math.max(0, minS, prev ? clipEnd(prev) : 0), o.start + o.dur - frame());
+      const pin = prev ? clipEnd(prev) : 0;
+      if (rip) {
+        // 메인 트랙: 원본이 남아 있는 만큼 늘어남. 자석이면 왼끝은 그대로 두고 오른쪽으로 길어지며 뒤를 밂,
+        // 자석이 꺼져 있으면 앞 빈자리까지는 왼쪽으로 늘고, 앞 컷에 닿으면 그 뒤로는 밀어내기
+        ns = clamp(ns, Number.isFinite(minS) ? minS : o.start - 3600, o.start + o.dur - frame());
+      } else ns = clamp(ns, Math.max(0, minS, pin), o.start + o.dur - frame());
       const d = ns - o.start;
-      c.start = ns; c.dur = o.dur - d;
+      c.start = !rip ? ns : ripTr.magnet ? o.start : Math.max(ns, pin);
+      c.dur = o.dur - d;
+      if (rip) applyRip(c.start + c.dur - oEnd0);
       if (c.in != null) c.in = o.in + d * sp;
       if (o.kfs) c.kfs = mapKfs(o.kfs, t => t - d);
     } else {
@@ -1975,6 +1994,7 @@ function startClipDrag(e, c, mode) {
       const next = clipsOn(c.track).find(x => x !== c && x.start >= o.start + o.dur - 1e-6);
       const lim = Math.min(o.start + maxDur(c), next && !trackById(c.track).main ? next.start : Infinity);
       c.dur = clamp(ne, o.start + frame(), lim) - o.start;
+      if (rip) applyRip(c.start + c.dur - oEnd0);   // 메인: 뒤 컷(과 자막·소리)을 바뀐 만큼 밀거나 당김
     }
     renderTimelineFast(); requestDraw();
   };

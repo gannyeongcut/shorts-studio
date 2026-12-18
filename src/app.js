@@ -5140,7 +5140,9 @@ async function exportVideo(out, opt, setP) {
   const SP = clamp(+opt.speed || 1, 0.25, 4), outTotal = total / SP;   // 배속해서 내보내기: 화면은 SP배 간격으로 뽑고, 소리는 음 높이 그대로 빠르게
   const nFrames = Math.max(1, Math.round(outTotal * F));
   let cancelled = false; const procs = new Set();
-  exportCancel = () => { cancelled = true; for (const p of procs) try { p.kill(); } catch { } };
+  // 취소하면 기다리던 것(인코더가 더 받을 준비, 원본 장면 읽기)도 바로 풀어 줌 — 안 그러면 꺼진 ffmpeg 를 영영 기다려 앱이 멈춤 (2026-12-18)
+  let cancelRes; const cancelP = new Promise(r => { cancelRes = r; });
+  exportCancel = () => { cancelled = true; cancelRes(); for (const p of procs) try { p.kill(); } catch { } };
   await ensureAllFonts();
   // 이미지 미리 불러오기
   for (const c of R.leafClips(project)) if (c.type === 'image') { const m = mediaById(c.mediaId); if (m) await loadImage(resolveMediaPath(m)); }
@@ -5225,7 +5227,8 @@ async function exportVideo(out, opt, setP) {
     '-c:a', 'aac', '-b:a', '384k', '-ar', '48000', '-ac', '2', '-shortest', '-movflags', '+faststart', out], { windowsHide: true });
   procs.add(enc);
   let encErr = ''; enc.stderr.on('data', d => encErr += d);
-  const encDone = new Promise(res => enc.on('close', res));
+  let encClosed = false;
+  const encDone = new Promise(res => enc.on('close', (c) => { encClosed = true; res(c); }));
   enc.stdin.on('error', () => { });
   const decoders = new Map();
   const t0 = performance.now();
@@ -5233,7 +5236,7 @@ async function exportVideo(out, opt, setP) {
     const prof = opt.profile || {}; Object.assign(prof, { decode: 0, render: 0, read: 0, write: 0, frames: 0 });
     const pnow = () => performance.now();
     for (let n = 0; n < nFrames; n++) {
-      if (cancelled) break;
+      if (cancelled || encClosed) break;   // 인코더가 먼저 죽으면(디스크 꽉 참 등) 더 그리지 않고 아래에서 오류로
       const t = n / F * SP;
       let q0 = pnow();
       // 필요한 디코더 열고 끝난 것 닫기
@@ -5245,7 +5248,7 @@ async function exportVideo(out, opt, setP) {
           let d = decoders.get(c.id);
           const m = mediaById(c.mediaId);
           if (!d && m && m.w && fs.existsSync(resolveMediaPath(m))) { d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height), opt.scale); decoders.set(c.id, d); procs.add(d.p); }
-          if (d) sources.set(c.id, await d.frameAt(t - c.start));
+          if (d) sources.set(c.id, await Promise.race([d.frameAt(t - c.start), cancelP.then(() => null)]));
         } else if (decoders.has(c.id) && t >= clipEnd(c)) { decoders.get(c.id).kill(); decoders.delete(c.id); }
         else if (!decoders.has(c.id) && c.start > t && c.start - t < PREFETCH_SEC) {   // 곧 시작할 컷은 미리 열어 앞부분을 읽어 둠
           const m = mediaById(c.mediaId);
@@ -5261,7 +5264,8 @@ async function exportVideo(out, opt, setP) {
       let q2 = pnow(); prof.render += q2 - q1;
       const data = ctx.getImageData(0, 0, W, H).data;
       let q3 = pnow(); prof.read += q3 - q2;
-      if (!enc.stdin.write(Buffer.from(data.buffer, data.byteOffset, data.length))) await new Promise(r => enc.stdin.once('drain', r));
+      if (cancelled) break;
+      if (!enc.stdin.write(Buffer.from(data.buffer, data.byteOffset, data.length))) await Promise.race([new Promise(r => enc.stdin.once('drain', r)), encDone, cancelP]);
       prof.write += pnow() - q3; prof.frames++;
       if (n % 5 === 0) {
         const el = (performance.now() - t0) / 1000, rate = (n + 1) / el, left = (nFrames - n) / rate;
@@ -5273,7 +5277,7 @@ async function exportVideo(out, opt, setP) {
     for (const d of decoders.values()) d.kill();
     enc.stdin.end();
   }
-  const code = await encDone;
+  const code = await Promise.race([encDone, cancelP.then(() => new Promise(r => setTimeout(r, 3000))).then(() => { try { enc.kill('SIGKILL'); } catch { } return -1; })]);   // 취소 뒤 3초 안에 안 닫히면 강제로
   try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { }
   if (cancelled) { try { fs.unlinkSync(out); } catch { } return 'cancel'; }
   if (code !== 0) throw new Error('인코딩 실패: ' + encErr.slice(-300));

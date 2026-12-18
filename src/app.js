@@ -2452,7 +2452,8 @@ function applyWheelZoom() {
   const dur = Math.max(R.projectDuration(project), 60);
   tlInner.style.width = (dur + 20) * pps + (tlScroll.clientWidth || 1200) + 'px';
   // 마우스 아래 시각(wheelZoom.t)은 굴리는 동안 고정 — 실제 스크롤 값(0.5px 반올림)에서 다시 재면 오차가 쌓여 조금씩 밀림
-  tlScroll.scrollLeft = wheelZoom.t * pps - wheelZoom.x;
+  // 줄여서 끝(영상+20초)까지 한 화면에 다 들어오면 0초를 왼쪽 끝에 붙임 (캡컷처럼) — 안 그러면 앞쪽이 잘린 채 남음
+  tlScroll.scrollLeft = (dur + 20) * pps <= tlScroll.clientWidth ? 0 : wheelZoom.t * pps - wheelZoom.x;
   renderRuler(dur); renderTimelineFast(); updatePlayheadUI();
   if (wheelZoom.steps) { wheelZoom.raf = requestAnimationFrame(applyWheelZoom); return; }
   clearTimeout(wheelZoom.done);

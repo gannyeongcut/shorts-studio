@@ -272,6 +272,7 @@
     <div class="row"><label>인코더</label><select id="exEnc"><option value="auto">자동 (그래픽카드 있으면 그걸로 — 빠름)</option><option value="cpu">CPU (느리지만 어디서나)</option></select></div>
     <div class="row"><label></label><span class="mini" id="exEncInfo"></span></div>
     <div class="row"><label>소리 크기</label><label class="chkrow" style="margin:0"><input type="checkbox" id="exLoud" checked> 유튜브 기준에 맞추기 <span class="mini">(−14 LUFS · 최고 −1 dBTP)</span></label></div>
+    <div class="row"><label>휴대폰</label><label class="chkrow" style="margin:0"><input type="checkbox" id="exPhone"> 갤러리로도 보내기 <span class="mini" id="exPhoneInfo"></span></label></div>
     <div class="row"><label>형식</label><span class="dim">MP4 (H.264 + AAC 384kbps · 48kHz 스테레오)</span></div>
     <div id="exWarn" class="warn"></div>
     <div class="progress hidden" id="exProg"><div class="bar"><div id="exBar"></div></div><div id="exMsg"></div></div>
@@ -332,5 +333,6 @@
 <script src="keys.js"></script>
 <script src="library.js"></script>
 <script src="phone.js"></script>
+<script src="gallery.js"></script>
 </body>
 </html>

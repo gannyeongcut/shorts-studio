@@ -5004,6 +5004,12 @@ $('#btnExport').onclick = () => {
   $('#exFps').value = localStorage.getItem('exFps') || 'auto'; if (!$('#exFps').value) $('#exFps').value = 'auto'; fillFpsAuto();
   $('#exName').value = root.exportName || safeName(root.name) || '쇼츠'; fillExportPlace();
   $('#exportModal').classList.remove('hidden');
+  // 휴대폰 갤러리로도 보내기 (gallery.js): 스크린카피로 폰이 연결돼 있을 때만 켤 수 있음
+  $('#exPhone').disabled = true; $('#exPhone').checked = false; $('#exPhoneInfo').textContent = '(휴대폰 찾는 중…)';
+  phoneDevice().then(d => {
+    $('#exPhone').disabled = !d; $('#exPhone').checked = !!d && localStorage.getItem('exPhone') === '1';
+    $('#exPhoneInfo').textContent = d ? `(${d.model} · DCIM/강냉컷)` : findAdb() ? '(연결된 휴대폰 없음 — 스크린카피로 연결해 주세요)' : '(스크린카피가 없어요)';
+  });
   hwEncoder().then(e => { $('#exEncInfo').textContent = e ? `이 PC: ${({ h264_nvenc: 'NVIDIA', h264_qsv: '인텔', h264_amf: 'AMD', h264_videotoolbox: '맥(VideoToolbox)' })[e]} 그래픽카드 인코더 사용 가능` : '그래픽카드 인코더 없음 — CPU로 만들어요'; });
 };
 // 내보내기 배속: 1~3배. 목록·직접 입력·원하는 길이(초) 셋 중 무엇을 바꿔도 나머지가 따라옴
@@ -5085,12 +5091,17 @@ $('#exGo').onclick = async () => {
     localStorage.setItem('exRes', $('#exRes').value);
     localStorage.setItem('exLoud', $('#exLoud').checked ? '1' : '0');
     localStorage.setItem('exFps', $('#exFps').value);
+    const toPhone = $('#exPhone').checked && !$('#exPhone').disabled; if (!$('#exPhone').disabled) localStorage.setItem('exPhone', toPhone ? '1' : '0');
     const exSp = exSpeed(); localStorage.setItem('exSpeed', String(exSp));
     const exRate = $('#exFps').value === 'auto' ? await fillFpsAuto() : $('#exFps').value;
     const res = await exportVideo(out, { scale: +$('#exRes').value, fps: exRate, crf: +$('#exQ').value, encoder: $('#exEnc').value, loudness: $('#exLoud').checked, speed: exSp }, setP);
     if (res === 'cancel') { setP(0, '취소했어요'); }
     else {
       setP(1, '완료! ' + out); recordExport(root.name, out);
+      if (toPhone) {
+        try { const g = await pushToGallery(out, (m) => setP(1, m)); toast(`휴대폰(${g.model}) 갤러리에 보냈어요 — DCIM/강냉컷`, 4000); }
+        catch (e) { toast('휴대폰으로 못 보냈어요: ' + (e.message || e) + ' — 컴퓨터에는 저장됐어요', 6000); }
+      }
       $('#exportModal').classList.add('hidden');
       showExportDone(out, { took: (performance.now() - exT0) / 1000, w: Math.round(project.width * +$('#exRes').value), h: Math.round(project.height * +$('#exRes').value), fps: exRate, dur: R.projectDuration(root) / exSp });
     }

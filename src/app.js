@@ -2553,6 +2553,7 @@ function speedMany(k) {
   k = +k; if (!(k > 0)) return;
   const F = frame(), total0 = R.projectDuration(project);
   const tpl = (c) => isTemplateClip(c, total0) || (trackById(c.track) || {}).name === '템플릿';
+  const contentEnd0 = Math.max(0, ...project.clips.filter(c => !tpl(c)).map(clipEnd));
   let cs = selClips().filter(c => (c.type === 'video' || c.type === 'audio') && !isLocked(c));
   if (!cs.length) { toast('영상이나 소리 클립을 골라 주세요'); return; }
   // 떼어 낸 원본 소리 — 안 고르고 영상만 빨리 하면 입과 말이 어긋남
@@ -2589,7 +2590,7 @@ function speedMany(k) {
       c.dur = ne - c.start; c.speed = +(src / c.dur).toFixed(6);    // 프레임에 맞춘 길이로 배속을 아주 조금 고침
       if (c.kfs) { const ratio = c.dur / (e0 - s0); c.kfs = mapKfs(c.kfs, t => t * ratio); }
     } else if (tpl(c)) {
-      c.start = warp(s0); if (e0 >= total0 - 1e-3) c.dur = Math.max(F, warp(e0) - c.start);   // 템플릿은 줄어든 만큼 뒤에서 자름(앞은 그대로)
+      c.start = warp(s0); if (e0 >= contentEnd0 - 0.05) c._tplEnd = true;   // 끝까지 덮던 템플릿 — 아래에서 새 내용 끝에 맞춰 자름
     } else if (c.type === 'text' && segs.some(g => s0 < g.b - 1e-6 && e0 > g.a + 1e-6)) {
       c.start = warp(s0); c.dur = Math.max(F, warp(e0) - c.start);    // 걸친 자막은 같은 비율로
     } else {
@@ -2598,12 +2599,18 @@ function speedMany(k) {
     }
   }
   compactMain();
+  // 템플릿(사전 설정)은 뒤에서 잘라 새 내용 끝(템플릿 뺀 클립 중 가장 늦게 끝나는 것)에 맞춤 — 앞은 그대로.
+  // 전엔 「줄어든 만큼」만 잘라서, 원래 내용보다 길게 덮여 있던 꼬리(빈 영상 창)가 그대로 남았음
+  const contentEnd1 = Math.max(0, ...project.clips.filter(c => !tpl(c) && !c._tplEnd).map(clipEnd));
+  for (const c of project.clips) if (c._tplEnd) { delete c._tplEnd; c.dur = Math.max(F, contentEnd1 - c.start); }
   // 나레이션 겹침 — 나레이션은 빨라지지 않고 자리만 당겨져서 서로 닿을 수 있음
   const narr = project.clips.filter(c => c.type === 'audio' && /나레이션/.test((trackById(c.track) || {}).name || '')).sort((a, b) => a.start - b.start);
   let over = 0; for (let i = 1; i < narr.length; i++) if (narr[i].start < clipEnd(narr[i - 1]) - 0.02) over++;
+  const visEnd = Math.max(0, ...project.clips.filter(c => !tpl(c) && (c.type === 'video' || c.type === 'image' || c.type === 'compound')).map(clipEnd));
+  const tailOver = contentEnd1 - visEnd;   // 빨라진 영상보다 나레이션·소리가 길게 남음 → 그동안 영상 창이 빔
   commit(before); renderTimeline(); renderInspector(); requestDraw();
   const d = R.projectDuration(project) - total0;
-  const extra = [linked.length ? `떼어 낸 소리 ${linked.length}개도 같이` : '', capped ? `${capped}개는 배속 한계(${SPEED_MIN}~${SPEED_MAX})에 걸림` : '', over ? `⚠ 나레이션 ${over}곳 겹침` : ''].filter(Boolean).join(' · ');
+  const extra = [tailOver > 0.05 ? `⚠ 마지막 컷 뒤로 소리·자막이 ${tailOver.toFixed(2)}초 남음(템플릿은 거기까지)` : '', linked.length ? `떼어 낸 소리 ${linked.length}개도 같이` : '', capped ? `${capped}개는 배속 한계(${SPEED_MIN}~${SPEED_MAX})에 걸림` : '', over ? `⚠ 나레이션 ${over}곳 겹침` : ''].filter(Boolean).join(' · ');
   toast(`${cs.length}개 클립 배속 ×${+k.toFixed(3)} · 전체 ${Math.abs(d).toFixed(2)}초 ${d <= 0 ? '짧아짐' : '길어짐'}${extra ? ' · ' + extra : ''}`, extra ? 6000 : 3000);
   return { n: cs.length, linked: linked.length, capped, over, delta: d };
 }

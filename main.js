@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -62,16 +62,43 @@ if (EXPORT_MODE) {
 let win, lastFocused = null;
 const openFor = new Map();   // webContents.id → 새 창이 열 프로젝트 폴더
 const W = (e) => BrowserWindow.fromWebContents(e.sender) || win;
+// 창 크기 기억 (2026-12-18): 마지막으로 맞춘 크기·자리로 다시 켬. 화면 밖이거나 화면보다 크면 화면 안으로 줄임
+const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
+function savedBounds() {
+  if (EXPORT_MODE || process.env.SHORTS_TEST) return null;
+  try {
+    const b = JSON.parse(fs.readFileSync(boundsFile(), 'utf8'));
+    if (!(b.width > 0 && b.height > 0)) return null;
+    const area = screen.getDisplayMatching({ x: b.x | 0, y: b.y | 0, width: b.width, height: b.height }).workArea;
+    const width = Math.min(b.width, area.width), height = Math.min(b.height, area.height);
+    const x = Math.max(area.x, Math.min((b.x ?? area.x) | 0, area.x + area.width - width));
+    const y = Math.max(area.y, Math.min((b.y ?? area.y) | 0, area.y + area.height - height));
+    return { x, y, width, height, max: !!b.max };
+  } catch { return null; }
+}
+function rememberBounds(w) {
+  if (EXPORT_MODE || process.env.SHORTS_TEST) return;
+  let t = null;
+  const save = () => { clearTimeout(t); t = setTimeout(() => {
+    if (w.isDestroyed() || w.isMinimized() || w.isFullScreen()) return;
+    try { fs.writeFileSync(boundsFile(), JSON.stringify({ ...w.getNormalBounds(), max: w.isMaximized() })); } catch { }
+  }, 400); };
+  w.on('resize', save); w.on('move', save); w.on('maximize', save); w.on('unmaximize', save);
+}
 function createWindow(openFolder) {
   const first = !win;
+  const sb = savedBounds();
   const w = new BrowserWindow({
-    width: 1600, height: 960, minWidth: 1200, minHeight: 720, show: !EXPORT_MODE,
+    width: sb ? sb.width : 1600, height: sb ? sb.height : 960, ...(sb && first ? { x: sb.x, y: sb.y } : {}),
+    minWidth: 1200, minHeight: 720, show: !EXPORT_MODE,
     backgroundColor: '#17181c',
     title: '강냉컷',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     webPreferences: { nodeIntegration: true, contextIsolation: false, webSecurity: false, backgroundThrottling: false }
   });
   if (first) win = w;
+  if (sb && sb.max && first) w.maximize();
+  rememberBounds(w);
   if (openFolder) openFor.set(w.webContents.id, openFolder);
   w.on('focus', () => { lastFocused = w; });
   w.on('closed', () => { if (lastFocused === w) lastFocused = null; if (win === w) win = BrowserWindow.getAllWindows()[0] || null; });

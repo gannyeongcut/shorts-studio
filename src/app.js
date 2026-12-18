@@ -2084,11 +2084,12 @@ function startClipDrag(e, c, mode) {
   // 메인 트랙 컷 양끝 자르기 = 밀어내기 자르기: 앞뒤에 컷이 붙어 있어도 늘리고 줄일 수 있고,
   // 바뀐 길이만큼 뒤쪽 컷을 밀거나 당김. 뒤쪽 자막·소리는 「뒤쪽도 같이 당기기」가 켜져 있으면 같이 (잠긴 줄 빼고)
   const ripTr = trackById(c.track) || {};
-  const rip = (mode === 'l' || mode === 'r') && ripTr.main;
+  // 메인이 아닌 영상 줄(컷을 메인 말고 「영상」 줄에 깐 프로젝트)도 같음 — 뒤에 빈자리가 있으면 그만큼은 안 밂
+  const rip = (mode === 'l' || mode === 'r') && (ripTr.main || c.type === 'video' || c.type === 'image');
   const oEnd0 = c.start + c.dur;
   const ripList = !rip ? [] : [
     ...clipsOn(c.track).filter(x => x !== c && x.start >= oEnd0 - 1e-4),
-    ...(rippleOn() ? project.clips.filter(x => x !== c && !(trackById(x.track) || {}).main && !isLocked(x) && x.start >= oEnd0 - 1e-4) : []),
+    ...(rippleOn() ? project.clips.filter(x => x !== c && x.track !== c.track && !(trackById(x.track) || {}).main && !isLocked(x) && x.start >= oEnd0 - 1e-4) : []),
   ].map(x => [x, x.start]);
   // 뒤에 빈자리가 있으면(자석 끔) 먼저 그 빈자리를 채우고, 넘치는 만큼만 밂. 줄일 때도 빈자리가 있었으면 안 당김 — 꽉 붙어 있을 때만 밀고 당김
   const nextMain = rip ? clipsOn(c.track).find(x => x !== c && x.start >= oEnd0 - 1e-4) : null;
@@ -2228,7 +2229,7 @@ function startClipDrag(e, c, mode) {
       const o = orig.get(c.id);
       let ne = o.start + o.dur + dt; let line; [ne, line] = snap(ne); showSnap(line);
       const next = clipsOn(c.track).find(x => x !== c && x.start >= o.start + o.dur - 1e-6);
-      const lim = Math.min(o.start + maxDur(c), next && !trackById(c.track).main ? next.start : Infinity);
+      const lim = Math.min(o.start + maxDur(c), next && !rip ? next.start : Infinity);
       c.dur = clamp(ne, o.start + frame(), lim) - o.start;
       if (rip) applyRip(c.start + c.dur - oEnd0);   // 메인: 뒤 컷(과 자막·소리)을 바뀐 만큼 밀거나 당김
     }

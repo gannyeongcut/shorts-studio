@@ -60,9 +60,11 @@ const SETTINGS_DEF = {
 const setting = (k) => { const v = parseFloat(localStorage.getItem('set.' + k)); return isFinite(v) ? v : SETTINGS_DEF[k].def; };
 const zoomStep = () => 1 + setting('zoomSens') / 100;
 // 확대 막대는 로그 눈금: 0.3px/초(긴 영상 전체) ~ 1200px/초(프레임 단위)
-const ZMIN = 0.3, ZMAX = 3400;   // 최대 = 1프레임에 약 113px (캡컷 최대 확대와 같게, 2026-12-18)
-const zToPps = (v) => ZMIN * Math.pow(ZMAX / ZMIN, v / 1000);
-const ppsToZ = (p) => Math.log(p / ZMIN) / Math.log(ZMAX / ZMIN) * 1000;
+// 확대 범위 = 캡컷과 같게 (2026-12-18): 최소 = 화면에 100초쯤, 최대 = 1프레임에 약 113px. 막대 양끝이 곧 이 두 값
+const ZMAX = 3400;
+const zmin = () => Math.max(0.3, (document.getElementById('tlScroll').clientWidth || 1200) / 100);
+const zToPps = (v) => zmin() * Math.pow(ZMAX / zmin(), v / 1000);
+const ppsToZ = (p) => clamp(Math.log(p / zmin()) / Math.log(ZMAX / zmin()) * 1000, 0, 1000);
 const undoStack = [], redoStack = [];
 let clipboard = null;
 
@@ -2429,9 +2431,7 @@ const wheelZoom = { acc: 0, steps: 0, x: 0, raf: 0, done: 0 };
 function zoomLevelStep(p, dir) {
   const band = (q) => Math.floor(Math.log(q / 25) / Math.log(2.5) + 1e-9);
   const k = band(dir > 0 ? p : p - 1e-6);               // 줄일 땐 아래 구간 간격으로 (경계에서 같은 값으로 돌아오게)
-  // 휠로 줄이는 건 화면에 100초쯤 보일 때까지 (캡컷 최소 축소와 같게). 그보다 이미 작으면 더 줄이지 않음
-  const lo = Math.min(p, Math.max(ZMIN, (tlScroll.clientWidth || 1200) / 100));
-  return clamp(p + dir * 2.44 * Math.pow(2.5, k), lo, ZMAX);
+  return clamp(p + dir * 2.44 * Math.pow(2.5, k), zmin(), ZMAX);
 }
 function applyWheelZoom() {
   wheelZoom.raf = 0;
@@ -5497,13 +5497,13 @@ $('#tLink').onclick = () => { localStorage.setItem('linkage', linkOn() ? '0' : '
 setTimeout(updateLinkBtn, 0);
 $('#tSnapBtn').onclick = () => { const cb = $('#tSnap'); cb.checked = !cb.checked; $('#tSnapBtn').classList.toggle('on', cb.checked); toast(cb.checked ? '스냅 켬' : '스냅 끔'); };
 // 확대
-const zoomBy = (f) => { const z = $('#tZoom'); const r = tlScroll.getBoundingClientRect(); const mid = (tlScroll.scrollLeft + r.width / 2) / pps; pps = clamp(pps * f, ZMIN, ZMAX); z.value = ppsToZ(pps); renderTimeline(); tlScroll.scrollLeft = mid * pps - r.width / 2; };
+const zoomBy = (f) => { const z = $('#tZoom'); const r = tlScroll.getBoundingClientRect(); const mid = (tlScroll.scrollLeft + r.width / 2) / pps; pps = clamp(pps * f, zmin(), ZMAX); z.value = ppsToZ(pps); renderTimeline(); tlScroll.scrollLeft = mid * pps - r.width / 2; };
 $('#tZoomIn').onclick = () => zoomBy(zoomStep()); $('#tZoomOut').onclick = () => zoomBy(1 / zoomStep());
 // 한 화면에 다 들어오게 (Shift+Z) — 맨 끝 클립까지 화면 너비에 맞추고 스크롤은 맨 왼쪽으로
 function zoomFit() {
   const d = R.projectDuration(project); if (!(d > 0)) return;
   const w = tlScroll.clientWidth - 40;                 // 오른쪽 끝에 조금 여유
-  pps = clamp(w / d, ZMIN, ZMAX); $('#tZoom').value = ppsToZ(pps); renderTimeline();
+  pps = clamp(w / d, zmin(), ZMAX); $('#tZoom').value = ppsToZ(pps); renderTimeline();
   tlScroll.scrollLeft = 0;
 }
 // 아래 스크롤바를 맨 왼쪽(PageUp) / 맨 오른쪽(PageDown)으로 — 맨 오른쪽 = 영상 끝이 화면 오른쪽에 오게 (재생선은 그대로)

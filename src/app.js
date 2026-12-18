@@ -1904,12 +1904,18 @@ function startClipDrag(e, c, mode) {
     ...clipsOn(c.track).filter(x => x !== c && x.start >= oEnd0 - 1e-4),
     ...(rippleOn() ? project.clips.filter(x => x !== c && !(trackById(x.track) || {}).main && !isLocked(x) && x.start >= oEnd0 - 1e-4) : []),
   ].map(x => [x, x.start]);
-  const applyRip = (delta) => { for (const [x, s] of ripList) x.start = Math.max(0, s + delta); };
+  // 뒤에 빈자리가 있으면(자석 끔) 먼저 그 빈자리를 채우고, 넘치는 만큼만 밂. 줄일 때도 빈자리가 있었으면 안 당김 — 꽉 붙어 있을 때만 밀고 당김
+  const nextMain = rip ? clipsOn(c.track).find(x => x !== c && x.start >= oEnd0 - 1e-4) : null;
+  const gapAfter = nextMain ? nextMain.start - oEnd0 : Infinity;
+  const applyRip = (raw) => {
+    const delta = gapAfter > frame() / 2 ? Math.max(0, raw - gapAfter) : raw;
+    for (const [x, s] of ripList) x.start = Math.max(0, s + delta);
+  };
   // 화면 있는 클립의 끝을 끄는 동안은 미리보기에 그 끝 프레임을 보여 줌(캡컷·프리미어처럼), 놓으면 재생선은 원래 자리로
   const peek = mode !== 'move' && (c.type === 'video' || c.type === 'image' || c.type === 'compound');
   const time0 = time;
   if (peek && player.playing) player.pause();
-  const pts = snapPoints([...ids, ...ripList.map(([x]) => x.id)]);   // 같이 밀리는 클립 자리에는 안 붙음
+  const pts = snapPoints(gapAfter > frame() / 2 ? ids : [...ids, ...ripList.map(([x]) => x.id)]);   // 꽉 붙어 같이 밀리는 클립 자리에는 안 붙음 (빈자리가 있으면 뒤 컷 시작에 붙음)
   const snapOn = $('#tSnap').checked;
   const rowRects = [...tlRows.children].map(r => r.getBoundingClientRect());
   const rowsTop0 = tlRows.getBoundingClientRect().top;

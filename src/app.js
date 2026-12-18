@@ -2429,10 +2429,20 @@ tlScroll.addEventListener('scroll', () => {
 //  · 도는 동안엔 클립 위치·폭만 옮기고(썸네일·파형은 늘려서 보여 줌), 멈추면 한 번만 새로 그림
 const wheelZoom = { acc: 0, steps: 0, x: 0, raf: 0, done: 0 };
 const WHEEL_STEPS = 3;   // 휠 한 칸에 움직이는 단계 수 (캡컷 녹화: 한 칸에 3~4단계)
+// 단계 표 (캡컷 녹화에서 잰 값): …40.41, 42.85 … 59.87 까지 2.44씩, 그 위로 65.97, 72.07 … 6.1씩.
+// 기준 59.87 에서 위·아래 구간마다 간격 2.5배. 표의 칸을 오가므로 키웠다 줄이면 정확히 제자리
+const ZOOM_LEVELS = (() => {
+  const A = 59.87, up = [], down = [];
+  for (let p = A, k = 1; p <= ZMAX * 1.01; ) { const top = A * Math.pow(2.5, k); p += 2.44 * Math.pow(2.5, k); if (p > top + 1e-9) k++; up.push(p); }
+  for (let p = A, k = 0; p >= 0.25; ) { down.push(p); const bot = A * Math.pow(2.5, k - 1); p -= 2.44 * Math.pow(2.5, k); if (p < bot - 1e-9) k--; }
+  return down.reverse().concat(up);
+})();
 function zoomLevelStep(p, dir) {
-  const band = (q) => Math.floor(Math.log(q / 25) / Math.log(2.5) + 1e-9);
-  const k = band(dir > 0 ? p : p - 1e-6);               // 줄일 땐 아래 구간 간격으로 (경계에서 같은 값으로 돌아오게)
-  return clamp(p + dir * 2.44 * Math.pow(2.5, k), zmin(), ZMAX);
+  // 지금 크기에서 가장 가까운 칸 → 한 칸 옆 (표 사이 값이면 그 방향 첫 칸)
+  let i = 0; while (i < ZOOM_LEVELS.length - 1 && ZOOM_LEVELS[i + 1] <= p * (1 + 1e-6)) i++;
+  const onLevel = Math.abs(ZOOM_LEVELS[i] - p) < p * 1e-6;
+  const ni = dir > 0 ? i + 1 : (onLevel ? i - 1 : i);
+  return clamp(ZOOM_LEVELS[clamp(ni, 0, ZOOM_LEVELS.length - 1)], zmin(), ZMAX);
 }
 function applyWheelZoom() {
   wheelZoom.raf = 0;

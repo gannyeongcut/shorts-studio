@@ -2427,7 +2427,7 @@ tlScroll.addEventListener('scroll', () => {
 //  · 단계 간격은 초당 px 로 일정한 덧셈. 25~62px/초 구간은 2.44씩, 62~155 구간은 6.1씩 — 구간마다 2.5배
 //  · 휠 한 칸 = 3단계, 한 프레임에 하나씩 바로 바꿈(여운 없음). 세게 굴려도 한 칸에 3단계 그대로
 //  · 도는 동안엔 클립 위치·폭만 옮기고(썸네일·파형은 늘려서 보여 줌), 멈추면 한 번만 새로 그림
-const wheelZoom = { acc: 0, steps: 0, x: 0, raf: 0, done: 0 };
+const wheelZoom = { acc: 0, steps: 0, x: 0, t: 0, cx: -1e9, at: 0, raf: 0, done: 0 };
 const WHEEL_STEPS = 3;   // 휠 한 칸에 움직이는 단계 수 (캡컷 녹화: 한 칸에 3~4단계)
 // 단계 표 (캡컷 녹화에서 잰 값): …40.41, 42.85 … 59.87 까지 2.44씩, 그 위로 65.97, 72.07 … 6.1씩.
 // 기준 59.87 에서 위·아래 구간마다 간격 2.5배. 표의 칸을 오가므로 키웠다 줄이면 정확히 제자리
@@ -2448,11 +2448,11 @@ function applyWheelZoom() {
   wheelZoom.raf = 0;
   if (!wheelZoom.steps) return;
   const dir = Math.sign(wheelZoom.steps); wheelZoom.steps -= dir;
-  const tAt = (wheelZoom.x + tlScroll.scrollLeft) / pps;
   pps = zoomLevelStep(pps, dir); $('#tZoom').value = ppsToZ(pps);
   const dur = Math.max(R.projectDuration(project), 60);
   tlInner.style.width = (dur + 20) * pps + (tlScroll.clientWidth || 1200) + 'px';
-  tlScroll.scrollLeft = tAt * pps - wheelZoom.x;
+  // 마우스 아래 시각(wheelZoom.t)은 굴리는 동안 고정 — 실제 스크롤 값(0.5px 반올림)에서 다시 재면 오차가 쌓여 조금씩 밀림
+  tlScroll.scrollLeft = wheelZoom.t * pps - wheelZoom.x;
   renderRuler(dur); renderTimelineFast(); updatePlayheadUI();
   if (wheelZoom.steps) { wheelZoom.raf = requestAnimationFrame(applyWheelZoom); return; }
   clearTimeout(wheelZoom.done);
@@ -2470,7 +2470,11 @@ tlScroll.addEventListener('wheel', (e) => {
     wheelZoom.acc = 0;
     if (dir !== Math.sign(wheelZoom.steps)) wheelZoom.steps = 0;
     wheelZoom.steps = dir * WHEEL_STEPS;
-    wheelZoom.x = e.clientX - tlScroll.getBoundingClientRect().left;
+    // 기준 = 마우스 아래 시각. 마우스가 움직였거나 잠깐 쉬었으면 새로 잼
+    const ox = tlRows.getBoundingClientRect().left + tlScroll.scrollLeft;   // 0초 자리 (스크롤과 상관없는 화면 좌표)
+    const x = e.clientX - ox, now = performance.now();
+    if (Math.abs(e.clientX - wheelZoom.cx) > 2 || now - wheelZoom.at > 400) wheelZoom.t = (e.clientX - tlRows.getBoundingClientRect().left) / pps;
+    wheelZoom.cx = e.clientX; wheelZoom.at = now; wheelZoom.x = x;
     clearTimeout(wheelZoom.done);
     if (!wheelZoom.raf) wheelZoom.raf = requestAnimationFrame(applyWheelZoom);
   } else if (!e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX) && tlScroll.scrollHeight <= tlScroll.clientHeight + 2) {

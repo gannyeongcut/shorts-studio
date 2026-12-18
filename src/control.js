@@ -619,18 +619,22 @@ document.querySelector('#tCheck').onclick = showChecks;
 // 흰 막대 오른쪽에서 시작하는 모든 클립(자막·소리·영상)을, 가장 가까운 것과 막대 사이 거리만큼 왼쪽으로 함께 옮김 → 가장 가까운 것이 막대에 딱 붙음
 // 막대를 가로지르는 클립이 있는 트랙은 그 클립 끝과 겹치지 않는 만큼만 (모두 같은 만큼 움직여 서로 맞춰 둔 싱크는 그대로)
 // 사전 설정(템플릿)은 예외 — 움직이지도, 막지도 않음 (2026-12-14 사용자)
+// 지직(효과 클립)과 그 짝 효과음(파일 이름에 「지지직」)은 거리·겹침 계산에서 뺌 (2026-12-18 사용자): 막대를 가로지르는 건 제자리,
+// 오른쪽 건 같이 당김, 막대와 가장 가까운 다른 요소 사이(지운 컷 자리)에 남은 건 지움 — 지운 컷에 딸린 이음새라서
+const isGlitchClip = (c) => c.type === 'effect' || (c.type === 'audio' && /지지직/.test(((mediaById(c.mediaId) || {}).name || '') + ' ' + (c.name || '')));
 function pullToPlayhead() {
   if (homeOpen || !project) return;
   const F = 1 / fps(), t = time, total = R.projectDuration(project);
   const tplClip = (c) => isTemplateClip(c, total) || (trackById(c.track) || {}).name === '템플릿';
-  const right = project.clips.filter(c => c.start >= t - 1e-4 && !tplClip(c) && !isLocked(c));
+  const rightAll = project.clips.filter(c => c.start >= t - 1e-4 && !tplClip(c) && !isLocked(c));
+  const right = rightAll.filter(c => !isGlitchClip(c));
   if (!right.length) { toast('흰 막대 오른쪽에 요소가 없어요'); return; }
   let d = Math.min(...right.map(c => c.start)) - t;
   if (d < 1e-4) { toast('가장 가까운 요소가 이미 흰 막대에 붙어 있어요'); return; }
   // 막대를 가로지르는 클립과 겹치지 않게
   let limit = Infinity, blocker = null, blockClip = null;
   for (const tr of project.tracks) {
-    const across = project.clips.filter(c => c.track === tr.id && !tplClip(c) && !isLocked(c) && c.start < t - 1e-4 && c.start + c.dur > t + 1e-4);
+    const across = project.clips.filter(c => c.track === tr.id && !tplClip(c) && !isLocked(c) && !isGlitchClip(c) && c.start < t - 1e-4 && c.start + c.dur > t + 1e-4);
     const after = right.filter(c => c.track === tr.id);
     if (!across.length || !after.length) continue;
     const room = Math.min(...after.map(c => c.start)) - Math.max(...across.map(c => c.start + c.dur));
@@ -643,10 +647,15 @@ function pullToPlayhead() {
     d = limit;
   }                                          // 칸으로 반올림하지 않음 — 가장 가까운 것이 막대에 「딱」 붙어야 함
   const before = snapshot();
-  for (const c of right) c.start = Math.max(0, +(c.start - d).toFixed(6));
+  const glitch = rightAll.filter(isGlitchClip), gone = new Set(glitch.filter(c => c.start < t + d - 1e-4).map(c => c.id));
+  for (const c of [...right, ...glitch.filter(c => !gone.has(c.id))]) c.start = Math.max(0, +(c.start - d).toFixed(6));
+  if (gone.size) { project.clips = project.clips.filter(c => !gone.has(c.id)); selection = selection.filter(id => !gone.has(id)); }
   ctlSource = null; commit(before);
   renderTimeline(); renderInspector(); requestDraw();
-  if (limit >= d) toast(`오른쪽 요소 ${right.length}개를 ${d.toFixed(2)}초 당겼어요`, 2500);
+  const nFx = [...gone].filter(id => glitch.find(c => c.id === id).type === 'effect').length, nSfx = gone.size - nFx;
+  const goneMsg = gone.size ? ` · 빈자리에 남은 지직 ${nFx}개${nSfx ? '·지지직 ' + nSfx + '개' : ''} 지움` : '';
+  if (limit >= d) toast(`오른쪽 요소 ${right.length}개를 ${d.toFixed(2)}초 당겼어요${goneMsg}`, gone.size ? 4000 : 2500);
+  else if (gone.size) toast(goneMsg.slice(3), 4000);
 }
 // G 키는 keys.js 단축키 표에서 처리
 

@@ -211,6 +211,7 @@ function mirrorMulti(beforeJson, force = []) {
   const others = multiCtx.ids.filter(id => id !== multiCtx.pid).map(clipById).filter(o => o && o.type === cur.type && !isLocked(o));
   for (const k of new Set([...Object.keys(prev), ...Object.keys(cur)])) {
     if (MULTI_SKIP.has(k) || k.startsWith('_') || sameV(prev[k], cur[k])) continue;
+    if (multiCtx.ownPos && (k === 'x' || k === 'y')) continue;   // 위치는 이미 클립마다 움직인 만큼 옮겨 둠 (shiftPos) — 같은 값으로 덮지 않게
     for (const o of others) {
       if (k === 'speed') { if ((o.speed || 1) !== (cur.speed || 1)) changeLenWithRipple(o, () => setSpeed(o, cur.speed || 1), true); continue; }
       const v = mergeChange(prev[k], cur[k], o[k]); if (v === undefined) delete o[k]; else o[k] = v;
@@ -229,9 +230,17 @@ function multiVal(c, k) {
   if (k.startsWith('ef_')) return (c.eff || {})[k.slice(3)];
   return c[k];
 }
+// 여러 개 고른 때의 위치 칸: 「지금 보고 있는」 클립(재생 위치에 있는 것, 없으면 처음 고른 것)의 값. 고치면 그 차이만큼 전부 움직임
+function showMultiPos(cs) {
+  const r = cs.find(c => R.isActive(c, T())) || cs[0]; if (!r) return;
+  multiCtx.ref = r.id;
+  const tf = R.transformAt(r, T());
+  for (const k of ['x', 'y']) insp.querySelectorAll(`input[data-k="${k}"]`).forEach(i => { i.value = fmtV(k, tf[k]); i.title = '지금 보고 있는 클립의 위치 — 바꾸면 바뀐 만큼 고른 클립이 다 같이 움직여요'; });
+}
 function markMixed(cs) {
+  showMultiPos(cs);
   insp.querySelectorAll('input[data-k]').forEach(inp => {
-    const k = inp.dataset.k; if (k.startsWith('mask') || k.startsWith('crop')) return;
+    const k = inp.dataset.k; if (k === 'x' || k === 'y' || k.startsWith('mask') || k.startsWith('crop')) return;
     const vs = cs.map(c => multiVal(c, k));
     if (vs.every(v => typeof v === 'number' ? Math.abs(v - vs[0]) < 1e-6 : sameV(v, vs[0]))) return;
     inp.classList.add('mixed');
@@ -1579,6 +1588,8 @@ overlay.addEventListener('mousedown', (e) => {
   const before = snapshot();
   const tf0 = R.transformAt(c, T()), b0 = clipBox(c, tf0);
   const pos0 = c.kfs && c.kfs.pos ? clone(c.kfs.pos) : null, base0 = { x: c.x || 0, y: c.y || 0 };
+  // 여러 개를 골라 놓고 끌면 나머지도 움직인 만큼 같이 (각자 자리·움직임 모양은 그대로 — Alt+방향키와 같은 규칙)
+  const group = !hd && selection.length > 1 ? nudgeTargets().filter(o => !isLocked(o)).map(o => [o, posBase(o)]) : [];
   let moved = false, axis = null;   // Shift 누른 채 끌면 처음 움직인 축(x/y)으로만
   const mm = (ev) => {
     let [qx, qy] = stagePoint(ev);
@@ -1598,6 +1609,10 @@ overlay.addEventListener('mousedown', (e) => {
       if (axis === 'x') qy = py; else if (axis === 'y') qx = px;
       let nx = tf0.x + (qx - px) / (project.width / 2), ny = tf0.y - (qy - py) / (project.height / 2);
       if (!modKey(ev)) { if (Math.abs(nx) < 0.015) nx = 0; if (Math.abs(ny) < 0.01) ny = 0; } // 가운데 붙기 (Ctrl 누르면 안 붙음)
+      if (group.length > 1) {
+        for (const [o, b] of group) shiftPos(o, nx - tf0.x, ny - tf0.y, b);
+        moved = true; requestDraw(); refreshInspectorKf(); return;
+      }
       const moveAll = pos0 && (ev.altKey !== (localStorage.getItem('moveAllKf') === '1'));
       if (moveAll) {   // 위치 키프레임 전부를 같은 만큼 평행 이동 (움직임 모양은 그대로)
         const dx = nx - tf0.x, dy = ny - tf0.y;
@@ -1606,7 +1621,7 @@ overlay.addEventListener('mousedown', (e) => {
     }
     moved = true; requestDraw(); refreshInspectorKf();
   };
-  const mu = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu); if (moved) { commit(before); renderInspector(); renderTimeline(); } };
+  const mu = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu); if (moved) { commit(before); renderInspector(); renderTimeline(); if (group.length > 1) toast(`고른 ${group.length}개를 같은 만큼 옮겼어요`); } };
   window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
 });
 // 미리보기에서 고른 클립: 맞는 속성 탭을 열고, 타임라인을 그 클립으로 옮기고 잠깐 반짝
@@ -1709,6 +1724,12 @@ function selectNeighbor(dir) {
   if (x1 < tlScroll.scrollLeft || x0 > tlScroll.scrollLeft + w) tlScroll.scrollLeft = Math.max(0, x0 - w / 2);
 }
 const nudgeTargets = () => selection.map(id => project.clips.find(c => c.id === id)).filter(c => c && c.type !== 'audio');
+// 위치를 dx·dy 만큼. 위치 키프레임(등장 떨림 등)이 있으면 전부 같이 평행 이동 — 움직임 모양은 그대로, 자리만 옮김
+const posBase = (c) => ({ x: c.x || 0, y: c.y || 0, pos: c.kfs && c.kfs.pos && c.kfs.pos.length ? clone(c.kfs.pos) : null });
+function shiftPos(c, dx, dy, b = posBase(c)) {
+  if (b.pos) c.kfs.pos = b.pos.map(k => ({ ...k, x: +(k.x + dx).toFixed(6), y: +(k.y + dy).toFixed(6) }));
+  c.x = +(b.x + dx).toFixed(6); c.y = +(b.y + dy).toFixed(6);
+}
 let nudgeBefore = null, nudgeTimer = 0;
 function nudgeSel(k, step) {
   const list = nudgeTargets(); if (!list.length) return;
@@ -1716,11 +1737,7 @@ function nudgeSel(k, step) {
   const dx = k === 'arrowleft' ? -step : k === 'arrowright' ? step : 0;
   const dy = k === 'arrowup' ? -step : k === 'arrowdown' ? step : 0;
   const ux = dx / (project.width / 2), uy = -dy / (project.height / 2);
-  for (const c of list) {
-    // 위치 키프레임(등장 떨림 등)이 있으면 전부 같이 평행 이동 — 움직임 모양은 그대로, 자리만 옮김
-    if (c.kfs && c.kfs.pos && c.kfs.pos.length) c.kfs.pos = c.kfs.pos.map(k => ({ ...k, x: +(k.x + ux).toFixed(6), y: +(k.y + uy).toFixed(6) }));
-    c.x = +((c.x || 0) + ux).toFixed(6); c.y = +((c.y || 0) + uy).toFixed(6);
-  }
+  for (const c of list) shiftPos(c, ux, uy);
   requestDraw(); refreshInspectorKf();
   clearTimeout(nudgeTimer);
   nudgeTimer = setTimeout(() => { if (nudgeBefore) { commit(nudgeBefore); nudgeBefore = null; renderInspector(); } }, 500);
@@ -3733,7 +3750,7 @@ function renderInspector() {
   if (multiCtx) {   // 같은 종류 여러 개: 맨 위에 안내 + 여러 클립 버튼
     const kind = { text: '자막', video: '영상', audio: '소리', image: '그림' }[c.type];
     const btns = c.type === 'text' ? '<button id="iFxAll">고른 자막에 효과</button>' : c.type === 'image' ? '' : '<button id="iNormAll">고른 클립 음량 맞추기</button><button id="iSfxAll">고른 소리를 효과음으로 맞추기</button>';
-    insp.querySelector('.ibody').insertAdjacentHTML('afterbegin', `<div class="multi-bar"><b>${kind} ${cs.length}개 선택</b> · 바꾼 칸만 전부에 들어가요 (나머지 값은 각자 그대로)${btns ? `<div class="row-btns">${btns}</div>` : ''}</div>${multiSpeedSec(cs)}`);
+    insp.querySelector('.ibody').insertAdjacentHTML('afterbegin', `<div class="multi-bar"><b>${kind} ${cs.length}개 선택</b> · 바꾼 칸만 전부에 들어가요 (나머지 값은 각자 그대로)${c.type === 'audio' ? '' : '. 위치는 움직인 만큼 다 같이'}${btns ? `<div class="row-btns">${btns}</div>` : ''}</div>${multiSpeedSec(cs)}`);
     bindMultiSpeed();
     const fa = $('#iFxAll'); if (fa) fa.onclick = () => applyTextFx();
     const na = $('#iNormAll'); if (na) na.onclick = () => normalizeClips();
@@ -3756,14 +3773,15 @@ function alignIcon(k) {
   return `<svg class="ic" viewBox="0 0 24 24"><path d="${d}"/></svg>`;
 }
 // 화면 맞춤: 클립의 가장자리를 화면 가장자리에 붙임
-function alignClip(c, how) {
-  const tf = R.transformAt(c, T()), b = clipBox(c, tf); if (!b) return;
+function alignClip(c, how, whole) {   // whole = 위치 키프레임까지 통째로 (여러 개 맞출 때)
+  const tf = R.transformAt(c, whole ? clamp(T(), c.start, Math.max(c.start, clipEnd(c) - frame())) : T()), b = clipBox(c, tf); if (!b) return;
   const a = Math.abs(tf.rot * Math.PI / 180), bw = b.w * Math.abs(Math.cos(a)) + b.h * Math.abs(Math.sin(a)), bh = b.w * Math.abs(Math.sin(a)) + b.h * Math.abs(Math.cos(a));
   const W = project.width, H = project.height;
   let cx = b.cx, cy = b.cy;
   if (how === 'left') cx = bw / 2; if (how === 'right') cx = W - bw / 2; if (how === 'hc') cx = W / 2;
   if (how === 'top') cy = bh / 2; if (how === 'bottom') cy = H - bh / 2; if (how === 'vc') cy = H / 2;
-  setTf(c, { x: (cx - W / 2) / (W / 2), y: (H / 2 - cy) / (H / 2) });
+  const x = (cx - W / 2) / (W / 2), y = (H / 2 - cy) / (H / 2);
+  if (whole) shiftPos(c, x - tf.x, y - tf.y); else setTf(c, { x, y });
 }
 function defaultScale(c) { const m = mediaById(c.mediaId); return c.type === 'video' && m && m.w ? coverScale(m) : 1; }
 
@@ -3771,7 +3789,7 @@ function bindInspector(c) {
   // 여러 개 고른 경우: 바뀐 칸 + 직접 고른 칸(force)을 나머지에도. 직접 고른 칸은 처음 고른 클립이 이미 그 값이어도 들어감
   let forced = [];
   const force = (...paths) => { if (multiCtx) forced.push(...paths); };
-  const commit = (b) => { mirrorMulti(b, forced); forced = []; commitRoot(b); };
+  const commit = (b) => { mirrorMulti(b, forced); forced = []; if (multiCtx) multiCtx.ownPos = false; commitRoot(b); };
   const kPath = (k) => k === 'strokeW' ? ['stroke', 'w'] : k.startsWith('ef_') ? ['eff', k.slice(3)] : k.startsWith('crop') ? ['crop'] : k.startsWith('mask') ? null
     : GROUP_OF[k] ? (kfList(c, GROUP_OF[k]).length ? null : [k]) : [k];   // 키프레임이 있는 값은 클립마다 따로
   { const mv = document.querySelector('#iMoveAll'); if (mv) mv.onclick = () => { const on = localStorage.getItem('moveAllKf') !== '1'; localStorage.setItem('moveAllKf', on ? '1' : '0'); mv.querySelector('.ksw').classList.toggle('on', on); toast(on ? '끌면 위치 키프레임이 모두 함께 옮겨져요' : '끌면 재생 위치의 키프레임만 바뀌어요'); }; }
@@ -3780,6 +3798,12 @@ function bindInspector(c) {
   const end = () => { if (before) { commit(before); before = null; renderTimelineFast(); } };
   const q = (s) => insp.querySelector(s);
   const setVal = (k, mv) => {
+    if (multiCtx && (k === 'x' || k === 'y')) {   // 여러 개: 보이는 클립 값과의 차이만큼 전부 (값을 똑같이 맞추지 않음)
+      const d = mv - R.transformAt(clipById(multiCtx.ref) || c, T())[k];
+      multiCtx.ownPos = true;
+      for (const o of selClips()) shiftPos(o, k === 'x' ? d : 0, k === 'y' ? d : 0);
+      requestDraw(); return;
+    }
     if (GROUP_OF[k]) setProp(c, { [k]: mv });
     else if (k === 'strokeW') { if (c.stroke) c.stroke.w = mv; }
     else if (k.startsWith('ef_')) { c.eff = c.eff || {}; c.eff[k.slice(3)] = +mv; }
@@ -3875,7 +3899,7 @@ function bindInspector(c) {
     });
   });
   act('#iKfClear', () => clearKf(c, TF_GROUPS));
-  act('[data-al2]', (el) => alignClip(c, el.dataset.al2));
+  act('[data-al2]', (el) => { if (multiCtx) { multiCtx.ownPos = true; selClips().forEach(o => alignClip(o, el.dataset.al2, true)); } else alignClip(c, el.dataset.al2); });   // 여러 개: 저마다 자기 크기로 맞춤
   if (q('#iRipple')) q('#iRipple').onchange = (e) => localStorage.setItem('ripple', e.target.checked ? '1' : '0');
   if (q('#iStretch')) q('#iStretch').onchange = (e) => localStorage.setItem('stretchSubs', e.target.checked ? '1' : '0');
   act('#iCover', () => { const m = mediaById(c.mediaId); if (m && m.w) setTf(c, { scale: coverScale(m, c), x: 0, y: 0 }); });
@@ -3955,8 +3979,9 @@ function bindInspector(c) {
 // 재생 위치가 바뀌면 변형 값·키프레임 표시만 새로 고침
 function refreshInspectorKf() {
   const c = selClips()[0];
-  if (!c || selection.length !== 1) return;
   const ae = document.activeElement;
+  if (c && multiCtx && selection.length > 1) { if (!(ae && insp.contains(ae) && ae.classList.contains('num'))) showMultiPos(selClips()); return; }
+  if (!c || selection.length !== 1) return;
   if (ae && insp.contains(ae) && (ae.type === 'range' || ae.classList.contains('num'))) return;
   const tf = R.transformAt(c, T()), cur = { ...tf, volume: R.volumeAt(c, T()) };
   for (const k of ['scale', 'x', 'y', 'rot', 'opacity', 'volume']) insp.querySelectorAll(`[data-k="${k}"]`).forEach(i => { i.value = i.type === 'range' ? +P[k].v(cur[k]) : fmtV(k, cur[k]); });

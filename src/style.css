@@ -498,7 +498,13 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .lib-row .lib-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-row .lib-dur { color: #8a8c93; font-variant-numeric: tabular-nums; }
 .lib-row button { background: none; padding: 2px 4px; color: #cfcfd3; }
-.lib-row .lib-rm { font-size: 11px; color: #8a8c93; }
+.lib-favonly { flex: none; width: 26px; height: 26px; padding: 4px; background: none; border: 0; display: flex; align-items: center; justify-content: center; }
+.lib-favonly svg { width: 17px; height: 17px; fill: none; stroke: #8a8c93; stroke-width: 1.6; stroke-linejoin: round; }
+.lib-favonly.on svg { fill: var(--accent); stroke: var(--accent); }
+.lib-row .lib-fav { flex: none; width: 22px; height: 22px; padding: 3px; background: none; border: 0; display: flex; align-items: center; justify-content: center; }
+.lib-row .lib-fav svg { width: 16px; height: 16px; fill: none; stroke: #8a8c93; stroke-width: 1.6; stroke-linejoin: round; }
+.lib-row .lib-fav:hover svg { stroke: #c9c9cf; }
+.lib-row .lib-fav.on svg { fill: var(--accent); stroke: var(--accent); }   /* 즐겨찾기: 누르면 청록 별, 아니면 테두리만 */
 .lib-row.playing .lib-play { color: #22d3df; }
 .lib-view { min-height: 100%; position: relative; box-sizing: border-box; }
 .lib-view.drop { outline: 2px dashed #22d3df; outline-offset: -2px; border-radius: 6px; }
@@ -765,3 +771,4 @@ html.mac #scopeBar { position: static; transform: none; margin-right: 10px; }   
 * { scrollbar-width: none !important; }
 *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
 #tlAddTrack button { display: none !important; }   /* 「+ 줄 추가」 버튼 없앰 — 줄은 끌어 놓을 때 알아서 생김 (2026-12-19 사용자) */
+#tlAddTrack { background: transparent; }   /* 버튼 없앤 자리의 까만 띠도 없앰 (2026-12-19 사용자) */

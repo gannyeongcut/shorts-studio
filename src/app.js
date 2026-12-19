@@ -3448,7 +3448,7 @@ function applyScope() {
 function updateScopeBar() {
   const bar = $('#scopeBar'); if (!bar) return;
   const chain = root ? scopeChain() : null;
-  bar.classList.toggle('hidden', !(chain && chain.length));
+  bar.classList.toggle('hidden', !(chain && chain.length) || !!presetEdit);   // 사전 설정 수정 중엔 막대 없음 — 마우스 뒤로가기로 나가며 저장할지 물어봄 (2026-12-19 사용자)
   if (chain && chain.length) $('#scopeName').textContent = (presetEdit ? '사전 설정 수정: ' : '') + chain.map(c => c.name).join(' › ');
   let sv = $('#presetSave');
   if (!sv) { sv = document.createElement('button'); sv.id = 'presetSave'; sv.className = 'accent'; sv.textContent = '수정 저장'; sv.title = '고친 내용을 사전 설정에 저장하고 나가기'; sv.onclick = () => finishPresetEdit(true); bar.appendChild(sv); }
@@ -3530,7 +3530,7 @@ function editPreset(tp) {
   c.name = tp.name;
   presetEdit = { tp, before, undoLen, time0, compId: c.id };
   enterCompound(c); presetEdit.entered = snapshot(); updateScopeBar();
-  toast('고친 뒤 위의 「수정 저장」을 누르세요 · 뒤로 가면 저장할지 물어봐요', 3500);
+  toast('고친 뒤 마우스 뒤로가기(또는 Esc)로 나가면 저장할지 물어봐요', 3500);
 }
 function presetFromCompound(c, id, name) {   // 복합 클립 → 사전 설정 (캡컷 것과 같은 모양)
   const used = new Set(), walk = (cs) => cs.forEach(x => { if (x.mediaId) used.add(x.mediaId); if (x.clips) walk(x.clips); }); walk([c]);
@@ -3930,6 +3930,15 @@ function newMask(c, type) {
   else if (type === 'text') { m.w = 0.8; m.h = 0.8 * sq * 0.3; m.text = '텍스트'; }
   else if (type !== 'split') { m.w = 0.5; m.h = 0.5 * sq; }
   return m;
+}
+function fitMaskToScreen(c, m) {   // 직사각형 마스크를 화면(캔버스)에 보이는 영상 부분에 딱 맞게 — 클립이 돌아가 있으면 그대로
+  const tf = R.transformAt(c, T()), b = clipBox(c, tf); if (!b || Math.abs(Math.sin(tf.rot * Math.PI / 180)) > 0.0001) return;
+  const bw = Math.abs(b.w), bh = Math.abs(b.h); if (!bw || !bh) return;
+  const l = Math.max(0, b.cx - bw / 2), r = Math.min(project.width, b.cx + bw / 2), t = Math.max(0, b.cy - bh / 2), bt = Math.min(project.height, b.cy + bh / 2);
+  if (r <= l || bt <= t) return;
+  const ux = Math.cos(tf.rot * Math.PI / 180) < 0 ? -1 : 1, fx = c.flipX ? -1 : 1;
+  Object.assign(m, { x: fx * ux * ((l + r) / 2 - b.cx) * 2 / bw, y: -ux * ((t + bt) / 2 - b.cy) * 2 / bh, w: (r - l) / bw, h: (bt - t) / bh, rot: 0, link: false });
+  if (c.kfs) for (const f of ['pos', 'size', 'rot']) delete c.kfs[maskG(m, f)];
 }
 const activeMask = (c) => maskById(c, maskSel[c.id]) || (c.masks || [])[0] || null;
 function maskPaneHtml(c, KN) {
@@ -4362,7 +4371,8 @@ function bindInspector(c) {
   act('#iMaskAdd', () => { const m = newMask(c, 'rect'); c.masks = [...(c.masks || []), m]; maskSel[c.id] = m.id; delete c.maskOff; });
   act('[data-mkshape]', (el) => {
     const t = el.dataset.mkshape, am = activeMask(c);
-    if (!am) { const m = newMask(c, t); c.masks = [m]; maskSel[c.id] = m.id; delete c.maskOff; return; }
+    if (!am) { const m = newMask(c, t); if (t === 'rect') fitMaskToScreen(c, m); c.masks = [m]; maskSel[c.id] = m.id; delete c.maskOff; return; }
+    if (t === 'rect') { am.type = t; am.link = false; fitMaskToScreen(c, am); return; }   // 직사각형 누르면 화면에 맞춘 직사각형
     if (am.type === t) return;
     const was = am.type, d = newMask(c, t);
     am.type = t; am.link = d.link;

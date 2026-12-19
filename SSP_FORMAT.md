@@ -66,7 +66,8 @@
   fadeIn?: 초, fadeOut?: 초,
   sfx?: true,         // audio 만: 효과음으로 취급
   crop?: { l, r, t, b },                                  // video·image: 원본 비율 0~0.9
-  mask?: { type: 'split', x, y, rot, feather, invert }    // video·image·compound: 분할 마스크 }
+  mask?: { type: 'split', x, y, rot, feather, invert },   // video·image·compound: 분할 마스크
+  trans?: { type: 'flash'|'white'|'cross'|'blur', dur: 초, with?: '앞 컷 id' }   // video·image: 같은 줄에서 바로 앞에 붙은 컷과의 화면 전환(경계 한가운데, 컷 길이는 그대로). 뒤 컷에 적음. with 가 지금 앞 컷과 다르면 안 걸림, 없으면 앞 컷이 누구든 걸림. 강냉컷 전용(CapCut 내보내기는 무시) }
 ```
 
 ## text

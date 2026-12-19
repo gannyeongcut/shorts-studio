@@ -103,8 +103,10 @@ const innerDuration = (comp) => { let e = 0; for (const c of comp.clips || []) e
 function leafClips(project) {
   const out = [];
   const walk = (scope, off, ws, we, prefix, parents, topTrack, hidden, muted) => {
+    const prs = transPairs(scope).filter(p => TRANS[p.type].mix);
     for (const c of scope.clips) {
       let v = { ...c, start: c.start + off };
+      for (const p of prs) { if (p.b === c && v.start > ws - 1e-6) v._pre = p.half; if (p.a === c && v.start + v.dur < we + 1e-6) v._post = p.half; }   // 겹치는 전환: 컷 앞뒤로 이만큼 더 그림이 필요
       if (prefix) { v.id = prefix + c.id; v.track = topTrack; v = trimToWindow(v, ws, we); if (!v) continue; }
       const tr = prefix ? (scope.tracks || []).find(t => t.id === c.track) : null;
       const h = hidden || !!(tr && tr.hidden), m = muted || !!(tr && tr.muted);
@@ -128,7 +130,7 @@ function drawCompound(ctx, clip, tf, t, getSource, opts, W, H) {
   if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
   const c2 = cv.getContext('2d');
   c2.setTransform(1, 0, 0, 1, 0, 0); c2.clearRect(0, 0, pw, ph);
-  renderFrame(c2, { width: W, height: H, tracks: clip.tracks, clips: clip.clips }, t - clip.start + (clip.in || 0), getSource, { scale: k, transparent: true, prefix: key + '/' });
+  renderFrame(c2, { width: W, height: H, fps: opts.fps, tracks: clip.tracks, clips: clip.clips }, t - clip.start + (clip.in || 0), getSource, { scale: k, transparent: true, prefix: key + '/' });
   drawVisual(ctx, cv, W, H, clip, tf, W, H);
 }
 
@@ -690,6 +692,81 @@ function drawEffect(ctx, clip, lt, rect) {
   }
 }
 
+// ── 화면 전환 ──
+// 뒤 컷에 적음: clip.trans = { type, dur, with: 앞 컷 id }. 같은 줄에서 바로 붙은 앞 컷과의 경계 한가운데에 걸림.
+// 컷 길이·자리는 안 바뀜. 겹쳐 보이는 전환(mix)은 앞 컷의 마지막 장면과 뒤 컷의 첫 장면을 잡아 두고 겹침 — 잘라 낸 원본 장면이 끼어 보이지 않게.
+// with 가 지금 앞 컷과 다르면(컷을 지우거나 옮김) 쉬고, 다시 붙이면 살아남. with 가 없으면 앞 컷이 누구든 걸림.
+const TRANS = {
+  flash: { name: '화이트 플래시', dur: 0.4 },
+  white: { name: '화이트 디졸브', dur: 1 },
+  cross: { name: '크로스 디졸브', dur: 0.6, mix: true },
+  blur: { name: '블러 디졸브', dur: 0.8, mix: true }
+};
+const transClip = (c) => c.type === 'video' || c.type === 'image';
+function prevCut(scope, b) {   // 같은 줄에서 바로 앞에 붙은 영상·사진
+  if (!transClip(b)) return null;
+  let best = null, bd = 0.034;
+  for (const a of scope.clips) {
+    if (a === b || a.track !== b.track || !transClip(a) || a.start >= b.start) continue;
+    const d = Math.abs(a.start + a.dur - b.start); if (d <= bd) { bd = d; best = a; }
+  }
+  return best;
+}
+function transPairs(scope) {
+  const out = [];
+  for (const b of scope.clips) {
+    const x = b.trans; if (!x || !TRANS[x.type]) continue;
+    const a = prevCut(scope, b); if (!a || (x.with && x.with !== a.id)) continue;
+    const half = Math.min((+x.dur > 0 ? +x.dur : TRANS[x.type].dur) / 2, a.dur / 2, b.dur / 2);   // 짧은 컷이면 컷 반까지만 — 앞뒤 전환이 서로 안 겹침
+    out.push({ a, b, type: x.type, cut: b.start, half });
+  }
+  return out;
+}
+const smooth = (u) => { u = clamp01(u); return u * u * (3 - 2 * u); };
+// u = 경계에서 -1(시작) ~ 0(경계) ~ 1(끝) → 흰색 진하기
+function whiteAmount(type, u) {
+  if (type === 'flash') return u < 0 ? clamp01((u + 0.35) / 0.35) : Math.pow(clamp01(1 - u), 1.6);   // 확 번쩍하고 천천히 빠짐
+  return smooth(1 - Math.abs(u));
+}
+const transCvs = [];
+function transLayer(i, like) {
+  const cv = transCvs[i] || (transCvs[i] = document.createElement('canvas'));
+  if (cv.width !== like.width || cv.height !== like.height) { cv.width = like.width; cv.height = like.height; }
+  const g = cv.getContext('2d');
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.clearRect(0, 0, cv.width, cv.height);
+  return [cv, g];
+}
+function drawTransition(ctx, p, t, getSource, pre, k, W, H, fps) {
+  const u = Math.max(-1, Math.min(1, (t - p.cut) / p.half)), like = ctx.canvas;
+  const layer = (i, c, at, hold) => {   // 컷 하나를 빈 판에 그림 (그림 있는 곳만 채워짐 — 마스크·자르기·회전 그대로)
+    const s = getSource({ ...c, id: pre + c.id, _hold: hold }); if (!s) return null;
+    const [cv, g] = transLayer(i, like);
+    g.save(); g.setTransform(k, 0, 0, k, 0, 0); drawVisual(g, s.src, s.w, s.h, c, transformAt(c, at), W, H, s.sub); g.restore();
+    return cv;
+  };
+  const put = (cv) => { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(cv, 0, 0); ctx.restore(); };
+  if (!TRANS[p.type].mix) {
+    const before = t < p.cut - EDGE_EPS, cv = layer(0, before ? p.a : p.b, t); if (!cv) return;
+    const g = cv.getContext('2d'); g.globalCompositeOperation = 'source-atop'; g.globalAlpha = whiteAmount(p.type, u); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+    g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    put(cv); return;
+  }
+  const aEnd = p.a.start + p.a.dur - 1 / fps;
+  const A = layer(0, p.a, Math.min(t, Math.max(p.a.start, aEnd)), true), B = layer(1, p.b, Math.max(t, p.b.start));
+  if (!A || !B) { if (A || B) put(A || B); return; }   // 한쪽이 아직 안 열렸으면 있는 쪽만
+  const m = p.type === 'blur' ? smooth((u / 0.7 + 1) / 2) : (u + 1) / 2;
+  const [mix, g] = transLayer(2, like);
+  g.globalAlpha = 1 - m; g.drawImage(A, 0, 0); g.globalCompositeOperation = 'lighter'; g.globalAlpha = m; g.drawImage(B, 0, 0);   // 더하기로 섞어야 가운데서 어두워지지 않음
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  const px = p.type === 'blur' ? 30 * k * (W / 1080) * smooth(1 - Math.abs(u)) : 0;
+  if (px < 0.3) { put(mix); return; }
+  const [bl, h] = transLayer(3, like);
+  h.filter = `blur(${px.toFixed(2)}px)`; h.drawImage(mix, 0, 0); h.filter = 'none';
+  for (let i = 0; i < 5; i++) h.drawImage(bl, 0, 0);   // 흐려지며 옅어진 가장자리를 겹쳐 채움 — 화면 끝이 어두워지지 않게
+  h.globalCompositeOperation = 'destination-in'; h.drawImage(mix, 0, 0); h.globalCompositeOperation = 'source-over';
+  put(bl);
+}
+
 function renderFrame(ctx, project, t, getSource, opts = {}) {
   const W = project.width, H = project.height;
   ctx.save();
@@ -699,23 +776,25 @@ function renderFrame(ctx, project, t, getSource, opts = {}) {
   if (!opts.transparent) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); }
   const pre = opts.prefix || '';
   // 트랙 배열 앞쪽이 위에 그려짐 → 뒤에서부터 그림
-  const tracks = project.tracks;
+  const tracks = project.tracks, fps = project.fps || opts.fps || 30;
+  const trs = transPairs(project).filter(p => t >= p.cut - p.half - EDGE_EPS && t < p.cut + p.half - EDGE_EPS);
   for (let ti = tracks.length - 1; ti >= 0; ti--) {
     const tr = tracks[ti];
     if (tr.hidden) continue;
-    const clips = project.clips.filter(c => c.track === tr.id && isActive(c, t));
+    const clips = project.clips.filter(c => c.track === tr.id && isActive(c, t) && !trs.some(p => p.a === c || p.b === c));
     clips.sort((a, b) => a.start - b.start);
     for (const clip of clips) {
       if (clip.type === 'audio') continue;
       const tf = transformAt(clip, t);
       if (clip.type === 'effect') { drawEffect(ctx, clip, t - clip.start, effectRect(clip, project, t, pre ? (c) => getSource({ ...c, id: pre + c.id }) : getSource, W, H)); continue; }   // 아래 줄들을 다 그린 뒤라 그 그림에만 걸림
       if (clip.type === 'text') drawText(ctx, clip, tf, W, H, t - clip.start);
-      else if (clip.type === 'compound') drawCompound(ctx, clip, tf, t, getSource, opts, W, H);
+      else if (clip.type === 'compound') drawCompound(ctx, clip, tf, t, getSource, { ...opts, fps }, W, H);
       else {
         const s = getSource(pre ? { ...clip, id: pre + clip.id } : clip);
         if (s) drawVisual(ctx, s.src, s.w, s.h, clip, tf, W, H, s.sub);
       }
     }
+    for (const p of trs) if (p.b.track === tr.id) drawTransition(ctx, p, t, getSource, pre, k, W, H, fps);
   }
   if (opts.selection) opts.selection(ctx);
   ctx.restore();
@@ -740,4 +819,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

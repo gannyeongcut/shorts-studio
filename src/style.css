@@ -785,3 +785,4 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 /* 템플릿 순서 옮기기 표시 */
 .tpl-btn.drop-l .tpl-box { box-shadow: -4px 0 0 #4f8cff; }
 .tpl-btn.drop-r .tpl-box { box-shadow: 4px 0 0 #4f8cff; }
+.fx-box { position: relative; }

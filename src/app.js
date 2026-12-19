@@ -6446,7 +6446,9 @@ function addEffectClip(fx, at, trackId) {
 function loadMyEffects() {
   const f = path.join(PATHS.userData, 'my-effects.js');
   if (!fs.existsSync(f)) return;
-  try { delete require.cache[require.resolve(f)]; const fn = require(f); if (typeof fn === 'function') fn(R); }
+  // 이 파일에서 넣은 효과는 「내 전용」 표시 (2026-12-20 사용자) — 저장 값엔 안 들어감
+  const R2 = Object.assign(Object.create(R), { registerEffect: (key, spec) => R.registerEffect(key, Object.assign(spec, { mine: true })) });
+  try { delete require.cache[require.resolve(f)]; const fn = require(f); if (typeof fn === 'function') fn(R2); }
   catch (e) { console.warn(e); reportError('my-effects.js', e); setTimeout(() => toast('개인 효과 파일(my-effects.js)을 못 읽었어요: ' + (e.message || e), 6000), 1500); }
 }
 const hasEffects = () => Object.keys(R.EFFECTS).length > 0;
@@ -6456,9 +6458,10 @@ function renderEffects() {
   const box = $('#effectList'); if (!box) return; box.innerHTML = '';
   for (const [k, E] of Object.entries(R.EFFECTS)) {
     const b = document.createElement('button'); b.className = 'tpl-btn';
-    b.title = `${E.name} · ${E.dur}초 · 재생 위치를 가운데로 들어가요`;
-    b.innerHTML = `<div class="fx-box">${escapeHtml(E.name)}</div><div class="tn">${escapeHtml(E.name)} · ${E.dur}s</div>`;
-    dragToTimeline(b, (t, tid) => addEffectClip(k, t, tid), { kind: 'effect', type: 'effect', label: (E && E.name) || k, span: (t) => [Math.max(0, t - E.dur / 2), E.dur] });
+    const st = E.anchor === 'start';
+    b.title = `${E.name} · ${E.dur}초 · ${st ? '놓은 자리에서 시작해요' : '재생 위치를 가운데로 들어가요'}` + (E.mine ? ' — 내 전용(개인 파일 my-effects.js)' : '');
+    b.innerHTML = `<div class="fx-box">${escapeHtml(E.name)}${E.mine ? mineBadge : ''}</div><div class="tn">${escapeHtml(E.name)} · ${E.dur}s</div>`;
+    dragToTimeline(b, (t, tid) => addEffectClip(k, t, tid), { kind: 'effect', type: 'effect', label: (E && E.name) || k, span: (t) => [st ? t : Math.max(0, t - E.dur / 2), E.dur] });
     box.appendChild(b);
   }
 }

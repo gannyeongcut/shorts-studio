@@ -28,6 +28,11 @@ function kfInterp(list, lt, keys) {
   return pick(last);
 }
 // 예전 형식(kf: [{t,x,y,scale,rot}])을 새 형식으로
+// 예전 「글자 뒤 상자」(clip.box = { color, alpha, padX, padY }, 2026-12-19 뺌) → 배경 줄마다 모드. 상자 높이 = 글자 크기 + 위아래 여백이라 줄 높이 차만큼 padY 를 줄임
+function boxToBg(box, clip) {
+  const padY = (box.padY == null ? 0.12 : box.padY) - (clip.lineSpacing || 0) / 2;
+  return { color: box.color || '#000000', alpha: box.alpha == null ? 1 : box.alpha, padX: box.padX == null ? 0.22 : box.padX, padY, radius: 0, ox: 0, oy: 0, mode: 'lines' };
+}
 function migrateKf(clip) {
   if (Array.isArray(clip.kf)) {
     if (clip.kf.length && !clip.kfs) {
@@ -433,7 +438,7 @@ function drawTextOnce(ctx, clip, tf, W, H) {
       ctx.restore();
     }
   }
-  const bg = clip.bg;
+  const bg = clip.bg || (clip.box ? boxToBg(clip.box, clip) : null);   // 예전 「글자 뒤 상자」(clip.box)는 배경(줄마다)으로 그림
   if (bg && lines.length) {
     const padX = (bg.padX == null ? 0.14 : bg.padX) * px, padY = (bg.padY == null ? 0.14 : bg.padY) * px;
     const ox = (bg.ox || 0) * px, oy = -(bg.oy || 0) * px;   // Y 는 위가 +
@@ -450,20 +455,6 @@ function drawTextOnce(ctx, clip, tf, W, H) {
     ctx.beginPath();
     for (const b of rects) { const w = b.r - b.l + padX * 2, h = b.b - b.t + padY * 2; ctx.roundRect(b.l - padX + ox, b.t - padY + oy, w, h, Math.min(w, h) / 2 * rad); }
     ctx.fill();
-    ctx.restore();
-  }
-  // 글자 뒤 상자 (clip.box = { color, alpha, padX, padY } — 여백은 글자 크기 배수): 줄마다 그 줄 폭만큼 (랭킹 채널 자막 — 검은 상자 + 흰 글자)
-  if (clip.box) {
-    const bx = clip.box, padX = (bx.padX == null ? 0.22 : bx.padX) * px, padY = (bx.padY == null ? 0.12 : bx.padY) * px;
-    ctx.save();
-    ctx.fillStyle = bx.color || '#000000'; ctx.globalAlpha *= bx.alpha == null ? 1 : bx.alpha;
-    lines.forEach((line, li) => {
-      if (!line.text.trim()) return;
-      const ly = -blockH / 2 + lineH * (li + 0.5), lw = ctx.measureText(line.text).width;
-      const x0 = clip.align === 'left' ? -maxW / 2 : clip.align === 'right' ? maxW / 2 - lw : -lw / 2;
-      const bh = px + padY * 2;
-      ctx.fillRect(Math.round(x0 - padX), Math.round(ly - bh / 2), Math.round(lw + padX * 2), Math.round(bh));
-    });
     ctx.restore();
   }
   const sh = clip.shadow;
@@ -872,4 +863,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: clip.boxW ? Math.max(mw, w) : w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

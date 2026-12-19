@@ -897,7 +897,7 @@ const mineBadge = '<span class="an-mine">내 전용</span>';
 function loadTextPresetsExtra() {
   try { TEXT_PRESETS_EXTRA = JSON.parse(fs.readFileSync(path.join(ASSETS, 'presets', 'text-presets.json'), 'utf8')); } catch { TEXT_PRESETS_EXTRA = []; }
   // 내 자막 프리셋: userData/my-text-presets.json (저장소 밖 개인 파일, 내 템플릿 my-templates.json 과 짝)
-  try { const mine = JSON.parse(fs.readFileSync(path.join(PATHS.userData, 'my-text-presets.json'), 'utf8')); mine.forEach(t => t && typeof t === 'object' && MINE.add(t)); TEXT_PRESETS_EXTRA = TEXT_PRESETS_EXTRA.concat(mine); } catch { }
+  try { const mine = JSON.parse(fs.readFileSync(path.join(PATHS.userData, 'my-text-presets.json'), 'utf8')); mine.forEach(t => { if (t && typeof t === 'object') { migrateBox(t); MINE.add(t); } }); TEXT_PRESETS_EXTRA = TEXT_PRESETS_EXTRA.concat(mine); } catch { }
 }
 function presetSample(tp, cv) {
   // 실제 자막 그리기(render.js)로 미리보기 — 글꼴·테두리·그림자·두 가지 색이 그대로 보임
@@ -1975,6 +1975,7 @@ function kfTimes(c, groups) {
   return [...new Set(gs.flatMap(g => kfList(c, g).map(k => +k.t.toFixed(4))))].sort((a, b) => a - b);
 }
 // ── 마스크 (여러 개, 모양 7가지) — 그리기는 render.js, 키프레임 이름은 'm:<id>:<pos|size|rot|feather|round>' ──
+function migrateBox(c) { if (c && c.box) { if (!c.bg) c.bg = R.boxToBg(c.box, c); delete c.box; } }   // 예전 「글자 뒤 상자」 → 배경(줄마다)
 function migrateMask(c) {   // 예전 분할 마스크 하나(c.mask) → c.masks
   if (c.mask && !c.masks) { if (c.mask.type === 'split') c.masks = [{ ...R.MASK_DEF, id: 'm' + uid(), ...c.mask }]; }
   delete c.mask;
@@ -3393,7 +3394,7 @@ const ATTR_GROUPS = [
   { id: 'mask', name: '마스크', keys: ['masks', 'mask', 'maskOff'], types: ['video', 'image', 'compound'] },
   { id: 'crop', name: '자르기', keys: ['crop'], types: ['video', 'image'] },
   { id: 'bgblur', name: '배경 흐림 채우기', keys: ['bgBlur'], types: ['video', 'image'] },
-  { id: 'text', name: '글자 모양 (글꼴·색·테두리·그림자·간격·정렬)', keys: ['font', 'size', 'color', 'italic', 'bold', 'underline', 'letterSpacing', 'lineSpacing', 'maxWidth', 'align', 'stroke', 'shadow', 'bg', 'glow', 'box', 'tone2', 'special', 'fitWidth', 'noFit'], types: ['text'] },
+  { id: 'text', name: '글자 모양 (글꼴·색·테두리·그림자·간격·정렬)', keys: ['font', 'size', 'color', 'italic', 'bold', 'underline', 'letterSpacing', 'lineSpacing', 'maxWidth', 'align', 'stroke', 'shadow', 'bg', 'glow', 'tone2', 'special', 'fitWidth', 'noFit'], types: ['text'] },
   { id: 'anim', name: '애니메이션·글자 효과', keys: ['anim', 'fx', 'vfx'], types: ['text'] },
   { id: 'kfs', name: '키프레임', keys: ['kfs'], types: ['video', 'image', 'text', 'compound', 'audio'] },
   { id: 'audio', name: '음량·음소거·페이드', keys: ['volume', 'muted', 'fadeIn', 'fadeOut'], types: ['video', 'audio', 'compound'] }
@@ -3881,9 +3882,6 @@ const P = {
   scaleY: { min: 0.5, max: 2, step: 0.01, dec: 2, v: m => m, m: v => v },
   lineSpacing: { min: -0.3, max: 1, step: 0.01, dec: 2, v: m => m, m: v => v },
   strokeW: { min: 0, max: 0.3, step: 0.005, dec: 3, v: m => m, m: v => v },
-  boxPadX: { min: 0, max: 1, step: 0.01, dec: 2, v: m => m, m: v => v },
-  boxPadY: { min: 0, max: 0.6, step: 0.01, dec: 2, v: m => m, m: v => v },
-  boxAlpha: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
   st2W: { min: 0, max: 0.3, step: 0.005, dec: 3, v: m => m, m: v => v },
   st2Blur: { min: 0, max: 0.3, step: 0.005, dec: 3, v: m => m, m: v => v },
   ryAlpha: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
@@ -4261,7 +4259,6 @@ function renderInspectorInner() {
       sec('bg', '배경', c.bg ? `<div class="bgmodes"><button data-bgmode="block" class="${bgv(c, 'mode') !== 'lines' ? 'on' : ''}" title="글자 전체를 한 상자로"><span class="bgm-ico blk">ABC<br>AB</span></button><button data-bgmode="lines" class="${bgv(c, 'mode') === 'lines' ? 'on' : ''}" title="줄마다 글자 폭에 맞춰"><span class="bgm-ico">ABC<br><i>AB</i></span></button></div>
         <div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iBgC', bgv(c, 'color'))}</div></div>
         ${prop('불투명도', 'bgAlpha', bgv(c, 'alpha'))}${prop('둥근 직사각형', 'bgRadius', bgv(c, 'radius'))}${prop('높이', 'bgPadY', bgv(c, 'padY'))}${prop('너비', 'bgPadX', bgv(c, 'padX'))}${prop('Y-오프셋', 'bgOffY', bgv(c, 'oy'))}${prop('X-오프셋', 'bgOffX', bgv(c, 'ox'))}` : '', { check: !!c.bg }) +
-      sec('box', '글자 뒤 상자', c.box ? `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iBoxC', c.box.color || '#000000')}</div></div>${prop('불투명도', 'boxAlpha', c.box.alpha == null ? 1 : c.box.alpha)}${prop('옆 여백', 'boxPadX', c.box.padX == null ? 0.22 : c.box.padX)}${prop('위아래 여백', 'boxPadY', c.box.padY == null ? 0.12 : c.box.padY)}<div class="mini">줄마다 그 줄 폭만큼 상자를 깔아요. 여백은 글자 크기 배수.</div>` : '', { check: !!c.box }) +
       sec('tone2', '두 가지 색 (위·아래)', c.tone2 ? `<div class="prow inline"><div class="pl">다른 색</div><div class="pc">${colorBtn('iT2Color', c.tone2.color || '#ffffff')} <select id="iT2Side"><option value="bottom" ${c.tone2.side !== 'top' ? 'selected' : ''}>아래쪽에</option><option value="top" ${c.tone2.side === 'top' ? 'selected' : ''}>위쪽에</option></select></div></div>
         <div class="prow inline"><div class="pl">경계 위치</div><div class="pc"><input type="range" id="iT2Line" ${c.tone2.em ? 'min="-0.6" max="0.6" step="0.01"' : 'min="-0.06" max="0.06" step="0.002"'} value="${c.tone2.line || 0}"></div></div>
         <div class="prow inline"><div class="pl">흐림</div><div class="pc"><input type="range" id="iT2Feather" ${c.tone2.em ? 'min="0" max="3" step="0.05"' : 'min="0" max="0.5" step="0.01"'} value="${c.tone2.feather || 0}"></div></div>
@@ -4373,7 +4370,7 @@ function bindInspector(c) {
   let forced = [];
   const force = (...paths) => { if (multiCtx) forced.push(...paths); };
   const commit = (b) => { mirrorMulti(b, forced); forced = []; commitRoot(b); };
-  const kPath = (k) => k === 'strokeW' ? ['stroke', 'w'] : SUB_K[k] ? SUB_K[k] : k.startsWith('box') ? ['box'] : k.startsWith('bgBlur') ? ['bgBlur'] : k.startsWith('ef_') ? ['eff', k.slice(3)] : k.startsWith('crop') ? ['crop'] : k.startsWith('mask') ? null
+  const kPath = (k) => k === 'strokeW' ? ['stroke', 'w'] : SUB_K[k] ? SUB_K[k] : k.startsWith('bgBlur') ? ['bgBlur'] : k.startsWith('ef_') ? ['eff', k.slice(3)] : k.startsWith('crop') ? ['crop'] : k.startsWith('mask') ? null
     : GROUP_OF[k] ? (kfList(c, GROUP_OF[k]).length ? null : [k]) : [k];   // 키프레임이 있는 값은 클립마다 따로
   { const mv = document.querySelector('#iMoveAll'); if (mv) mv.onclick = () => { const on = localStorage.getItem('moveAllKf') !== '1'; localStorage.setItem('moveAllKf', on ? '1' : '0'); mv.querySelector('.ksw').classList.toggle('on', on); toast(on ? '끌면 위치 키프레임이 모두 함께 옮겨져요' : '끌면 재생 위치의 키프레임만 바뀌어요'); }; }
   let before = null;
@@ -4384,7 +4381,6 @@ function bindInspector(c) {
     if (GROUP_OF[k]) setProp(c, { [k]: mv });
     else if (k === 'strokeW') { if (c.stroke) c.stroke.w = mv; }
     else if (SUB_K[k]) { const [o, f] = SUB_K[k]; if (c[o]) c[o][f] = mv; }
-    else if (k.startsWith('box')) { if (c.box) c.box[{ boxPadX: 'padX', boxPadY: 'padY', boxAlpha: 'alpha' }[k]] = mv; }
     else if (k.startsWith('ef_')) { c.eff = c.eff || {}; c.eff[k.slice(3)] = +mv; }
     else if (k.startsWith('bgBlur')) { c.bgBlur = c.bgBlur || { amt: 0.5, dim: 0.15 }; c.bgBlur[k === 'bgBlurAmt' ? 'amt' : 'dim'] = clamp(mv, 0, 1); }
     else if (k.startsWith('crop')) { c.crop = c.crop || { l: 0, r: 0, t: 0, b: 0 }; const f = { cropL: 'l', cropR: 'r', cropT: 't', cropB: 'b' }[k], other = { l: 'r', r: 'l', t: 'b', b: 't' }[f]; c.crop[f] = clamp(mv, 0, 0.95 - (c.crop[other] || 0)); }
@@ -4470,7 +4466,6 @@ function bindInspector(c) {
     if (id === 'stroke2') c.stroke2 = cb.checked ? { ...SUB_DEF.stroke2 } : null;
     if (id === 'rays') c.rays = cb.checked ? { ...SUB_DEF.rays } : null;
     if (id === 'bg') c.bg = cb.checked ? { ...SUB_DEF.bg } : null;
-    if (id === 'box') { if (cb.checked) c.box = { color: '#000000', alpha: 1, padX: 0.22, padY: 0.12 }; else delete c.box; }
     if (id === 'bgblur') { if (cb.checked) c.bgBlur = { amt: 0.5, dim: 0.15 }; else delete c.bgBlur; }
     if (id === 'tone2') c.tone2 = cb.checked ? { color: '#0066c5', side: 'bottom', line: 0, feather: 1.2, em: true } : null;
     commit(b); renderInspector(); requestDraw();
@@ -4523,7 +4518,6 @@ function bindInspector(c) {
     q('#iFitW').onchange = (e) => { const b = snapshot(); if (e.target.checked) { c.fitWidth = 0.95; fitTextWidth(c); } else delete c.fitWidth; commit(b); renderInspector(); requestDraw(); };
     act('[data-al]', (el) => { c.align = el.dataset.al; force(['align']); });
     const sc = q('#iStrokeC'); if (sc) sc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.stroke.color || '#000000', { input: (col) => { c.stroke.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['stroke', 'color']); commit(b); renderInspector(); } } }); };
-    const bxc = q('#iBoxC'); if (bxc) bxc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.box.color || '#000000', { input: (col) => { c.box.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['box', 'color']); commit(b); renderInspector(); } } }); };
     const t2 = q('#iT2Color'); if (t2) t2.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.tone2.color || '#ffffff', { input: (col) => { c.tone2.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['tone2', 'color']); commit(b); renderInspector(); } } }); };
     for (const [sel, o] of [['#iBgC', 'bg'], ['#iShC', 'shadow'], ['#iGlC', 'glow'], ['#iSt2C', 'stroke2'], ['#iRyC', 'rays']]) {
       const el = q(sel); if (el) el.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, subv(c, o, 'color'), { input: (col) => { c[o].color = col; requestDraw(); }, done: (ch) => { if (ch) { force([o, 'color']); commit(b); renderInspector(); } } }); };
@@ -4689,7 +4683,7 @@ function serialize() {
 function deserialize(txt) {
   const p = JSON.parse(txt.replace(/^\uFEFF/, ""));
   try { moveThumbsOut(p); } catch { }
-  const walkMig = (cs) => (cs || []).forEach(c => { R.migrateKf(c); migrateMask(c); if (c.clips) walkMig(c.clips); });
+  const walkMig = (cs) => (cs || []).forEach(c => { R.migrateKf(c); migrateMask(c); migrateBox(c); if (c.clips) walkMig(c.clips); });
   walkMig(p.clips);
   if (!p.format) p.format = 'shorts-studio-ssp';
   if (!p.version || p.version < 2) p.version = 2;
@@ -5039,7 +5033,6 @@ function buildCapcutDraft(proj, base) {
         const pts = [...cuts].sort((a, b) => a - b);
         const fontPath = slash(fontFiles.get(c.font) || '');
         if (!fontPath) warn.add('PC에 없는 글꼴: ' + c.font);
-        if (c.box) warn.add('글자 뒤 상자 (CapCut 글자 「배경」으로 다시 해 주세요)');
         const baseStyle = (() => { try { return JSON.parse(e.mat.content).styles[0]; } catch { return {}; } })();
         const styles = [];
         for (let i = 0; i < pts.length - 1; i++) {

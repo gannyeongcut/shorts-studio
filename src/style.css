@@ -773,3 +773,6 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 #tlAddTrack button { display: none !important; }   /* 「+ 줄 추가」 버튼 없앰 — 줄은 끌어 놓을 때 알아서 생김 (2026-12-19 사용자) */
 #tlAddTrack { background: transparent; }   /* 버튼 없앤 자리의 까만 띠도 없앰 (2026-12-19 사용자) */
 
+/* 템플릿 폴더 카드 (2026-12-20) */
+.tpl-folder .tpl-box .ic { width: 34px; height: 34px; color: #9a9aa0; }
+.tpl-btn.drop .tpl-box { border-color: #4f8cff; background: #2f3a4f; }

@@ -1132,11 +1132,69 @@ async function importCapcutPresets() {
   toast(`캡컷 사전 설정 ${out.length}개를 가져왔어요` + (warns.length ? ` (못 옮긴 것 있음: ${warns.join(' / ')})` : ''), 8000);
   return { count: out.length, warns };
 }
+// 템플릿 폴더 (2026-12-20 사용자): 개인 파일 userData/preset-folders.json { folders:[{id,name}], map:{템플릿키: 폴더id} } — GitHub 안 올라감
+const tplKey = (tp) => tp.id || 'n:' + tp.name;
+let tplFolder = null;   // 지금 열린 폴더 (null = 전체)
+function loadTplFolders() { try { const d = JSON.parse(fs.readFileSync(path.join(PATHS.userData, 'preset-folders.json'), 'utf8')); return { folders: d.folders || [], map: d.map || {} }; } catch { return { folders: [], map: {} }; } }
+function saveTplFolders(d) { fs.writeFileSync(path.join(PATHS.userData, 'preset-folders.json'), JSON.stringify(d, null, 1)); }
+async function newTplFolder() {
+  const n = await prompt2('새 폴더 이름', '새 폴더'); if (!n) return;
+  const d = loadTplFolders(); d.folders.push({ id: 'pf' + uid(), name: n }); saveTplFolders(d); renderTemplates();
+}
+async function renameTplFolder(id) {
+  const d = loadTplFolders(), f = d.folders.find(x => x.id === id); if (!f) return;
+  const n = await prompt2('폴더 이름', f.name); if (!n) return;
+  f.name = n; saveTplFolders(d); renderTemplates();
+}
+async function deleteTplFolder(id) {
+  const d = loadTplFolders(), f = d.folders.find(x => x.id === id); if (!f) return;
+  const i = await choose2(`「${f.name}」 폴더를 지울까요?`, '안에 있던 템플릿은 지워지지 않고 밖으로 나와요.', ['폴더 지우기', '취소']); if (i !== 0) return;
+  d.folders = d.folders.filter(x => x.id !== id); for (const k of Object.keys(d.map)) if (d.map[k] === id) delete d.map[k];
+  saveTplFolders(d); if (tplFolder === id) tplFolder = null; renderTemplates();
+}
+function putTplInFolder(tp, id) {
+  const d = loadTplFolders(); if (id) d.map[tplKey(tp)] = id; else delete d.map[tplKey(tp)];
+  saveTplFolders(d); renderTemplates();
+  const f = d.folders.find(x => x.id === id);
+  toast(id ? `「${tp.name}」을(를) 「${f ? f.name : ''}」 폴더에 넣었어요` : `「${tp.name}」을(를) 폴더에서 뺐어요`, 2000);
+}
+// 폴더 카드·뒤로 카드: 템플릿 카드를 끌어다 놓으면 그 폴더로 (뒤로 카드 = 폴더에서 빼기)
+function tplDropTarget(el, folderId) {
+  const tpOf = () => { const d = DRAG_ADD[dragCur]; return d && d.info && d.info.tp; };
+  el.addEventListener('dragover', (e) => { if (!tpOf()) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; el.classList.add('drop'); });
+  el.addEventListener('dragleave', () => el.classList.remove('drop'));
+  el.addEventListener('drop', (e) => { el.classList.remove('drop'); const tp = tpOf(); if (!tp) return; e.preventDefault(); e.stopPropagation(); dragCur = -1; hideDropPh(); putTplInFolder(tp, folderId); });
+}
+function tplFolderCard(label, ic, onOpen) {
+  const b = document.createElement('button'); b.className = 'tpl-btn tpl-folder';
+  b.innerHTML = `<div class="tpl-box">${icon(ic)}</div><div class="tn"></div>`;
+  b.querySelector('.tn').textContent = label; b.onclick = onOpen;
+  return b;
+}
 function renderTemplates() {
   const box = $('#templateList'); box.innerHTML = '';
   const q = ($('#presetSearch').value || '').trim().toLowerCase();
+  const fd = loadTplFolders();
+  if (tplFolder && !fd.folders.some(f => f.id === tplFolder)) tplFolder = null;
+  const inFolder = (tp) => { const id = fd.map[tplKey(tp)]; return id && fd.folders.some(f => f.id === id) ? id : null; };
+  if (!q) {
+    if (tplFolder) {
+      const f = fd.folders.find(x => x.id === tplFolder);
+      const back = tplFolderCard('← ' + f.name, 'folder', () => { tplFolder = null; renderTemplates(); });
+      back.title = '눌러서 전체로 · 템플릿을 여기로 끌어다 놓으면 폴더에서 빼기'; tplDropTarget(back, null); box.appendChild(back);
+    } else {
+      for (const f of fd.folders) {
+        const n = TEMPLATES.filter(tp => inFolder(tp) === f.id).length;
+        const b = tplFolderCard(f.name, 'folder', () => { tplFolder = f.id; renderTemplates(); });
+        b.querySelector('.tpl-box').insertAdjacentHTML('beforeend', `<span class="dur">${n}개</span>`);
+        b.title = `${f.name} 폴더 · 누르면 열기 · 우클릭 = 이름 바꾸기·지우기 · 템플릿을 끌어다 놓으면 넣기`;
+        b.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); popMenu([['이름 바꾸기', '', true, () => renameTplFolder(f.id)], ['폴더 지우기…', '', true, () => deleteTplFolder(f.id)]], e.clientX, e.clientY); };
+        tplDropTarget(b, f.id); box.appendChild(b);
+      }
+    }
+  }
   TEMPLATES.forEach((tp, i) => {
-    if (q && !tp.name.toLowerCase().includes(q)) return;
+    if (q ? !tp.name.toLowerCase().includes(q) : inFolder(tp) !== tplFolder) return;
     const b = document.createElement('button'); b.className = 'tpl-btn';
     const tbox = document.createElement('div'); tbox.className = 'tpl-box';
     const cv = document.createElement('canvas'); cv.width = 108; cv.height = 192;
@@ -1148,17 +1206,28 @@ function renderTemplates() {
     const info = document.createElement('div'); info.className = 'tn'; info.textContent = tp.name;
     const Ls = tp.cc ? leaves(tp.clips) : tp.layers;
     b.title = `${tp.name} · ${nL}개 레이어 · ${Ls.filter(l => l.type === 'text').map(l => (l.text || '').split('\n')[0]).filter(s => s.trim()).slice(0, 2).join(' / ')}`;
-    if (MINE.has(tp)) b.title += ' — 내 전용(개인 파일 my-templates.json)';
+    if (MINE.has(tp)) b.title += ' — 내 전용(개인 파일)';
     b.appendChild(info);
-    if (tp.cc) {
-      b.title = (b.title ? b.title + ' — ' : '') + '더블클릭: 수정 · 우클릭: 삭제'; b.addEventListener('dblclick', (e) => { e.preventDefault(); editPreset(tp); });
-      b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); popMenu([['수정', '', true, () => editPreset(tp)], ['삭제…', '', true, () => deletePreset(tp)]], e.clientX, e.clientY); });
-    }
-    dragToTimeline(b, (t) => applyTemplate(tp, t), { kind: 'tpl', type: 'compound', label: tp.name, span: (t) => { const st = t < 0.3 ? 0 : t; return [st, tp.cc ? 3 : Math.max(1, (contentEnd() || 60) - st)]; } });
+    b.title += ' — 더블클릭: 내 타임라인 템플릿 갈아끼우기 · 우클릭: 메뉴';
+    b.addEventListener('dblclick', (e) => { e.preventDefault(); swapTemplate(tp); });
+    b.addEventListener('contextmenu', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const items = [['갈아끼우기', '', true, () => swapTemplate(tp)]];
+      if (tp.cc) items.push(['수정', '', true, () => editPreset(tp)]);
+      if (fd.folders.length) items.push(...fd.folders.filter(f => f.id !== inFolder(tp)).map(f => [`「${f.name}」 폴더로`, '', true, () => putTplInFolder(tp, f.id)]));
+      if (inFolder(tp)) items.push(['폴더에서 빼기', '', true, () => putTplInFolder(tp, null)]);
+      if (tp.cc) items.push(['삭제…', '', true, () => deletePreset(tp)]);
+      popMenu(items, e.clientX, e.clientY);
+    });
+    dragToTimeline(b, (t) => applyTemplate(tp, t), { kind: 'tpl', type: 'compound', label: tp.name, tp, span: (t) => { const st = t < 0.3 ? 0 : t; return [st, tp.cc ? 3 : Math.max(1, (contentEnd() || 60) - st)]; } });
+    b.onclick = null;
     box.appendChild(b);
     if (tp.cc) { if (tp.thumb) { cv.remove(); tbox.style.backgroundImage = `url('${fileUrl(tp.thumb)}')`; tbox.style.backgroundSize = 'contain'; tbox.style.backgroundPosition = 'center'; tbox.style.backgroundRepeat = 'no-repeat'; } }
     else drawTemplateThumb(cv, tp);
   });
+  if (!q && !tplFolder) {
+    const nb = tplFolderCard('새 폴더', 'plus', newTplFolder); nb.title = '템플릿 폴더 만들기'; box.appendChild(nb);
+  }
   // 「캡컷 사전 설정 가져오기」·「선택한 클립을 내 템플릿으로 저장」 버튼은 뺌 (2026-12-19 사용자) — 저장은 복합 클립 우클릭 → 사전 설정으로 저장
 }
 async function drawTemplateThumb(cv, tp) {
@@ -1184,11 +1253,11 @@ function loadImage(p) {
 function imageNow(p) { const pr = imageCache.get(p); if (pr && pr.value) return pr.value; if (!pr) loadImage(p); return null; }
 
 // 사전 설정 깔기: CapCut처럼 복합 클립 하나로 (안쪽에 레이어마다 트랙). 영상 길이에 자동으로 맞춤
-function applyTemplate(tp, at) {
-  if (tp.cc) return applyCcPreset(tp, at);
-  const start = at == null || at < 0.3 ? 0 : at;
+function applyTemplate(tp, at, swap) {
+  if (tp.cc) return applyCcPreset(tp, at, swap);
+  const start = swap ? swap.start : at == null || at < 0.3 ? 0 : at;
   const before = snapshot();
-  const len = Math.max(1, (contentEnd() || 60) - start);
+  const len = swap ? swap.dur : Math.max(1, (contentEnd() || 60) - start);
   const tracks = [], clips = [];
   tp.layers.forEach((L) => {
     const tr = { id: 'tr' + uid(), name: (L.label || (L.type === 'text' ? (L.text || '').split('\n')[0].slice(0, 8) : '레이어')).trim() || '글자' };
@@ -1207,17 +1276,18 @@ function applyTemplate(tp, at) {
     } else { ensureFont(c.font); if (!L.noFit && ((L.text || '').includes('\n') || (L.size || 0) >= 15)) c.fitWidth = 0.95; delete c.noFit; }
     clips.push(c);
   });
-  const tr = { id: 'tr' + uid(), name: '템플릿' };
-  project.tracks.unshift(tr);
-  const comp = { id: 'c' + uid(), type: 'compound', name: tp.name, tpl: true, autoFit: true, track: tr.id, start, dur: len, in: 0,
+  const comp = { id: 'c' + uid(), type: 'compound', name: tp.name, tpl: true, autoFit: true, start, dur: len, in: 0,
     x: 0, y: 0, scale: 1, rot: 0, opacity: 1, volume: 1, tracks, clips };
+  if (swap) { if (swap.autoFit === false) comp.autoFit = false; return finishSwap(comp, swap, before, tp); }
+  const tr = { id: 'tr' + uid(), name: '템플릿' };
+  project.tracks.unshift(tr); comp.track = tr.id;
   project.clips.push(comp);
   selection = [comp.id];
   commit(before); renderTimeline(); renderInspector(); requestDraw();
   toast(`「${tp.name}」을(를) 복합 클립 하나로 깔았어요. 영상 길이에 자동으로 맞춰져요. 글자는 두 번 눌러 안으로 들어가 바꾸세요.`, 5000);
 }
 // 캡컷 사전 설정: 캡컷처럼 복합 클립 하나로, 안쪽은 캡컷 시간·위치 그대로
-function applyCcPreset(tp, at) {
+function applyCcPreset(tp, at, swap) {
   const before = snapshot();
   const mid = new Map();
   for (const m of tp.media) {
@@ -1239,6 +1309,14 @@ function applyCcPreset(tp, at) {
   const one = tp.clips.length === 1 && tp.clips[0].type === 'compound' && !(tp.clips[0].in > 0) ? tp.clips[0] : null;
   const [tracks, clips] = one ? renew(one.tracks, one.clips) : renew(tp.tracks, tp.clips);
   const len = Math.max(0.1, ...clips.map(c => c.start + c.dur));
+  if (swap) {
+    // 갈아끼울 땐 원래 템플릿 길이에 맞춤: 처음부터 끝까지 덮던 레이어를 그 길이로 늘림
+    const want = swap.dur;
+    if (want > len) for (const c of clips) if (c.start < 1e-3 && c.start + c.dur >= len - 1e-3 && c.type !== 'compound') c.dur = want;
+    const comp = { id: 'c' + uid(), type: 'compound', name: tp.name, start: swap.start, dur: len, in: 0, x: 0, y: 0, scale: 1, rot: 0, opacity: 1, volume: 1, tracks, clips };
+    comp.dur = Math.min(want, R.innerDuration(comp));
+    return finishSwap(comp, swap, before, tp);
+  }
   const tr = { id: 'tr' + uid(), name: '사전 설정' };
   project.tracks.unshift(tr);
   const comp = { id: 'c' + uid(), type: 'compound', name: tp.name, track: tr.id, start: at ?? (time || 0), dur: len, in: 0, x: 0, y: 0, scale: 1, rot: 0, opacity: 1, volume: 1, tracks, clips };
@@ -1246,6 +1324,57 @@ function applyCcPreset(tp, at) {
   selection = [comp.id];
   commit(before); renderTimeline(); renderInspector(); requestDraw();
   toast(`「${tp.name}」을(를) 복합 클립 하나로 깔았어요. 두 번 눌러 안으로 들어가 바꾸세요.`, 4000);
+}
+// ── 템플릿 갈아끼우기 (사전 설정 카드 더블클릭, 2026-12-20 사용자) ──
+// 타임라인(맨 바깥)에 깔린 템플릿을 고른 템플릿으로 바꿈. 자리·길이·줄은 그대로, 제목·작품명 같은 글자는 새 템플릿의 같은 이름 칸으로 옮김
+function currentTemplateClip() {
+  const total = R.projectDuration(root);
+  const sel = selClips().find(c => isTemplateClip(c, total));
+  if (sel && root.clips.includes(sel)) return sel;
+  const cands = root.clips.filter(c => isTemplateClip(c, total));
+  return cands.find(c => c.tpl) || cands.sort((a, b) => b.dur - a.dur)[0] || null;
+}
+function swapTemplate(tp) {
+  if (presetEdit) { toast('사전 설정 수정 중에는 갈아끼울 수 없어요'); return; }
+  if (scopePath.length) { toast('복합 클립 안에서 나와서 바꿔 주세요'); return; }
+  const old = currentTemplateClip();
+  if (!old) return applyTemplate(tp, 0);   // 깔린 템플릿이 없으면 0초부터 새로 깖
+  if ((trackById(old.track) || {}).locked) { toast('템플릿 줄이 잠겨 있어요'); return; }
+  applyTemplate(tp, old.start, old);
+}
+// 복합 클립 안쪽 글자 칸 목록: [{ clip, name(그 글자가 놓인 줄 이름) }]
+function textSlots(comp) {
+  const out = [];
+  const walk = (node) => {
+    for (const c of node.clips || []) {
+      if (c.type === 'compound') walk(c);
+      else if (c.type === 'text') { const t = (node.tracks || []).find(x => x.id === c.track); out.push({ clip: c, name: ((t && t.name) || '').trim() }); }
+    }
+  };
+  walk(comp);
+  return out;
+}
+// 옛 템플릿 글자 → 새 템플릿 같은 이름 칸. 이름이 양쪽에 하나씩만 있을 때만 옮김(헷갈리는 칸은 안 건드림)
+// 「제목 윗줄」+「제목 아랫줄」 ↔ 「제목 2줄」은 두 줄로 합치고 나눔
+function carryTemplateTexts(oldC, newC) {
+  const once = (slots) => { const m = new Map(), dup = new Set(); for (const s of slots) { if (!s.name) continue; if (m.has(s.name)) dup.add(s.name); else m.set(s.name, s); } dup.forEach(n => m.delete(n)); return m; };
+  const A = once(textSlots(oldC)), B = once(textSlots(newC));
+  const txt = new Map([...A].map(([n, s]) => [n, s.clip.text || '']));
+  if (txt.has('제목 2줄') && !txt.has('제목 윗줄') && !txt.has('제목 아랫줄')) { const [a, ...b] = txt.get('제목 2줄').split('\n'); txt.set('제목 윗줄', a); txt.set('제목 아랫줄', b.join('\n')); }
+  if (!txt.has('제목 2줄') && (txt.has('제목 윗줄') || txt.has('제목 아랫줄'))) txt.set('제목 2줄', [txt.get('제목 윗줄'), txt.get('제목 아랫줄')].filter(x => x != null).join('\n'));
+  const moved = [], used = new Set();
+  for (const [n, s] of B) if (txt.has(n)) { s.clip.text = txt.get(n); moved.push(n); used.add(n); if (n === '제목 2줄') { used.add('제목 윗줄'); used.add('제목 아랫줄'); } if (n === '제목 윗줄' || n === '제목 아랫줄') used.add('제목 2줄'); }
+  const lost = [...A.keys()].filter(n => !used.has(n) && /제목|출처|작품/.test(n));
+  return { moved, lost };
+}
+function finishSwap(comp, old, before, tp) {
+  comp.track = old.track;
+  const i = project.clips.indexOf(old);
+  project.clips.splice(i, 1, comp);
+  const { moved, lost } = carryTemplateTexts(old, comp);
+  selection = [comp.id];
+  commit(before); renderTimeline(); renderInspector(); requestDraw();
+  toast(`템플릿을 「${tp.name}」(으)로 갈아끼웠어요` + (moved.length ? ` · 옮긴 글자: ${moved.join(', ')}` : '') + (lost.length ? ` · 새 템플릿에 칸이 없어 빠진 것: ${lost.join(', ')}` : '') + ' (Ctrl+Z로 되돌리기)', 5000);
 }
 // 템플릿을 뺀 나머지가 끝나는 시각
 function pruneEmptyTracks(scope) {

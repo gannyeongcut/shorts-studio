@@ -3,7 +3,7 @@
   --accent: #22d3df; --accent-dk: #0f3d41; --danger: #ff5a6a;
   --video: #1c6b70; --video-hd: #155357; --audio: #26558f; --textclip: #b8503d; --image: #1c6b70;
   --left-w: 32%; --right-w: 31%; --tl-h: 38vh;
-  font-family: "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;   /* 캡컷(맥)처럼 시스템 글꼴: 영문·숫자 SF, 한글 Apple SD Gothic Neo */
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-size: 12px; overflow: hidden; user-select: none; }
@@ -36,7 +36,8 @@ kbd { font: inherit; color: var(--dim); margin-left: auto; padding-left: 16px; }
 body { display: grid; grid-template-rows: 34px minmax(0,1fr) 5px var(--tl-h); grid-template-columns: minmax(0,1fr); padding: 0 4px 4px; }
 .panel { background: var(--panel); border-radius: 6px; min-width: 0; min-height: 0; overflow: hidden; }
 #topbar { display: flex; align-items: center; gap: 6px; padding: 0 4px; min-width: 0; }
-.proj-name { color: #cfcfd3; font-size: 12px; }
+.proj-name { color: #cfcfd3; font-size: 12px; user-select: text; cursor: text; }
+.proj-name .dirty { user-select: none; }
 .menu-wrap { position: relative; }
 .pop { position: absolute; z-index: 40; background: #2a2a2d; border: 1px solid #3a3a3e; border-radius: 6px; padding: 4px; min-width: 210px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
 #menuPop { top: 30px; left: 0; }
@@ -122,9 +123,6 @@ body { display: grid; grid-template-rows: 34px minmax(0,1fr) 5px var(--tl-h); gr
 .rate { cursor: pointer; }
 .rate:hover { border-color: #7a7a80; }
 .rate.on { color: #7fb6ff; }
-.badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; }
-.badge.ok { background: var(--accent-dk); color: var(--accent); }
-.badge.bad { background: #4a1d24; color: #ff8a96; }
 
 /* ── 오른쪽 속성 ── */
 #right { display: flex; flex-direction: column; }
@@ -160,7 +158,7 @@ body { display: grid; grid-template-rows: 34px minmax(0,1fr) 5px var(--tl-h); gr
 .sw { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #3a3a3e; cursor: pointer; }
 .sw:hover { border-color: #fff; }
 .swatches input[type=color] { width: 26px; height: 24px; padding: 0; border: none; background: none; }
-textarea.txt { width: 100%; height: 76px; resize: vertical; font-size: 14px; background: var(--panel2); border-color: transparent; }
+textarea.txt { width: 100%; height: 76px; resize: vertical; font-size: 13px; background: var(--panel2); border-color: transparent; }
 .kf-btn { padding: 2px 6px; font-size: 11px; background: none; color: #bdbdc2; }
 .kf-btn.on { color: var(--accent); }
 .row-btns { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
@@ -255,12 +253,14 @@ textarea.txt { width: 100%; height: 76px; resize: vertical; font-size: 14px; bac
 .seg button.on { background: #38383c; color: #fff; }
 .sec { border-bottom: 1px solid var(--line); padding: 12px 0 6px; }
 .sh { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
-.sh .st { font-weight: 700; cursor: pointer; }
-.sh .caret { transform: rotate(180deg); opacity: .7; cursor: pointer; }
+/* 캡컷처럼: 제목 보통 굵기, 작은 채운 삼각형(펼침 ▲ / 접힘 ▼), 체크 칸은 어두운 회색 네모 → 켜면 청록 + 흰 체크 */
+.sh .st { font-weight: 400; cursor: pointer; }
+.sh .caret { width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-bottom: 5px solid #a0a0a6; margin: 0 2px; cursor: pointer; }
 .sec.shut .sh { margin-bottom: 4px; }
-.sec.shut .caret { transform: none; }
+.sec.shut .caret { transform: rotate(180deg); }
 .sec.shut .sb { display: none; }
-.ck input { accent-color: var(--accent); width: 14px; height: 14px; margin: 0; vertical-align: middle; }
+.ck input { appearance: none; -webkit-appearance: none; width: 14px; height: 14px; margin: 0; vertical-align: middle; border-radius: 3px; background: #4a4a4f; cursor: pointer; }
+.ck input:checked { background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3.5 7.2l2.3 2.3 4.7-4.9' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat; }
 .rst { background: none; padding: 0 4px; color: #bdbdc2; font-size: 14px; }
 .rst:hover { background: none; color: #fff; }
 .prow { margin-bottom: 12px; }
@@ -417,7 +417,11 @@ input[type=range]:hover::-webkit-slider-thumb { background: #e9fdff; }
 
 /* 2차 맞춤 (캡컷 캡처 픽셀 실측): 줄 사이 4px, 영상 머리 14px·아래 소리 띠 9px, 복합 클립 아래 청록 띠 */
 .trow { border-bottom: 4px solid #262626; }
-.clip { top: 1px; bottom: 1px; }
+/* 3차 (2026-12-19 실측): 캡컷 글자 클립 22px + 줄 사이 4px. 위아래 1px 띄움과 어두운 안쪽 선을 빼서 줄 틈이 4px 만 보이게 */
+.clip { top: 0; bottom: 0; box-shadow: none; }
+/* 나란히 붙은 클립 사이 캡컷처럼 가는 틈: 좌우 1px 투명 테두리 (배경은 안쪽만 칠함) → 맞닿으면 2px 틈 */
+.clip { border-left: 1px solid transparent !important; border-right: 1px solid transparent !important; background-clip: padding-box !important; }   /* .clip.text 등의 background 줄임말이 clip 을 되돌려서 !important */
+.clip.sel { border-left-color: #fff !important; border-right-color: #fff !important; }
 .clip.text { border-radius: 4px; }
 .clip.video .bar, .clip.image .bar, .clip.compound .bar { line-height: 13px; padding: 0 5px; font-size: 10px; }
 .clip .lane { top: 14px; height: calc(100% - 14px); }
@@ -494,7 +498,13 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .lib-row .lib-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-row .lib-dur { color: #8a8c93; font-variant-numeric: tabular-nums; }
 .lib-row button { background: none; padding: 2px 4px; color: #cfcfd3; }
-.lib-row .lib-rm { font-size: 11px; color: #8a8c93; }
+.lib-favonly { flex: none; width: 26px; height: 26px; padding: 4px; background: none; border: 0; display: flex; align-items: center; justify-content: center; }
+.lib-favonly svg { width: 17px; height: 17px; fill: none; stroke: #8a8c93; stroke-width: 1.6; stroke-linejoin: round; }
+.lib-favonly.on svg { fill: var(--accent); stroke: var(--accent); }
+.lib-row .lib-fav { flex: none; width: 22px; height: 22px; padding: 3px; background: none; border: 0; display: flex; align-items: center; justify-content: center; }
+.lib-row .lib-fav svg { width: 16px; height: 16px; fill: none; stroke: #8a8c93; stroke-width: 1.6; stroke-linejoin: round; }
+.lib-row .lib-fav:hover svg { stroke: #c9c9cf; }
+.lib-row .lib-fav.on svg { fill: var(--accent); stroke: var(--accent); }   /* 즐겨찾기: 누르면 청록 별, 아니면 테두리만 */
 .lib-row.playing .lib-play { color: #22d3df; }
 .lib-view { min-height: 100%; position: relative; box-sizing: border-box; }
 .lib-view.drop { outline: 2px dashed #22d3df; outline-offset: -2px; border-radius: 6px; }
@@ -698,7 +708,67 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 #inspector .fontpick.mixed span { color: #8a8a90; font-style: italic; }
 #inspector textarea.mixed { color: #8a8a90; font-style: italic; resize: none; }
 /* 클립 끌기: 놓일 자리 = 점선 자리 표시, 마우스엔 떠다니는 복사본 */
-.clip.ph { background: rgba(255,255,255,.06) !important; box-shadow: none !important; outline: 1.5px dashed rgba(255,255,255,.55); outline-offset: -1.5px; }
-.clip.ph > * { visibility: hidden; }
+.clip.ph { opacity: .4; box-shadow: none !important; }   /* 놓일 자리: 점선 칸 말고 클립 자체를 흐리게 (2026-12-19 사용자) */
 .clip.floating { position: absolute; z-index: 9; pointer-events: none; opacity: .85; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
 
+/* 배경 모양 고르기 (캡컷 「배경」 위 두 칸) */
+.bgmodes { display: flex; gap: 12px; margin: 2px 0 14px; }
+.bgmodes button { width: 60px; height: 60px; padding: 0; justify-content: center; background: var(--panel2); border: 1.5px solid transparent; border-radius: 8px; }
+.bgmodes button.on { border-color: var(--accent); }
+.bgm-ico { font-size: 10px; line-height: 1.15; text-align: left; color: #fff; padding: 3px 4px; border-radius: 4px; background: #555; }
+.bgm-ico i { font-style: normal; }
+.bgmodes button:not(:first-child) .bgm-ico { background: linear-gradient(#555, #555) 0 0 / 100% 52% no-repeat, linear-gradient(#555, #555) 0 100% / 62% 52% no-repeat; padding: 3px 4px; }
+.sec.off .sh .caret { display: none; }
+
+/* 타임라인 음량 선 (캡컷처럼): 소리 칸(.volz)에 마우스를 올렸을 때만 흰 선. 영상은 아래 소리 띠 9px, 오디오는 클립 전체 */
+.clip .volz { position: absolute; left: 0; right: 0; top: 2px; bottom: 1px; z-index: 3; pointer-events: none; }
+.clip .volz.v { top: auto; height: 9px; bottom: 0; pointer-events: auto; }
+.clip .vol { position: absolute; left: 0; right: 0; height: 7px; margin-top: -3px; cursor: ns-resize; pointer-events: auto; }
+.clip .vol::before { content: ''; position: absolute; left: 0; right: 0; top: 3px; height: 1px; background: #fff; opacity: 0; }
+.clip.audio:hover .volz .vol::before, .clip .volz.v:hover .vol::before, .clip .volz.drag .vol::before { opacity: 1; }
+.clip .vol:hover::after, .clip .volz.drag .vol::after { content: attr(data-db); position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); font-size: 10px; line-height: 13px; padding: 0 4px; border-radius: 3px; background: rgba(0,0,0,.75); color: #fff; pointer-events: none; }
+
+/* 홈 정렬 고르기 (최근 수정 · 최근 생성) */
+.hsort { display: inline-flex; gap: 2px; margin-left: 12px; vertical-align: middle; background: #2a2a2e; border-radius: 6px; padding: 2px; }
+.hsort button { background: none; border: none; color: #a0a0a6; font-size: 12px; font-weight: 400; padding: 3px 10px; border-radius: 4px; cursor: pointer; }
+.hsort button.on { background: #3d3d42; color: #fff; }
+
+/* 맥: 위 막대 없앰 (2026-12-19) */
+html.mac #topbar { display: none; }
+html.mac body { grid-template-rows: minmax(0,1fr) 5px var(--tl-h); padding-top: 4px; }
+html.mac #right { position: relative; }
+html.mac #right > #btnExport { position: absolute; top: 5px; right: 8px; z-index: 5; height: 28px; }
+.drop-ph { pointer-events: none; z-index: 6; }
+.drop-ph.newrow { position: absolute; bottom: auto !important; }   /* 새 줄: #tlInner 안, 맨 위 줄 위 빈 곳 */
+.drag-card { position: fixed; z-index: 9999; pointer-events: none; opacity: .75; margin: 0; }   /* 끄는 카드 그림 (타임라인 안에선 숨김) */
+html.mac .phead { display: none; }   /* 플레이어 머리줄 없앰 — 그만큼 미리보기 크게 (이름은 창 제목에, 2026-12-19) */
+#view-media { position: relative; }
+.media-marquee { position: absolute; z-index: 20; pointer-events: none; border: 1px solid #4fd1e0; background: rgba(79,209,224,.12); border-radius: 2px; }
+.media-item.sel .thumb { outline: 2px solid #4fd1e0; outline-offset: -2px; }   /* 고른 미디어 */
+html.mac #center { overflow: visible; position: relative; z-index: 4; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+html.mac #center > #transport { position: absolute; left: 0; right: 0; top: 100%; background: var(--panel); border-radius: 0 0 6px 6px; padding: 0 16px 1px; box-sizing: border-box;
+  }
+html.mac #tlTools { height: 30px; }   /* 재생 줄 위아래 여백 줄임 — 줄인 만큼 미리보기 크게 (2026-12-19) */
+/* 맥: 칸 사이 틈 전부 같게 — 위·아래·양옆·칸 사이·재생 줄 둘레 모두 5px (2026-12-19 사용자) */
+html.mac #workspace { grid-template-columns: minmax(200px, var(--left-w)) 5px minmax(560px,1fr) 5px minmax(200px, var(--right-w)); }   /* 가운데 최소 560px (app.js CENTER_MIN) */
+html.mac #transport .tc { white-space: nowrap; }
+html.mac body { padding: 5px; grid-template-rows: minmax(0,1fr) 5px calc(var(--tl-h) - 18px); }   /* 도구 줄 18px 줄인 만큼 위 칸 키움 */
+/* 맥: 타임라인 칸을 실제로 ㄷ 모양으로 잘라 냄 (clip-path, app.js fitTransport) */
+#notchLine { display: none; position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 50; }
+html.mac .hsplit:hover, html.mac .hsplit.drag { background: none; }
+html.mac .hsplit:hover + #notchLine, html.mac .hsplit.drag + #notchLine, html.mac .hsplit.hov + #notchLine { display: block; }
+.notch-grab { display: none; position: fixed; z-index: 51; cursor: row-resize; }
+html.mac .notch-grab { display: block; }
+html.mac #stageWrap { padding-bottom: 0; }
+.sel-text { user-select: text; cursor: text; }
+.sn-grp { cursor: pointer; }
+.sn-grp:hover { color: #fff; }
+.sn-grp .ic { transition: transform .15s; }
+.sn-grp.shut .ic { transform: rotate(-90deg); }
+.subnav .sn-hide { display: none !important; }
+html.mac #scopeBar { position: static; transform: none; margin-right: 10px; }   /* 맥: 가운데는 재생 줄이 덮어서 오른쪽 도구 앞으로 */
+/* 스크롤바 전부 안 보이게 — 스크롤(휠·트랙패드)은 그대로 (2026-12-19 사용자) */
+* { scrollbar-width: none !important; }
+*::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
+#tlAddTrack button { display: none !important; }   /* 「+ 줄 추가」 버튼 없앰 — 줄은 끌어 놓을 때 알아서 생김 (2026-12-19 사용자) */
+#tlAddTrack { background: transparent; }   /* 버튼 없앤 자리의 까만 띠도 없앰 (2026-12-19 사용자) */

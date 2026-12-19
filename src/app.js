@@ -155,6 +155,7 @@ function applyLinkage(beforeJson) {
 function commit(before) {
   try { applyLinkage(before); } catch (e) { console.warn(e); }
   try { fitTemplates(); } catch (e) { console.warn(e); }
+  try { autoPruneTracks(); } catch (e) { console.warn(e); }
   undoStack.push(before || JSON.stringify(root));
   if (undoStack.length > 200) undoStack.shift();
   redoStack.length = 0;
@@ -1023,6 +1024,14 @@ function pruneEmptyTracks(scope) {
   const before = scope.tracks.length;
   scope.tracks = scope.tracks.filter(t => t.main || scope.clips.some(c => c.track === t.id));
   return before - scope.tracks.length;
+}
+// 손볼 때마다 빈 줄 지우기 — 메인 줄과, 「줄 추가」로 막 만들어 아직 한 번도 안 쓴 줄(fresh)은 남김
+function autoPruneTracks() {
+  const scope = project;
+  scope.tracks = scope.tracks.filter(t => {
+    if (scope.clips.some(c => c.track === t.id)) { delete t.fresh; return true; }
+    return t.main || t.fresh;
+  });
 }
 function contentEnd(exclude) {
   let e = 0;
@@ -2107,6 +2116,7 @@ function startClipDrag(e, c, mode) {
   const rowsTop0 = tlRows.getBoundingClientRect().top;
   const sameRow = mode === 'move' && moving.every(m => m.track === c.track);
   let insAt = null;
+  let multi = null;   // 여러 줄 끌기: { d(줄 수), shifting, from(원래 줄 번호) }
   let changed = false;
   const snap = (t) => {
     if (!snapOn) return [t, null];
@@ -2164,6 +2174,18 @@ function startClipDrag(e, c, mode) {
           for (const m of moving) m.track = tr2.locked ? orig.get(m.id).track : tr2.id;   // 잠긴 줄로는 안 들어감
         }
         showInsBar(insAt == null ? null : (insAt < rowRects.length ? rowRects[insAt].top : last.bottom) - rowsTop0);
+      } else if (rowRects.length) {   // 여러 줄에 걸쳐 고른 클립: 줄 간격 그대로 같이 위·아래로 (새 줄 만들기는 없음, 묶여 따라온 소리는 줄 그대로)
+        const vy = ev.clientY + (tlScroll.scrollTop - st0);
+        const tIdx = (id) => project.tracks.findIndex(t => t.id === id);
+        let idx = rowRects.findIndex(r => vy < r.bottom); if (idx < 0) idx = rowRects.length - 1;
+        const sel = new Set(selection);
+        const shifting = moving.filter(m => sel.has(m.id));
+        const from = shifting.map(m => tIdx(orig.get(m.id).track));
+        let d = Math.abs(vy - y0) < 6 ? 0 : idx - tIdx(orig.get(c.id).track);
+        d = clamp(d, -Math.min(...from), project.tracks.length - 1 - Math.max(...from));
+        const ok = shifting.every((m, i) => { const t = project.tracks[from[i] + d]; return t && !t.locked; });
+        shifting.forEach((m, i) => { m.track = ok ? project.tracks[from[i] + d].id : orig.get(m.id).track; });
+        multi = ok && d ? { d, shifting, from } : null;
       }
     } else if (mode === 'sl' || mode === 'sr') {
       // 속도 손잡이: 원본 구간(dur×speed)은 그대로 두고 길이에 맞춰 속도를 바꿈
@@ -2254,6 +2276,18 @@ function startClipDrag(e, c, mode) {
       const nt = { id: 'tr' + uid(), name: c.type === 'audio' ? '오디오' : c.type === 'text' ? '글자' : '영상' };
       project.tracks.splice(insAt, 0, nt);
       for (const m of moving) m.track = nt.id;
+    }
+    if (mode === 'move' && changed && multi) {   // 여러 줄 끌기로 간 줄에 다른 클립이 있으면: 그 줄 위(올릴 때)·아래(내릴 때)에 새 줄을 만들어 블록째 끼움
+      const { d, shifting, from } = multi, mv = new Set(moving);
+      const hit = shifting.some(m => project.clips.some(x => !mv.has(x) && x.track === m.track && x.start < m.start + m.dur - 1e-6 && m.start < x.start + x.dur - 1e-6));
+      if (hit) {
+        const rows = [...new Set(from)].sort((a, b) => a - b);
+        const srcIds = rows.map(i => project.tracks[i].id);
+        const at = d < 0 ? Math.max(0, rows[0] + d) : Math.min(project.tracks.length, rows[rows.length - 1] + d + 1);
+        const nts = srcIds.map(id => { const t0 = trackById(id); return { id: 'tr' + uid(), name: t0 ? t0.name : '글자' }; });
+        project.tracks.splice(at, 0, ...nts);
+        shifting.forEach((m, i) => { m.track = nts[rows.indexOf(from[i])].id; });
+      }
     }
     if (!changed) { if (mode === 'move' && !e.shiftKey && !modKey(e)) { selection = [c.id]; renderTimeline(); renderInspector(); } return; }
     if (mode === 'r' && isSfxClip(c) && c.dur < orig.get(c.id).dur - 1e-3 && !c.fadeOut) c.fadeOut = +Math.min(0.2, c.dur / 2).toFixed(3);   // 효과음 꼬리는 뚝 자르지 않고 0.2초 페이드
@@ -2492,7 +2526,10 @@ function applyWheelZoom() {
   // 가장 축소에 닿거나 끝(영상+20초)까지 한 화면에 다 들어오면, 어디를 보고 있었든 0초를 왼쪽 끝에 붙임 (캡컷처럼).
   // 그 뒤 다시 키울 땐 이 화면에서 마우스 아래 시각을 기준으로
   if (pps <= zmin() * (1 + 1e-6) || (dur + 20) * pps <= tlScroll.clientWidth) { tlScroll.scrollLeft = 0; wheelZoom.t = wheelZoom.x / pps; }
-  else tlScroll.scrollLeft = wheelZoom.t * pps - wheelZoom.x;
+  else {   // 마우스 기준으로 키우되, 영상 끝 오른쪽에 빈 공간이 생기면 끝을 화면 오른쪽에 붙임 (그만큼 왼쪽으로 벌어짐)
+    const endX = R.projectDuration(project) * pps + 40;
+    tlScroll.scrollLeft = clamp(wheelZoom.t * pps - wheelZoom.x, 0, Math.max(0, endX - tlScroll.clientWidth));
+  }
   renderRuler(dur); renderTimelineFast(); updatePlayheadUI();
   if (wheelZoom.steps) { wheelZoom.raf = requestAnimationFrame(applyWheelZoom); return; }
   clearTimeout(wheelZoom.done);
@@ -2938,7 +2975,7 @@ const ATTR_GROUPS = [
   { id: 'opacity', name: '투명도', keys: ['opacity'], types: ['video', 'image', 'text', 'compound'] },
   { id: 'mask', name: '마스크', keys: ['masks', 'mask', 'maskOff'], types: ['video', 'image', 'compound'] },
   { id: 'crop', name: '자르기', keys: ['crop'], types: ['video', 'image'] },
-  { id: 'text', name: '글자 모양 (글꼴·색·테두리·그림자·간격·정렬)', keys: ['font', 'size', 'color', 'italic', 'bold', 'underline', 'letterSpacing', 'lineSpacing', 'maxWidth', 'align', 'stroke', 'shadow', 'tone2', 'special', 'fitWidth', 'noFit'], types: ['text'] },
+  { id: 'text', name: '글자 모양 (글꼴·색·테두리·그림자·간격·정렬)', keys: ['font', 'size', 'color', 'italic', 'bold', 'underline', 'letterSpacing', 'lineSpacing', 'maxWidth', 'align', 'stroke', 'shadow', 'bg', 'tone2', 'special', 'fitWidth', 'noFit'], types: ['text'] },
   { id: 'anim', name: '애니메이션·글자 효과', keys: ['anim', 'fx', 'vfx'], types: ['text'] },
   { id: 'kfs', name: '키프레임', keys: ['kfs'], types: ['video', 'image', 'text', 'compound', 'audio'] },
   { id: 'audio', name: '음량·음소거·페이드', keys: ['volume', 'muted', 'fadeIn', 'fadeOut'], types: ['video', 'audio', 'compound'] }
@@ -3635,6 +3672,11 @@ function renderInspector() {
         <label class="chkrow"><input type="checkbox" id="iFitW" ${c.fitWidth ? 'checked' : ''}> 제목 폭 맞추기 — 가장 긴 줄이 화면 폭 95%가 되게 글자 크기 자동</label>`) +
       sec('stroke', '테두리', c.stroke ? `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iStrokeC', c.stroke.color || '#000000')}</div></div>${prop('굵기', 'strokeW', c.stroke.w)}` : '', { check: !!c.stroke }) +
       sec('shadow', '그림자', '', { check: !!c.shadow }) +
+      sec('bg', '배경 상자', c.bg ? `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iBgC', c.bg.color || '#000000')}</div></div>
+        <div class="prow inline"><div class="pl">불투명도</div><div class="pc"><input type="range" id="iBgAlpha" min="0" max="1" step="0.01" value="${c.bg.alpha == null ? 1 : c.bg.alpha}"></div></div>
+        <div class="prow inline"><div class="pl">가로 여백</div><div class="pc"><input type="range" id="iBgPadX" min="0" max="1.5" step="0.01" value="${c.bg.padX == null ? 0.3 : c.bg.padX}"></div></div>
+        <div class="prow inline"><div class="pl">세로 여백</div><div class="pc"><input type="range" id="iBgPadY" min="0" max="1" step="0.01" value="${c.bg.padY == null ? 0.15 : c.bg.padY}"></div></div>
+        <div class="prow inline"><div class="pl">둥글기</div><div class="pc"><input type="range" id="iBgRadius" min="0" max="1" step="0.01" value="${c.bg.radius == null ? 0.35 : c.bg.radius}"></div></div>` : '', { check: !!c.bg }) +
       sec('tone2', '두 가지 색 (위·아래)', c.tone2 ? `<div class="prow inline"><div class="pl">다른 색</div><div class="pc">${colorBtn('iT2Color', c.tone2.color || '#ffffff')} <select id="iT2Side"><option value="bottom" ${c.tone2.side !== 'top' ? 'selected' : ''}>아래쪽에</option><option value="top" ${c.tone2.side === 'top' ? 'selected' : ''}>위쪽에</option></select></div></div>
         <div class="prow inline"><div class="pl">경계 위치</div><div class="pc"><input type="range" id="iT2Line" ${c.tone2.em ? 'min="-0.6" max="0.6" step="0.01"' : 'min="-0.06" max="0.06" step="0.002"'} value="${c.tone2.line || 0}"></div></div>
         <div class="prow inline"><div class="pl">흐림</div><div class="pc"><input type="range" id="iT2Feather" ${c.tone2.em ? 'min="0" max="3" step="0.05"' : 'min="0" max="0.5" step="0.01"'} value="${c.tone2.feather || 0}"></div></div>
@@ -3833,6 +3875,7 @@ function bindInspector(c) {
     const b = snapshot(), id = cb.dataset.check;
     if (id === 'stroke') c.stroke = cb.checked ? { color: '#000000', w: 0.06 } : null;
     if (id === 'shadow') c.shadow = cb.checked ? { color: '#000000', alpha: 0.9, dist: 5, blur: 0.047, angle: -45 } : null;
+    if (id === 'bg') c.bg = cb.checked ? { color: '#000000', alpha: 1, padX: 0.3, padY: 0.15, radius: 0.35 } : null;
     if (id === 'tone2') c.tone2 = cb.checked ? { color: '#0066c5', side: 'bottom', line: 0, feather: 1.2, em: true } : null;
     commit(b); renderInspector(); requestDraw();
   });
@@ -3885,6 +3928,12 @@ function bindInspector(c) {
     act('[data-al]', (el) => { c.align = el.dataset.al; force(['align']); });
     const sc = q('#iStrokeC'); if (sc) sc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.stroke.color || '#000000', { input: (col) => { c.stroke.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['stroke', 'color']); commit(b); renderInspector(); } } }); };
     const t2 = q('#iT2Color'); if (t2) t2.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.tone2.color || '#ffffff', { input: (col) => { c.tone2.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['tone2', 'color']); commit(b); renderInspector(); } } }); };
+    const bgc = q('#iBgC'); if (bgc) bgc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.bg.color || '#000000', { input: (col) => { c.bg.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['bg', 'color']); commit(b); renderInspector(); } } }); };
+    for (const [sel, key] of [['#iBgAlpha', 'alpha'], ['#iBgPadX', 'padX'], ['#iBgPadY', 'padY'], ['#iBgRadius', 'radius']]) {
+      const el = q(sel); if (!el) continue; let b0 = null;
+      el.addEventListener('input', () => { if (!b0) b0 = snapshot(); c.bg[key] = +el.value; requestDraw(); });
+      el.addEventListener('change', () => { if (!b0) b0 = snapshot(); c.bg[key] = +el.value; force(['bg', key]); commit(b0); b0 = null; requestDraw(); });
+    }
     for (const [sel, key, num] of [['#iT2Side', 'side', false], ['#iT2Line', 'line', true], ['#iT2Feather', 'feather', true]]) {
       const el = q(sel); if (!el) continue; let b0 = null;
       el.addEventListener('input', () => { if (!b0) b0 = snapshot(); c.tone2[key] = num ? +el.value : el.value; requestDraw(); });
@@ -5429,7 +5478,7 @@ $('#tCompound').onclick = makeCompound; $('#tScene').onclick = () => sceneSplit(
 $('#tSplit').onclick = splitAt; $('#tMerge').onclick = mergeClips; $('#tDelete').onclick = deleteSel;
 $('#tDetach').onclick = () => { const cs = selClips(); if (cs.length && !cs.some(c => c.type === 'video' && !c.noAudio) && canReattach(cs)) reattachAudio(); else detachAudio(false); }; $('#tSlowAudio').onclick = () => detachAudio(true);
 $('#tFit').onclick = () => fitSel('cover'); $('#tKey').onclick = () => toggleKeyframe(); $('#tMatch').onclick = matchLength;
-$('#tAddTrack').onclick = () => { const b = snapshot(); project.tracks.unshift({ id: 'tr' + uid(), name: '트랙 ' + (project.tracks.length + 1) }); commit(b); renderTimeline(); };
+$('#tAddTrack').onclick = () => { const b = snapshot(); project.tracks.unshift({ id: 'tr' + uid(), name: '트랙 ' + (project.tracks.length + 1), fresh: true }); commit(b); renderTimeline(); };
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('.tab-body').forEach(x => x.classList.toggle('hidden', x.id !== 'tab-' + b.dataset.tab));
@@ -5541,7 +5590,7 @@ function renderEffects() {
 function addTrack(kind) {
   const b = snapshot(), trs = project.tracks;
   const name = kind === 'audio' ? '오디오' : kind === 'text' ? '글자' : kind === 'effect' ? '효과' : '영상';
-  const nt = { id: 'tr' + uid(), name };
+  const nt = { id: 'tr' + uid(), name, fresh: true };
   if (kind === 'effect') nt.effect = true;
   let at;
   if (kind === 'audio') at = trs.length;

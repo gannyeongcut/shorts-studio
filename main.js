@@ -1,5 +1,6 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, screen, nativeTheme } = require('electron');
+nativeTheme.themeSource = 'dark';   // 맥 제목 표시줄을 앱 화면처럼 어둡게 (시스템이 라이트 모드여도)
 const path = require('path');
 const fs = require('fs');
 

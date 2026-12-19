@@ -212,6 +212,7 @@ function applyOp(op, out) {
       if (op.track != null) { const t = findTrack(op.track); if (!t) throw new Error('없는 트랙: ' + op.track); c.track = t.id; }
       if (op.text != null) { const nt = String(op.text); if (c.type === 'text') c.spans = adjustSpans(c.spans || [], c.text || '', nt); c.text = nt; if (c.fitWidth) fitTextWidth(c); }   // 부분 색 범위를 글자에 맞춰 옮기고, 제목 폭 맞추기면 크기 다시
       for (const f of ['color', 'size', 'font', 'opacity', 'rot']) if (op[f] != null) c[f] = op[f];
+      for (const f of ['stroke', 'shadow', 'bg']) if (op[f] !== undefined && c.type === 'text') { if (op[f] === null) c[f] = null; else c[f] = Object.assign({}, c[f] || {}, op[f]); }   // 글자 테두리·그림자·배경 상자 (null = 빼기, 객체 = 그 값만 바꾸기)
       if (op.anim !== undefined && c.type === 'text') {   // 글자 애니메이션 (null = 빼기, in/out 에 null = 그쪽만 빼기)
         if (op.anim === null) delete c.anim;
         else {

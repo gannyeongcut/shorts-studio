@@ -62,9 +62,8 @@ function renderLib(kind) {
   for (const it of items) {
     const row = document.createElement('div'); row.className = 'lib-row'; row.draggable = true;
     row.title = '끌어서 타임라인에 놓기 · ▶ 미리 듣기 · 이름 두 번 누르면 바꾸기';
-    row.innerHTML = `<button class="lib-play" title="미리 듣기">${icon('play')}</button><span class="lib-name">${escapeHtml(it.name)}</span><span class="lib-dur">${fmt(it.dur || 0, false)}</span><button class="lib-add" title="재생 위치에 넣기">${icon('plus')}</button><button class="lib-rm" title="보관함에서 빼기">빼기</button>`;
+    row.innerHTML = `<button class="lib-play" title="미리 듣기">${icon('play')}</button><span class="lib-name">${escapeHtml(it.name)}</span><span class="lib-dur">${fmt(it.dur || 0, false)}</span><button class="lib-rm" title="보관함에서 빼기">빼기</button>`;
     row.querySelector('.lib-play').onclick = (e) => { e.stopPropagation(); toggleLibPreview(kind, it, row); };
-    row.querySelector('.lib-add').onclick = (e) => { e.stopPropagation(); libToTimeline(kind, it); };
     row.querySelector('.lib-name').ondblclick = async () => { const n = await prompt2('이름 바꾸기', it.name); if (!n) return; const d = loadLib(); const x = d[kind].find(y => y.file === it.file); if (x) { x.name = n; saveLib(d); renderLib(kind); } };
     row.querySelector('.lib-rm').onclick = async (e) => {
       e.stopPropagation();
@@ -77,21 +76,15 @@ function renderLib(kind) {
       if (!usedSomewhere) { try { await ipcRenderer.invoke('trash', libPath(kind, it)); } catch { } }
       renderLib(kind);
     };
-    row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/lib', JSON.stringify({ kind, file: it.file })); e.dataTransfer.effectAllowed = 'copy'; });
+    // 끌어 놓기는 미디어 칸과 똑같이 (흐린 자리 표시·자석·맞는 줄 찾기) — 놓을 때 프로젝트 미디어로 가져옴 (2026-12-19 사용자)
+    row.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('text/media', 'lib:' + kind + ':' + it.file); e.dataTransfer.effectAllowed = 'copy';
+      dragMediaItem = { id: 'lib:' + kind + ':' + it.file, type: 'audio', duration: it.dur || 3, name: it.name, _lib: { kind, it } }; dragMediaList = []; noDragImage(e);
+    });
+    row.addEventListener('dragend', () => { dragMediaItem = null; dragMediaList = []; hideDropPh(); });
     box.appendChild(row);
   }
 }
-// 타임라인에 놓기 — app.js 의 트랙 줄 drop 이 'text/lib' 도 받게
-document.querySelector('#tlRows').addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/lib')) e.preventDefault(); }, true);
-document.querySelector('#tlRows').addEventListener('drop', (e) => {
-  const raw = e.dataTransfer.getData('text/lib'); if (!raw) return;
-  e.preventDefault(); e.stopPropagation();
-  const { kind, file } = JSON.parse(raw), it = loadLib()[kind].find(x => x.file === file); if (!it) return;
-  const rowEl = e.target.closest('.trow'), tr = rowEl && project.tracks.find(t => t.id === rowEl.dataset.track);
-  const t = Math.max(0, (e.clientX - tlRows.getBoundingClientRect().left) / pps);
-  const isAudio = tr && project.clips.filter(c => c.track === tr.id).every(c => c.type === 'audio') && (project.clips.some(c => c.track === tr.id) || /오디오|나레이션|효과음|BGM|aud/i.test(tr.id + tr.name));
-  libToTimeline(kind, it, isAudio ? tr.id : null, t);
-}, true);
 for (const kind of Object.keys(LIB_KINDS)) {
   $('#libAdd-' + kind).onclick = async () => addToLib(kind, await ipcRenderer.invoke('open-files', { title: LIB_KINDS[kind].label + ' 보관함에 넣기', properties: ['openFile', 'multiSelections'], filters: [{ name: '소리', extensions: ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus', 'mp4', 'mov', 'mkv', 'webm'] }] }));
   $('#libSearch-' + kind).addEventListener('input', () => renderLib(kind));

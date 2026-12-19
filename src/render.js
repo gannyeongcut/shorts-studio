@@ -293,8 +293,8 @@ function drawText(ctx, clip, tf, W, H, lt) {
         if (on) {   // 빨강·하늘색으로 갈라진 그림자 두 장
           const sep = 0.012 + hash01(frame + 7) * 0.02;
           ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha *= 0.85;
-          drawTextOnce(ctx, Object.assign({}, clip, { color: '#ff1040', spans: [], stroke: null, shadow: null, tone2: null, bg: null, glow: null }), { ...t, x: t.x - sep }, W, H);
-          drawTextOnce(ctx, Object.assign({}, clip, { color: '#00e8ff', spans: [], stroke: null, shadow: null, tone2: null, bg: null, glow: null }), { ...t, x: t.x + sep }, W, H);
+          drawTextOnce(ctx, Object.assign({}, clip, { color: '#ff1040', spans: [], stroke: null, stroke2: null, rays: null, shadow: null, tone2: null, bg: null, glow: null }), { ...t, x: t.x - sep }, W, H);
+          drawTextOnce(ctx, Object.assign({}, clip, { color: '#00e8ff', spans: [], stroke: null, stroke2: null, rays: null, shadow: null, tone2: null, bg: null, glow: null }), { ...t, x: t.x + sep }, W, H);
           ctx.restore();
         }
       }
@@ -303,7 +303,7 @@ function drawText(ctx, clip, tf, W, H, lt) {
     for (const v of fx) if (v.type === 'flash') {   // 환하게 번쩍: 흰 빛을 덧칠하고 번지게, 점점 약해짐
       const a = Math.max(0, 1 - v.k) * (v.amount || 0.9);
       ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha *= a;
-      drawTextOnce(ctx, Object.assign({}, clip, { color: '#ffffff', spans: [], stroke: null, tone2: null, bg: null, glow: null, shadow: { color: '#ffffff', alpha: 1, dist: 0, blur: 0.35, angle: 0 } }), t, W, H);
+      drawTextOnce(ctx, Object.assign({}, clip, { color: '#ffffff', spans: [], stroke: null, stroke2: null, rays: null, tone2: null, bg: null, glow: null, shadow: { color: '#ffffff', alpha: 1, dist: 0, blur: 0.35, angle: 0 } }), t, W, H);
       ctx.restore();
     }
     return;
@@ -336,6 +336,40 @@ function drawTextBody(ctx, clip, tf, W, H) {
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(cv, 0, 0); ctx.restore();
   toneCanvases.push(cv);
 }
+const raysCache = new Map();
+function raysCanvas(w, h, color, angle, density, glow) {
+  const key = [w, h, color, angle, density, glow].join('|');
+  if (raysCache.has(key)) return raysCache.get(key);
+  if (raysCache.size > 40) raysCache.clear();
+  const cv = (typeof OffscreenCanvas !== 'undefined') ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const g = cv.getContext('2d');
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  g.save(); g.translate(w / 2, h / 2); g.rotate(angle * Math.PI / 180);
+  const n = Math.round(w * h / 260 * density), diag = Math.hypot(w, h);
+  for (let i = 0; i < n; i++) {
+    const x = (rnd() - 0.5) * diag, y = (rnd() - 0.5) * diag, len = h * (0.25 + rnd() * 0.7);
+    g.globalAlpha = 0.12 + rnd() * 0.5; g.strokeStyle = color; g.lineWidth = Math.max(0.5, h / 700) * (0.6 + rnd() * 1.6);
+    g.beginPath(); g.moveTo(x, y - len / 2); g.lineTo(x, y + len / 2); g.stroke();
+  }
+  g.restore(); g.globalAlpha = 1;
+  // 가운데 진하고 바깥으로 사라지는 타원
+  g.globalCompositeOperation = 'destination-in';
+  g.save(); g.scale(1, h / w);
+  let rg = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+  rg.addColorStop(0, 'rgba(0,0,0,1)'); rg.addColorStop(0.5, 'rgba(0,0,0,0.8)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = rg; g.fillRect(0, 0, w, w); g.restore();
+  // 빛 번짐 (빗살 뒤)
+  if (glow > 0) {
+    g.globalCompositeOperation = 'destination-over';
+    g.save(); g.scale(1, h / w);
+    rg = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w * 0.42);
+    const m = /^#?([0-9a-f]{6})$/i.exec(color), c = m ? [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16)).join(',') : '255,255,255';
+    rg.addColorStop(0, `rgba(${c},${glow})`); rg.addColorStop(1, `rgba(${c},0)`);
+    g.fillStyle = rg; g.fillRect(0, 0, w, w); g.restore();
+  }
+  raysCache.set(key, cv);
+  return cv;
+}
 function drawTextOnce(ctx, clip, tf, W, H) {
   const text = clip.text == null ? '' : String(clip.text);
   const px = fontPxOf(clip, W) * tf.scale;
@@ -356,6 +390,8 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   const lineH = px * (1 + (clip.lineSpacing || 0));
   const blockH = lineH * lines.length;
   const strokeW = clip.stroke && clip.stroke.w > 0 ? clip.stroke.w * px * STROKE_K : 0;
+  // 바깥 테두리(clip.stroke2 = { color, w }) — 첫 테두리 바깥에 한 겹 더 (w 는 첫 테두리 바깥으로 더 나가는 두께)
+  const stroke2W = clip.stroke2 && clip.stroke2.w > 0 ? strokeW + clip.stroke2.w * px * STROKE_K * 2 : 0;
   // 애니메이션: 글자마다 그림 (글자 자리는 다 쳤을 때와 같게 — 가운데 정렬이 흔들리지 않음)
   let A = null;
   if (clip._an) {
@@ -385,6 +421,18 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   };
   // 배경(clip.bg = { color, alpha, padX, padY, radius, ox, oy, mode }) — 여백·오프셋은 글자 크기 배수, radius 0~1(1=알약)
   // mode 'block' = 글자 전체를 한 상자, 'lines' = 줄마다 글자 폭에 맞춘 상자(겹친 곳은 한 번만 칠해 진해지지 않음). 그림자 안 받음
+  // 빗살 빛(clip.rays = { color, alpha, w, h, angle, density, glow }) — 글자 뒤에 만화식 빗살 + 가운데 빛 번짐. w·h 는 글자 덩어리 폭·높이 배수
+  const ry = clip.rays;
+  if (ry && lines.length && (ry.alpha == null || ry.alpha > 0)) {
+    const tw = Math.max(...lines.map(l => ctx.measureText(l.text).width), px);
+    const rw = Math.round(tw * (ry.w || 1.6)), rh = Math.round(blockH * (ry.h || 3.4));
+    if (rw > 4 && rh > 4) {
+      ctx.save();
+      ctx.globalAlpha *= ry.alpha == null ? 1 : ry.alpha;
+      ctx.drawImage(raysCanvas(rw, rh, ry.color || '#ffffff', ry.angle == null ? -22 : ry.angle, ry.density == null ? 1 : ry.density, ry.glow == null ? 0.45 : ry.glow), -rw / 2, -rh / 2);
+      ctx.restore();
+    }
+  }
   const bg = clip.bg;
   if (bg && lines.length) {
     const padX = (bg.padX == null ? 0.14 : bg.padX) * px, padY = (bg.padY == null ? 0.14 : bg.padY) * px;
@@ -409,14 +457,18 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   const gl = clip.glow && (clip.glow.strength || 0) > 0 ? clip.glow : null;
   const passes = [];
   if (gl) passes.push('glow');
+  if (stroke2W) passes.push('stroke2');
   if (strokeW) passes.push('stroke');
   passes.push('fill');
   const sp = gl ? 1 : 0;   // 그림자는 글로우 다음 첫 단계(테두리가 있으면 테두리, 없으면 글자)에
   const gRep = gl ? Math.max(1, Math.min(6, Math.round(1 + gl.strength / 20))) : 0;
-  const fillRuns = (line, gp) => gp ? [{ color: gl.color || '#ffffff', text: line.text }] : colorRuns(line, clip.spans, clip.color || '#ffffff');
+  // clip.grad = { top, bottom } — 글자 위→아래 그라데이션 (CapCut 채우기 그라데이션, 각도 90). 부분 색(spans)이 없는 글자에만
+  const gradFill = clip.grad ? (() => { const g = ctx.createLinearGradient(0, -px * 0.5, 0, px * 0.5); g.addColorStop(0, clip.grad.top || '#ffffff'); g.addColorStop(1, clip.grad.bottom || '#ffffff'); return g; })() : null;
+  const fillRuns = (line, gp) => gp ? [{ color: gl.color || '#ffffff', text: line.text }]
+    : colorRuns(line, clip.spans, clip.color || '#ffffff').map(r => gradFill && r.color === (clip.color || '#ffffff') ? { ...r, color: gradFill } : r);
   // 그림자를 여러 번 겹쳐 빛 번짐을 진하게 (clip.shadow.repeat, 기본 1) — 첫 단계(테두리가 있으면 테두리, 없으면 글자)에만
   const rep = sh && sh.repeat > 1 ? Math.min(6, Math.round(sh.repeat)) : 1;
-  passes.forEach((pass, pi) => { const gp = pass === 'glow'; for (let ri = 0; ri < (gp ? gRep : pi === sp && rep > 1 ? rep + 1 : 1); ri++)   // 겹친 뒤 마지막 한 번은 그림자 없이(겹친 빛이 글자 위를 물들이지 않게)
+  passes.forEach((pass, pi) => { const isS = pass === 'stroke' || pass === 'stroke2', sCol = pass === 'stroke2' ? (clip.stroke2.color || '#808080') : (clip.stroke && clip.stroke.color) || '#000000', sW = pass === 'stroke2' ? stroke2W : strokeW; const gp = pass === 'glow'; for (let ri = 0; ri < (gp ? gRep : pi === sp && rep > 1 ? rep + 1 : 1); ri++)   // 겹친 뒤 마지막 한 번은 그림자 없이(겹친 빛이 글자 위를 물들이지 않게)
     lines.forEach((line, li) => {
       const ly = -blockH / 2 + lineH * (li + 0.5);
       const lw = ctx.measureText(line.text).width;
@@ -439,22 +491,22 @@ function drawTextOnce(ctx, clip, tf, W, H) {
       if (A) {   // 애니메이션: 글자마다
         const pw = A.pw[li], lim = A.reveal == null ? line.text.length : Math.max(0, Math.min(line.text.length, A.reveal - line.s));
         const isCur = A.cursor && A.curLine === li;
-        if (pass === 'stroke') { ctx.strokeStyle = clip.stroke.color || '#000000'; ctx.lineWidth = strokeW; }
+        if (isS) { ctx.strokeStyle = sCol; ctx.lineWidth = sW; }
         let i = 0;
-        const runs = pass === 'stroke' ? [{ color: null, text: line.text }] : fillRuns(line, gp);
+        const runs = isS ? [{ color: null, text: line.text }] : fillRuns(line, gp);
         for (const run of runs) {
-          if (pass !== 'stroke') { ctx.fillStyle = run.color; if (clip.bold > 0) { ctx.strokeStyle = run.color; ctx.lineWidth = clip.bold * px * STROKE_K * 2; } }
+          if (!isS) { ctx.fillStyle = run.color; if (clip.bold > 0) { ctx.strokeStyle = run.color; ctx.lineWidth = clip.bold * px * STROKE_K * 2; } }
           for (const ch of run.text) {
             if (i < lim && !/\s/.test(ch)) {
-              if (pass !== 'stroke' && clip.bold > 0) drawCh(ch, x0 + pw[i], pw[i + 1] - pw[i], line.s + i, true);
-              drawCh(ch, x0 + pw[i], pw[i + 1] - pw[i], line.s + i, pass === 'stroke');
+              if (!isS && clip.bold > 0) drawCh(ch, x0 + pw[i], pw[i + 1] - pw[i], line.s + i, true);
+              drawCh(ch, x0 + pw[i], pw[i + 1] - pw[i], line.s + i, isS);
             }
             i++;
           }
         }
         if (isCur) {   // 커서: 글자와 같은 글꼴·색·테두리
           const cx = x0 + pw[A.curIdx];
-          if (pass === 'stroke') ctx.strokeText(A.cursor, cx, 0);
+          if (isS) ctx.strokeText(A.cursor, cx, 0);
           else { ctx.fillStyle = clip.color || '#ffffff'; if (clip.bold > 0) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = clip.bold * px * STROKE_K * 2; ctx.strokeText(A.cursor, cx, 0); } ctx.fillText(A.cursor, cx, 0); }
         }
         if (pass === 'fill' && clip.underline && lim > 0) {
@@ -462,9 +514,10 @@ function drawTextOnce(ctx, clip, tf, W, H) {
           ctx.fillStyle = ul.color || clip.color || '#ffffff';
           ctx.fillRect(x0, uy - uw / 2, pw[lim], uw);
         }
-      } else if (pass === 'stroke') {
-        ctx.strokeStyle = clip.stroke.color || '#000000';
-        ctx.lineWidth = strokeW;
+      } else if (isS) {
+        ctx.strokeStyle = sCol;
+        ctx.lineWidth = sW;
+        if (pass === 'stroke2' && clip.stroke2.blur > 0) ctx.filter = `blur(${clip.stroke2.blur * px}px)`;
         ctx.strokeText(line.text, x0, 0);
       } else {
         let x = x0;
@@ -507,6 +560,7 @@ function drawVisual(ctx, src, sw, sh, clip, tf, W, H, sub) {
   const [cx, cy] = clipCenter(W, H, tf);
   ctx.save();
   ctx.globalAlpha *= tf.opacity;
+  if (clip.blur > 0) ctx.filter = `blur(${clip.blur * W * 0.02}px)`;   // 흐리게
   ctx.translate(cx, cy);
   if (tf.rot) ctx.rotate(tf.rot * Math.PI / 180);
   if (clip.flipX) ctx.scale(-1, 1);

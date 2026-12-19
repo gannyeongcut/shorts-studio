@@ -6394,13 +6394,18 @@ function openTrackMenu(tr, anchor) {
 }
 // 맨 위 모서리 「+ 줄 추가」: 글자 = 템플릿 바로 아래 · 영상 = 메인 영상 바로 위 · 오디오 = 맨 아래
 // ── 효과 클립 ── 효과 줄은 기본으로 메인 영상 줄 바로 위 → 자막·제목·그림은 위에 남아 효과가 안 걸림
-function effectTrackAt() { const i = project.tracks.findIndex(t => t.main); return i < 0 ? 0 : i; }
+// 새 효과 줄 자리: 영상이 놓인 줄들 바로 위 (영상 컷은 메인 위 「영상」 줄에 두므로 메인 바로 위에 두면 영상 아래로 가서 안 보임 — 2026-12-20)
+function effectTrackAt() {
+  const m = project.tracks.findIndex(t => t.main), lim = m < 0 ? project.tracks.length : m;
+  const v = project.tracks.findIndex((t, i) => i < lim && !t.main && project.clips.some(c => c.track === t.id && (c.type === 'video' || c.type === 'image') && !c.tpl));
+  return v >= 0 ? v : m < 0 ? 0 : m;
+}
 const isEffectTrack = (tr) => tr && trackKind(tr) === 'effect';
 // 넣기만 (되돌리기 기록·다시 그리기는 부르는 쪽) — MCP add_effect 도 씀
 function placeEffectClip(fx, center, dur, track) {
   const E = R.EFFECTS[fx]; if (!E) throw new Error('없는 효과: ' + fx + ' (있는 것: ' + Object.keys(R.EFFECTS).join(', ') + ')');
   dur = Math.max(1 / fps(), +(dur || E.dur));
-  const start = Math.max(0, +(center - dur / 2).toFixed(4));
+  const start = Math.max(0, +((E.anchor === 'start' ? center : center - dur / 2)).toFixed(4));   // anchor 'start' = 그 시각에서 시작(컷 순간 효과), 아니면 가운데
   const c = { id: 'c' + uid(), type: 'effect', fx, start, dur, in: 0, speed: 1 };
   let tr = track || project.tracks.find(t => isEffectTrack(t) && !t.locked && !overlaps({}, t.id, start, dur));
   if (!tr) { tr = { id: 'tr' + uid(), name: '효과', effect: true }; project.tracks.splice(effectTrackAt(), 0, tr); }

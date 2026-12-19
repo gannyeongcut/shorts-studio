@@ -1161,7 +1161,7 @@ function putTplInFolder(tp, id) {
 // 폴더 카드·뒤로 카드: 템플릿 카드를 끌어다 놓으면 그 폴더로 (뒤로 카드 = 폴더에서 빼기)
 function tplDropTarget(el, folderId) {
   const tpOf = () => { const d = DRAG_ADD[dragCur]; return d && d.info && d.info.tp; };
-  el.addEventListener('dragover', (e) => { if (!tpOf()) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; el.classList.add('drop'); });
+  el.addEventListener('dragover', (e) => { if (!tpOf()) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; el.classList.add('drop'); });
   el.addEventListener('dragleave', () => el.classList.remove('drop'));
   el.addEventListener('drop', (e) => { el.classList.remove('drop'); const tp = tpOf(); if (!tp) return; e.preventDefault(); e.stopPropagation(); dragCur = -1; hideDropPh(); putTplInFolder(tp, folderId); });
 }
@@ -5637,7 +5637,7 @@ function openFolderMenu(id, x, y) {
 let dragProj = null;
 // 프로젝트 카드를 끌어 놓을 수 있는 자리 (폴더 = 넣기, 홈 = 폴더에서 빼기)
 function dropTarget(el, folderId) {
-  el.addEventListener('dragover', (e) => { if (!dragProj) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; el.classList.add('drop'); });
+  el.addEventListener('dragover', (e) => { if (!dragProj) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; el.classList.add('drop'); });
   el.addEventListener('dragleave', () => el.classList.remove('drop'));
   el.addEventListener('drop', (e) => {
     el.classList.remove('drop'); if (!dragProj) return; e.preventDefault(); e.stopPropagation();

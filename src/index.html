@@ -89,7 +89,6 @@
   <div class="spacer"></div>
   <div class="proj-name" id="projName">새 프로젝트</div>
   <div class="spacer"></div>
-  <span id="lenBadge" class="badge"></span>
   <button id="btnExport" class="accent"><svg class="ic"><use href="#i-export"/></svg>내보내기</button>
 </header>
 
@@ -137,6 +136,8 @@
           <div class="lib-tools">
             <button id="libAdd-sfx" class="imp"><svg class="ic"><use href="#i-plus"/></svg>넣기</button>
             <div class="search"><svg class="ic sm"><use href="#i-search"/></svg><input id="libSearch-sfx" placeholder="효과음 검색"></div>
+            <button id="libFavOnly-sfx" class="lib-fav lib-favonly" title="즐겨찾기만 보기"><svg viewBox="0 0 24 24"><path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3L2.9 9.5l6.3-.9z"/></svg></button>
+            <button id="libDedup-sfx" class="imp" title="내용이 똑같은 파일을 찾아 하나만 남김">중복 정리</button>
           </div>
           <div class="lib-cap">내 효과음 · ▶ 미리 듣기 · 끌어서 타임라인에 놓거나 ＋로 재생 위치에</div>
           <div id="libList-sfx" class="lib-list"></div>
@@ -150,6 +151,7 @@
           <div class="lib-tools">
             <button id="libAdd-bgm" class="imp"><svg class="ic"><use href="#i-plus"/></svg>넣기</button>
             <div class="search"><svg class="ic sm"><use href="#i-search"/></svg><input id="libSearch-bgm" placeholder="BGM 검색"></div>
+            <button id="libFavOnly-bgm" class="lib-fav lib-favonly" title="즐겨찾기만 보기"><svg viewBox="0 0 24 24"><path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3L2.9 9.5l6.3-.9z"/></svg></button>
           </div>
           <div class="lib-cap">내 BGM · ▶ 미리 듣기 · 끌어서 타임라인에 놓거나 ＋로 재생 위치에</div>
           <div id="libList-bgm" class="lib-list"></div>
@@ -168,11 +170,11 @@
         </div>
       </section>
       <section class="tab-body hidden" id="tab-text">
-        <div class="lib-cap">누르면 재생 위치에 들어가요</div>
+        <div class="lib-cap">타임라인에 끌어다 놓으면 그 자리에 들어가요</div>
         <div id="textPresetList"></div>
       </section>
       <section class="tab-body hidden" id="tab-effect">
-        <div class="lib-cap">누르면 재생 위치를 가운데로 「효과」 줄에 들어가요 · 효과 줄보다 <b>아래 줄</b>에만 걸려요 (자막 줄을 위에 두면 자막은 그대로)</div>
+        <div class="lib-cap">타임라인에 끌어다 놓은 자리를 가운데로 「효과」 줄에 들어가요 · 효과 줄보다 <b>아래 줄</b>에만 걸려요 (자막 줄을 위에 두면 자막은 그대로)</div>
         <div id="effectList"></div>
       </section>
     </div>

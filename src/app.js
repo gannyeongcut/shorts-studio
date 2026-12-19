@@ -1151,7 +1151,7 @@ function renderTemplates() {
     if (MINE.has(tp)) b.title += ' — 내 전용(개인 파일 my-templates.json)';
     b.appendChild(info);
     if (tp.cc) {
-      b.title = (b.title ? b.title + ' — ' : '') + '더블클릭: 수정 · 우클릭: 삭제'; b.addEventListener('dblclick', (e) => { e.preventDefault(); editPreset(tp); });
+      b.title = (b.title ? b.title + ' — ' : '') + '더블클릭: 수정 · 우클릭: 삭제'; b.addEventListener('click', (e) => { if (e.detail === 2) { e.stopImmediatePropagation(); editPreset(tp); } });   // 더블클릭 = 두 번째 클릭에서 열기 (dblclick 보다 확실, 2026-12-20)
       b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); popMenu([['수정', '', true, () => editPreset(tp)], ['삭제…', '', true, () => deletePreset(tp)]], e.clientX, e.clientY); });
     }
     dragToTimeline(b, (t) => applyTemplate(tp, t), { kind: 'tpl', type: 'compound', label: tp.name, span: (t) => { const st = t < 0.3 ? 0 : t; return [st, tp.cc ? 3 : Math.max(1, (contentEnd() || 60) - st)]; } });
@@ -3483,7 +3483,7 @@ function exitCompound() {
   time = clamp(comp.start + t - (comp.in || 0), comp.start, comp.start + comp.dur - 1e-3);
   renderTimeline(); renderInspector(); requestDraw(); updatePlayheadUI();
 }
-function exitAllCompounds() { while (scopePath.length) exitCompound(); }
+function exitAllCompounds() { if (presetEdit) { finishPresetEdit(false); return; } while (scopePath.length) exitCompound(); }   // 사전 설정 수정 중이면 그냥 끝냄 — 안 그러면 저장할지 묻는 동안 끝없이 돌아 멈춤
 // ── 사전 설정 수정 (2026-12-19 사용자) ──
 // 「나의 사전 설정」 카드를 더블클릭 → 잠깐 타임라인에 깔고 복합 클립처럼 안으로 들어감 → 「수정 저장」 누르면 사전 설정에 덮어씀.
 // 저장하든 그냥 나오든 프로젝트는 들어가기 전 그대로 되돌림 (되돌리기 기록도 안 남김)
@@ -3518,11 +3518,11 @@ async function leavePresetEdit() {
   E.asking = true;
   const i = await choose2('고친 내용을 저장할까요?', `「${E.tp.name}」 사전 설정`, ['저장', '저장 안 함', '계속 고치기']);
   E.asking = false;
-  if (i === 0) finishPresetEdit(true); else if (i === 1) finishPresetEdit(false);
+  if (i === 0) await finishPresetEdit(true); else if (i === 1) await finishPresetEdit(false);
 }
 var presetEdit = null;   // var: 위쪽 updateScopeBar 가 먼저 불려도 안 터지게
 function editPreset(tp) {
-  if (presetEdit) return;
+  if (presetEdit) { toast('이미 사전 설정을 고치는 중이에요 — 마우스 뒤로가기(또는 Esc)로 먼저 나가세요', 3000); return; }
   exitAllCompounds();
   const before = snapshot(), undoLen = undoStack.length, time0 = time;
   applyTemplate(tp, 0);
@@ -5362,6 +5362,7 @@ async function openProject(f) {
 async function confirmDiscard() { if (!homeOpen && dirty && projFolder) writeProjectFiles(true); return true; }
 async function goHome() {
   if (exporting) { toast('내보내는 중이에요'); return; }
+  if (presetEdit) { await leavePresetEdit(); if (presetEdit) return; }   // 사전 설정 수정 중 홈으로 → 저장할지 묻고 끝낸 뒤 (계속 고치기면 안 감)
   exitAllCompounds();
   if (projFolder) { writeProjectFiles(true); backupProject(true); }
   player.pause(); player.resetAll();

@@ -6133,9 +6133,10 @@ $('#btnMenu').onclick = (e) => { e.stopPropagation(); menuPop.classList.toggle('
 // 맥: 위 막대(홈·메뉴·제목·내보내기) 없앰 — 그만큼 화면을 넓게 (2026-12-19 사용자). 메뉴는 맥 메뉴바 「파일」로, 내보내기는 오른쪽 칸 위로, 제목은 플레이어 머리줄에
 let setTlH = () => {};
 const CENTER_MIN = 560;   // 맥 가운데(플레이어) 칸 최소 너비 — style.css 의 minmax(560px,…) 와 같게
-if (IS_MAC) {
-  document.documentElement.classList.add('mac');
-  $('#right').prepend($('#btnExport'));
+// 맥처럼 화면 배치(ㄷ 모양 재생 줄·타임라인, 틈 5px) — 윈도우도 같이 (2026-12-20 사용자). 위 메뉴 줄 숨기기·내보내기 버튼 옮기기만 맥 전용
+document.documentElement.classList.add('lay');
+if (IS_MAC) { document.documentElement.classList.add('mac'); $('#right').prepend($('#btnExport')); }
+{
   // 재생 줄은 플레이어 칸 아래로 튀어나와 타임라인 도구 줄 가운데 자리를 차지 — 플레이어 칸이 ㅗ 모양으로 내려옴, 그만큼 미리보기 크게 (2026-12-19 사용자 그림)
   let fitTransport = () => {
     const c = $('#center').getBoundingClientRect(), t = $('#tlTools').getBoundingClientRect(), tl = $('#timeline').getBoundingClientRect();
@@ -6354,9 +6355,9 @@ $('#mediaEmpty').onclick = () => $('#btnImport').click();
   document.querySelectorAll('.vsplit').forEach(el => drag(el, (ev) => {
     const r = ws.getBoundingClientRect();
     // 맥: 가운데 칸은 최소 CENTER_MIN 너비 남김 — 재생 줄 버튼이 튀어나오지 않게 (2026-12-19 사용자)
-    const other = (k) => IS_MAC ? $(k).getBoundingClientRect().width + CENTER_MIN + 10 : 0;
-    if (el.dataset.split === 'left') save('--left-w', clamp(ev.clientX - r.left, 260, IS_MAC ? Math.max(260, r.width - other('#right')) : r.width * 0.5) + 'px');
-    else save('--right-w', clamp(r.right - ev.clientX, 260, IS_MAC ? Math.max(260, r.width - other('#left')) : r.width * 0.5) + 'px');
+    const other = (k) => $(k).getBoundingClientRect().width + CENTER_MIN + 10;
+    if (el.dataset.split === 'left') save('--left-w', clamp(ev.clientX - r.left, 260, Math.max(260, r.width - other('#right'))) + 'px');
+    else save('--right-w', clamp(r.right - ev.clientX, 260, Math.max(260, r.width - other('#left'))) + 'px');
   }));
   setTlH = (y) => save('--tl-h', clamp(innerHeight - y - 4, 180, innerHeight - 300) + 'px');
   drag($('#hsplit'), (ev) => setTlH(ev.clientY));

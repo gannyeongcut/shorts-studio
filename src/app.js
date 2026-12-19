@@ -1354,17 +1354,41 @@ function textSlots(comp) {
   walk(comp);
   return out;
 }
-// 옛 템플릿 글자 → 새 템플릿 같은 이름 칸. 이름이 양쪽에 하나씩만 있을 때만 옮김(헷갈리는 칸은 안 건드림)
-// 「제목 윗줄」+「제목 아랫줄」 ↔ 「제목 2줄」은 두 줄로 합치고 나눔
+// 옛 템플릿 글자 → 새 템플릿. 칸마다 역할(제목 윗줄·아랫줄·두 줄 한 칸·작품명)을 찾아 옮김
+// 역할 찾기: ① 줄 이름(「제목 윗줄」「제목 아랫줄」「제목 2줄」「출처 줄」) ② 없으면(캡컷에서 가져온 템플릿처럼 줄 이름이 글자 내용일 때)
+//   「#」으로 시작하거나 줄 이름에 출처·작품이 있는 칸 = 작품명, 나머지 글자 칸을 위에서부터 제목 윗줄·아랫줄로 봄 (빈 칸은 뺌)
+function templateRoles(comp) {
+  const slots = textSlots(comp).filter(s => (s.clip.text || '').trim());
+  const R2 = {}, used = new Set();
+  const byName = (re) => { const hit = slots.filter(s => re.test(s.name)); return hit.length === 1 ? hit[0] : null; };
+  const set = (k, s) => { if (s && !used.has(s)) { R2[k] = s; used.add(s); } };
+  set('top', byName(/^제목 ?윗줄$/)); set('bottom', byName(/^제목 ?아랫줄$/)); set('two', byName(/^제목 ?2줄$/)); set('src', byName(/^(출처|작품)/));
+  if (!R2.src) set('src', slots.find(s => !used.has(s) && (/^#/.test((s.clip.text || '').trim()) || /출처|작품/.test(s.name))));
+  if (!R2.top && !R2.bottom && !R2.two) {
+    const rest = slots.filter(s => !used.has(s)).sort((x, y) => (y.clip.y || 0) - (x.clip.y || 0));
+    if (rest.length === 1 && (rest[0].clip.text || '').includes('\n')) set('two', rest[0]);
+    else { set('top', rest[0]); set('bottom', rest[1]); }
+  }
+  return R2;
+}
 function carryTemplateTexts(oldC, newC) {
-  const once = (slots) => { const m = new Map(), dup = new Set(); for (const s of slots) { if (!s.name) continue; if (m.has(s.name)) dup.add(s.name); else m.set(s.name, s); } dup.forEach(n => m.delete(n)); return m; };
-  const A = once(textSlots(oldC)), B = once(textSlots(newC));
-  const txt = new Map([...A].map(([n, s]) => [n, s.clip.text || '']));
-  if (txt.has('제목 2줄') && !txt.has('제목 윗줄') && !txt.has('제목 아랫줄')) { const [a, ...b] = txt.get('제목 2줄').split('\n'); txt.set('제목 윗줄', a); txt.set('제목 아랫줄', b.join('\n')); }
-  if (!txt.has('제목 2줄') && (txt.has('제목 윗줄') || txt.has('제목 아랫줄'))) txt.set('제목 2줄', [txt.get('제목 윗줄'), txt.get('제목 아랫줄')].filter(x => x != null).join('\n'));
-  const moved = [], used = new Set();
-  for (const [n, s] of B) if (txt.has(n)) { s.clip.text = txt.get(n); moved.push(n); used.add(n); if (n === '제목 2줄') { used.add('제목 윗줄'); used.add('제목 아랫줄'); } if (n === '제목 윗줄' || n === '제목 아랫줄') used.add('제목 2줄'); }
-  const lost = [...A.keys()].filter(n => !used.has(n) && /제목|출처|작품/.test(n));
+  const A = templateRoles(oldC), B = templateRoles(newC);
+  const tx = (s) => s ? s.clip.text || '' : null;
+  let top = tx(A.top), bottom = tx(A.bottom);
+  if (A.two) { const [x, ...y] = tx(A.two).split('\n'); top = x; bottom = y.join('\n') || null; }
+  const moved = [], lost = [];
+  const put = (s, v, label) => { if (v == null) return; if (s) { s.clip.text = v; moved.push(label); } else lost.push(label); };
+  if (B.two) put(B.two, [top, bottom].filter(v => v != null).join('\n') || null, '제목');
+  else { put(B.top, top, '제목 윗줄'); put(B.bottom, bottom, '제목 아랫줄'); }
+  // 작품명 칸이 없는 템플릿(카드형 등)을 거쳐도 잃지 않게: 못 옮긴 작품명은 복합 클립에 기억해 두었다가 다음에 옮김
+  const srcText = A.src ? tx(A.src) : oldC.x_keepSrc || null;
+  if (srcText != null) {
+    // 「#」은 새 템플릿 쪽 모양을 따름 (새 칸 글자가 #으로 시작하면 붙이고, 아니면 뗌)
+    let v = srcText.trim().replace(/^#\s*/, '');
+    if (B.src && /^#/.test((tx(B.src) || '').trim())) v = '#' + v;
+    put(B.src, v, '작품명');
+    if (!B.src) newC.x_keepSrc = srcText;
+  }
   return { moved, lost };
 }
 function finishSwap(comp, old, before, tp) {

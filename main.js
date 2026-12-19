@@ -92,8 +92,22 @@ function setWinMode(w, mode) {
   const was = w.__mode; w.__mode = mode;
   if (EXPORT_MODE || process.env.SHORTS_TEST || !was) { if (mode === 'project' && !was) applyProjectBounds(w); return; }
   w.__moving = true;
-  if (mode === 'project') applyProjectBounds(w);
-  else if (w.__home) { if (w.isMaximized()) w.unmaximize(); w.setBounds(w.__home); }
+  // 캡컷처럼: 창을 잠깐 내리고 → 숨은 채로 크기를 바꾸고 → 새 크기로 다 그려진 뒤 다시 띄움 (맥이 창 뜨는 애니메이션을 보여 줌)
+  // 최대화는 숨은 창에선 바로 보이게 돼서, 화면 작업 영역 크기로 맞춘 뒤 띄우고 나서 최대화(크기가 같아 움직임 없음)
+  const sb = mode === 'project' ? savedBounds() : null;
+  if (mode === 'project' ? !sb : !w.__home) { if (mode === 'project') applyProjectBounds(w); setTimeout(() => { w.__moving = false; }, 600); return; }
+  if (mode === 'project' && !w.isMaximized()) w.__home = w.getBounds();
+  const wasMax = w.isMaximized();
+  w.hide();
+  if (wasMax) w.unmaximize();
+  let max = false;
+  if (mode === 'project') {
+    const multi = BrowserWindow.getAllWindows().filter(x => x !== w && !x.isDestroyed() && x.__mode === 'project').length;
+    max = !!sb.max && !multi;
+    w.setBounds(max ? screen.getDisplayMatching(sb).workArea : multi ? { width: sb.width, height: sb.height, x: Math.min(sb.x + 40 * multi, sb.x + 200), y: Math.min(sb.y + 40 * multi, sb.y + 200) } : sb);
+  } else w.setBounds(w.__home);
+  clearTimeout(w.__showT);
+  w.__showT = setTimeout(() => { if (w.isDestroyed()) return; w.show(); if (max) w.maximize(); }, 90);   // 새 크기로 한 번 그릴 시간
   setTimeout(() => { w.__moving = false; }, 600);
 }
 function applyProjectBounds(w) {
@@ -126,7 +140,7 @@ function createWindow(openFolder) {
   if (!first) { const [x, y] = (BrowserWindow.getFocusedWindow() || win).getPosition(); w.setPosition(x + 40, y + 40); }
   // 맥: 메뉴를 아예 없애면 ⌘Q·⌘H, 글 칸의 ⌘C/⌘V 가 안 됨 → 앱·편집 메뉴만 둠.
   // 페이지가 먼저 키를 받으므로 앱 단축키(⌘Z 등, keys.js)가 처리하면 메뉴 쪽은 안 불림
-  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]) : null);
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: '창', submenu: [{ label: '닫기', accelerator: 'CmdOrCtrl+W', click: (_m, bw) => { if (bw) bw.close(); } }, { role: 'minimize' }] }]) : null);
   // Ctrl+PrintScreen = 미리보기 화면 저장 (PrintScreen 은 페이지에 keydown 이 안 오는 경우가 있어 여기서도 잡음)
   w.webContents.on('before-input-event', (_e, input) => { if (input.key === 'PrintScreen' && input.control) w.webContents.send('snapshot'); });
   w.loadFile(path.join(__dirname, 'src', 'index.html'));

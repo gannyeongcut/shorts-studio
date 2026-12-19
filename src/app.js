@@ -5376,7 +5376,13 @@ function removeTextFx(list) {
   commit(before); renderTimeline(); renderInspector(); requestDraw();
 }
 const isSpecialText = (c) => c.special || /floats|특수/i.test((trackById(c.track) || {}).name || '');
-const allTexts = () => allClipsDeep(root.clips).filter(c => c.type === 'text' && !c.fitWidth && !isSpecialText(c));   // 제목·특수 자막은 빼고 (add_floats: 특수 자막은 등장 효과 예외)
+// 제목·특수 자막은 빼고 (add_floats: 특수 자막은 등장 효과 예외). 템플릿(사전 설정) 복합 클립 안의 글자도 뺌 — 캡컷 템플릿 제목은 fitWidth 가 없어 걸리던 것 (2026-12-20 사용자)
+const allTexts = () => {
+  const total = R.projectDuration(root), out = [];
+  const walk = (cs) => { for (const c of cs) { if (c.type === 'compound') { if (!isTemplateClip(c, total)) walk(c.clips || []); } else if (c.type === 'text' && !c.fitWidth && !isSpecialText(c)) out.push(c); } };
+  walk(root.clips);
+  return out;
+};
 // ── 효과음 음량 맞추기 (쇼츠 add_sfx 규칙): 효과음 최대 순간 음량 = 대사 평균 음량 − 3dB ──
 const isSfxClip = (c) => c.type === 'audio' && (c.sfx || /효과음|sfx/i.test(((trackById(c.track) || {}).name || '') + ' ' + ((mediaById(c.mediaId) || {}).path || '')));
 async function loudMax(p, ss, t) {

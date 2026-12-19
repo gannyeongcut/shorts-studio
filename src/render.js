@@ -383,6 +383,20 @@ function drawTextOnce(ctx, clip, tf, W, H) {
     stroke ? ctx.strokeText(ch, -cw / 2, 0) : ctx.fillText(ch, -cw / 2, 0);
     ctx.restore();
   };
+  // 글자 뒤 상자 (clip.box = { color, alpha, padX, padY } — 여백은 글자 크기 배수): 줄마다 그 줄 폭만큼 (랭킹 채널 자막 — 검은 상자 + 흰 글자)
+  if (clip.box) {
+    const bx = clip.box, padX = (bx.padX == null ? 0.22 : bx.padX) * px, padY = (bx.padY == null ? 0.12 : bx.padY) * px;
+    ctx.save();
+    ctx.fillStyle = bx.color || '#000000'; ctx.globalAlpha *= bx.alpha == null ? 1 : bx.alpha;
+    lines.forEach((line, li) => {
+      if (!line.text.trim()) return;
+      const ly = -blockH / 2 + lineH * (li + 0.5), lw = ctx.measureText(line.text).width;
+      const x0 = clip.align === 'left' ? -maxW / 2 : clip.align === 'right' ? maxW / 2 - lw : -lw / 2;
+      const bh = px + padY * 2;
+      ctx.fillRect(Math.round(x0 - padX), Math.round(ly - bh / 2), Math.round(lw + padX * 2), Math.round(bh));
+    });
+    ctx.restore();
+  }
   const sh = clip.shadow;
   const passes = [];
   if (strokeW) passes.push('stroke');
@@ -457,6 +471,35 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   ctx.restore();
 }
 
+// 배경 흐림 채우기: clip.bgBlur = { amt: 흐림 0~1, dim: 어둡게 0~1 }
+// 같은 장면을 화면이 꽉 차게 키워 흐리게 깔고(검은 빈칸 대신), 그 위에 원래 클립을 그림. 클립의 위치·크기와 상관없이 화면 전체.
+// 빠르게: 작은 캔버스에 줄여 그린 뒤 흐리고 다시 키움(큰 화면에 바로 blur를 걸면 프레임마다 무거움)
+let bgCv = null, bgCv2 = null;
+function drawBgBlur(ctx, src, sx, sy, sW, sH, bb, alpha, W, H) {
+  if (typeof document === 'undefined') return;
+  const amt = bb.amt == null ? 0.5 : bb.amt, dim = bb.dim == null ? 0.15 : bb.dim;
+  const k = 8, w = Math.max(2, Math.round(W / k)), h = Math.max(2, Math.round(H / k));
+  if (!bgCv) { bgCv = document.createElement('canvas'); bgCv2 = document.createElement('canvas'); }
+  for (const c of [bgCv, bgCv2]) if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = bgCv.getContext('2d'), g2 = bgCv2.getContext('2d');
+  const cov = Math.max(w / sW, h / sH), dw = sW * cov, dh = sH * cov;   // 꽉 채우기(cover)
+  g.setTransform(1, 0, 0, 1, 0, 0); g.filter = 'none'; g.globalAlpha = 1; g.globalCompositeOperation = 'copy';
+  g.drawImage(src, sx, sy, sW, sH, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  const r = amt * Math.min(w, h) * 0.06;   // 흐림 100% = 짧은 변의 6%
+  g2.setTransform(1, 0, 0, 1, 0, 0); g2.globalAlpha = 1; g2.globalCompositeOperation = 'copy';
+  g2.filter = r > 0.05 ? `blur(${r.toFixed(2)}px)` : 'none';
+  // 가장자리가 투명하게 빠지지 않게 조금 크게 그려 흐림
+  const pad = Math.ceil(r * 2);
+  g2.drawImage(bgCv, -pad, -pad, w + pad * 2, h + pad * 2);
+  g2.filter = 'none';
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bgCv2, 0, 0, W, H);
+  if (dim > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(1, dim)})`; ctx.fillRect(0, 0, W, H); }
+  ctx.restore();
+}
+
 // 영상/이미지 그리기. src 는 drawImage 가능한 것, sw/sh 는 원본 크기
 // 화면 자르기: clip.crop = { l, r, t, b } (원본 가로·세로에 대한 비율 0~0.9)
 function cropOf(clip) { const c = clip.crop; if (!c) return null; const l = c.l || 0, r = c.r || 0, t = c.t || 0, b = c.b || 0; return (l || r || t || b) ? { l, r, t, b } : null; }
@@ -470,6 +513,7 @@ function drawVisual(ctx, src, sw, sh, clip, tf, W, H, sub) {
   const blit = sub && !cr
     ? (g, x, y, w, h) => g.drawImage(src, 0, 0, nw, nh, x + sub.x / sw * w, y + sub.y / sh * h, sub.w / sw * w, sub.h / sh * h)
     : (g, x, y, w, h) => g.drawImage(src, sx, sy, sW, sH, x, y, w, h);
+  if (clip.bgBlur && !sub) drawBgBlur(ctx, src, sx, sy, sW, sH, clip.bgBlur, tf.opacity, W, H);
   const fit = Math.min(W / sw, H / sh);
   const s = fit * tf.scale;
   const [cx, cy] = clipCenter(W, H, tf);

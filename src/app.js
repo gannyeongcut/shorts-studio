@@ -3001,13 +3001,14 @@ const ATTR_GROUPS = [
   { id: 'opacity', name: '투명도', keys: ['opacity'], types: ['video', 'image', 'text', 'compound'] },
   { id: 'mask', name: '마스크', keys: ['masks', 'mask', 'maskOff'], types: ['video', 'image', 'compound'] },
   { id: 'crop', name: '자르기', keys: ['crop'], types: ['video', 'image'] },
-  { id: 'text', name: '글자 모양 (글꼴·색·테두리·그림자·간격·정렬)', keys: ['font', 'size', 'color', 'italic', 'bold', 'underline', 'letterSpacing', 'lineSpacing', 'maxWidth', 'align', 'stroke', 'shadow', 'tone2', 'special', 'fitWidth', 'noFit'], types: ['text'] },
+  { id: 'bgblur', name: '배경 흐림 채우기', keys: ['bgBlur'], types: ['video', 'image'] },
+  { id: 'text', name: '글자 모양 (글꼴·색·테두리·그림자·간격·정렬)', keys: ['font', 'size', 'color', 'italic', 'bold', 'underline', 'letterSpacing', 'lineSpacing', 'maxWidth', 'align', 'stroke', 'shadow', 'tone2', 'box', 'special', 'fitWidth', 'noFit'], types: ['text'] },
   { id: 'anim', name: '애니메이션·글자 효과', keys: ['anim', 'fx', 'vfx'], types: ['text'] },
   { id: 'kfs', name: '키프레임', keys: ['kfs'], types: ['video', 'image', 'text', 'compound', 'audio'] },
   { id: 'audio', name: '음량·음소거·페이드', keys: ['volume', 'muted', 'fadeIn', 'fadeOut'], types: ['video', 'audio', 'compound'] }
 ];
 let attrClip = null;
-const attrPick = () => { const d = { pos: true, opacity: true, mask: true, crop: true, text: true, anim: true, kfs: false, audio: true }; try { return { ...d, ...JSON.parse(localStorage.getItem('attrPick') || '{}') }; } catch { return d; } };
+const attrPick = () => { const d = { pos: true, opacity: true, mask: true, crop: true, bgblur: true, text: true, anim: true, kfs: false, audio: true }; try { return { ...d, ...JSON.parse(localStorage.getItem('attrPick') || '{}') }; } catch { return d; } };
 function copyAttrs() {
   const cs = selClips(); if (cs.length !== 1) { toast('특성 복사는 클립 하나를 골라야 해요'); return; }
   attrClip = clone(cs[0]); toast('특성 복사 — 다른 클립을 고르고 Ctrl+Alt+V', 2000);
@@ -3381,6 +3382,8 @@ const P = {
   y: { step: 1, dec: 0, tf: 1, v: m => m * H2(), m: v => v / H2() },
   rot: { min: -360, max: 360, step: 1, unit: '°', dec: 2, tf: 1, v: m => m, m: v => v },
   opacity: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
+  bgBlurAmt: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
+  bgBlurDim: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
   volume: { min: -60, max: 6, step: 0.1, unit: 'dB', dec: 1, v: m => m <= 0.001 ? -60 : 20 * Math.log10(m), m: v => v <= -59.95 ? 0 : Math.pow(10, v / 20) },
   fadeIn: { min: 0, max: 3, step: 0.1, unit: 's', dec: 1, v: m => m, m: v => v },
   fadeOut: { min: 0, max: 3, step: 0.1, unit: 's', dec: 1, v: m => m, m: v => v },
@@ -3389,6 +3392,9 @@ const P = {
   scaleY: { min: 0.5, max: 2, step: 0.01, dec: 2, v: m => m, m: v => v },
   lineSpacing: { min: -0.3, max: 1, step: 0.01, dec: 2, v: m => m, m: v => v },
   strokeW: { min: 0, max: 0.3, step: 0.005, dec: 3, v: m => m, m: v => v },
+  boxPadX: { min: 0, max: 1, step: 0.01, dec: 2, v: m => m, m: v => v },
+  boxPadY: { min: 0, max: 0.6, step: 0.01, dec: 2, v: m => m, m: v => v },
+  boxAlpha: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
   cropL: { min: 0, max: 90, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
   cropR: { min: 0, max: 90, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
   cropT: { min: 0, max: 90, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
@@ -3699,6 +3705,7 @@ function renderInspector() {
         <label class="chkrow"><input type="checkbox" id="iFitW" ${c.fitWidth ? 'checked' : ''}> 제목 폭 맞추기 — 가장 긴 줄이 화면 폭 95%가 되게 글자 크기 자동</label>`) +
       sec('stroke', '테두리', c.stroke ? `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iStrokeC', c.stroke.color || '#000000')}</div></div>${prop('굵기', 'strokeW', c.stroke.w)}` : '', { check: !!c.stroke }) +
       sec('shadow', '그림자', '', { check: !!c.shadow }) +
+      sec('box', '글자 뒤 상자', c.box ? `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iBoxC', c.box.color || '#000000')}</div></div>${prop('불투명도', 'boxAlpha', c.box.alpha == null ? 1 : c.box.alpha)}${prop('옆 여백', 'boxPadX', c.box.padX == null ? 0.22 : c.box.padX)}${prop('위아래 여백', 'boxPadY', c.box.padY == null ? 0.12 : c.box.padY)}<div class="mini">줄마다 그 줄 폭만큼 상자를 깔아요. 여백은 글자 크기 배수.</div>` : '', { check: !!c.box }) +
       sec('tone2', '두 가지 색 (위·아래)', c.tone2 ? `<div class="prow inline"><div class="pl">다른 색</div><div class="pc">${colorBtn('iT2Color', c.tone2.color || '#ffffff')} <select id="iT2Side"><option value="bottom" ${c.tone2.side !== 'top' ? 'selected' : ''}>아래쪽에</option><option value="top" ${c.tone2.side === 'top' ? 'selected' : ''}>위쪽에</option></select></div></div>
         <div class="prow inline"><div class="pl">경계 위치</div><div class="pc"><input type="range" id="iT2Line" ${c.tone2.em ? 'min="-0.6" max="0.6" step="0.01"' : 'min="-0.06" max="0.06" step="0.002"'} value="${c.tone2.line || 0}"></div></div>
         <div class="prow inline"><div class="pl">흐림</div><div class="pc"><input type="range" id="iT2Feather" ${c.tone2.em ? 'min="0" max="3" step="0.05"' : 'min="0" max="0.5" step="0.01"'} value="${c.tone2.feather || 0}"></div></div>
@@ -3713,6 +3720,7 @@ function renderInspector() {
         <div class="row-btns"><button id="iCropCover">자른 화면으로 꽉 채우기</button></div><div class="mini">원본에서 잘라 낸 부분은 안 보이고, 남은 화면이 클립 크기가 돼요.</div>`, { reset: true });
     panes.push(['video', c.type === 'image' ? '이미지' : '동영상', segBar(['기본', '자르기', '마스크'], segIdx) +
       `<div class="segpane ${segIdx === 0 ? '' : 'hidden'}" data-segpane="0">` + transformSec() + blendSec() +
+      (c.type !== 'compound' ? sec('bgblur', '배경 흐림 채우기', c.bgBlur ? `${prop('흐림', 'bgBlurAmt', c.bgBlur.amt == null ? 0.5 : c.bgBlur.amt)}${prop('어둡게', 'bgBlurDim', c.bgBlur.dim == null ? 0.15 : c.bgBlur.dim)}<div class="mini">같은 장면을 화면에 꽉 차게 키워 흐리게 뒤에 깔아요 — 영상을 억지로 늘리지 않고 빈칸을 채울 때. 클립 크기·위치는 그대로.</div>` : '<div class="mini">켜면 빈칸(검은 부분)을 같은 장면을 흐리게 키워 채워요.</div>', { check: !!c.bgBlur }) : '') +
       (c.type === 'compound' ? sec('cmp', '복합 클립', `<div class="row-btns"><button id="iEnter">안으로 들어가기</button><button id="iUnwrap">복합 클립 풀기</button><button id="iFitEnd">끝까지 늘리기</button></div>
         ${!scopePath.length ? `<label class="chkrow"><input type="checkbox" id="iAutoFit" ${c.autoFit ? 'checked' : ''}> 영상 길이에 자동으로 맞추기</label>` : ''}<div class="mini">안쪽 클립 ${c.clips.length}개 · 두 번 눌러도 들어가요 · 단축키 Alt+G 만들기, Alt+Shift+G 풀기</div>`) : '') +
       (c.type === 'image' ? sec('img', '이미지', `<div class="row-btns"><button id="iReplace">이미지 바꾸기</button></div><div class="mini">템플릿의 「작품 로고」 자리는 여기서 작품마다 바꿔 넣으세요.</div>`) : '') +
@@ -3809,7 +3817,7 @@ function bindInspector(c) {
   let forced = [];
   const force = (...paths) => { if (multiCtx) forced.push(...paths); };
   const commit = (b) => { mirrorMulti(b, forced); forced = []; commitRoot(b); };
-  const kPath = (k) => k === 'strokeW' ? ['stroke', 'w'] : k.startsWith('ef_') ? ['eff', k.slice(3)] : k.startsWith('crop') ? ['crop'] : k.startsWith('mask') ? null
+  const kPath = (k) => k === 'strokeW' ? ['stroke', 'w'] : k.startsWith('box') ? ['box'] : k.startsWith('ef_') ? ['eff', k.slice(3)] : k.startsWith('crop') ? ['crop'] : k.startsWith('bgBlur') ? ['bgBlur'] : k.startsWith('mask') ? null
     : GROUP_OF[k] ? (kfList(c, GROUP_OF[k]).length ? null : [k]) : [k];   // 키프레임이 있는 값은 클립마다 따로
   { const mv = document.querySelector('#iMoveAll'); if (mv) mv.onclick = () => { const on = localStorage.getItem('moveAllKf') !== '1'; localStorage.setItem('moveAllKf', on ? '1' : '0'); mv.querySelector('.ksw').classList.toggle('on', on); toast(on ? '끌면 위치 키프레임이 모두 함께 옮겨져요' : '끌면 재생 위치의 키프레임만 바뀌어요'); }; }
   let before = null;
@@ -3819,7 +3827,9 @@ function bindInspector(c) {
   const setVal = (k, mv) => {
     if (GROUP_OF[k]) setProp(c, { [k]: mv });
     else if (k === 'strokeW') { if (c.stroke) c.stroke.w = mv; }
+    else if (k.startsWith('box')) { if (c.box) c.box[{ boxPadX: 'padX', boxPadY: 'padY', boxAlpha: 'alpha' }[k]] = mv; }
     else if (k.startsWith('ef_')) { c.eff = c.eff || {}; c.eff[k.slice(3)] = +mv; }
+    else if (k.startsWith('bgBlur')) { c.bgBlur = c.bgBlur || { amt: 0.5, dim: 0.15 }; c.bgBlur[k === 'bgBlurAmt' ? 'amt' : 'dim'] = clamp(mv, 0, 1); }
     else if (k.startsWith('crop')) { c.crop = c.crop || { l: 0, r: 0, t: 0, b: 0 }; const f = { cropL: 'l', cropR: 'r', cropT: 't', cropB: 'b' }[k], other = { l: 'r', r: 'l', t: 'b', b: 't' }[f]; c.crop[f] = clamp(mv, 0, 0.95 - (c.crop[other] || 0)); }
     else if (k.startsWith('mask')) {
       const m = activeMask(c);
@@ -3896,7 +3906,9 @@ function bindInspector(c) {
   insp.querySelectorAll('[data-check]').forEach(cb => cb.onchange = () => {
     const b = snapshot(), id = cb.dataset.check;
     if (id === 'stroke') c.stroke = cb.checked ? { color: '#000000', w: 0.06 } : null;
+    if (id === 'box') { if (cb.checked) c.box = { color: '#000000', alpha: 1, padX: 0.22, padY: 0.12 }; else delete c.box; }
     if (id === 'shadow') c.shadow = cb.checked ? { color: '#000000', alpha: 0.9, dist: 5, blur: 0.047, angle: -45 } : null;
+    if (id === 'bgblur') { if (cb.checked) c.bgBlur = { amt: 0.5, dim: 0.15 }; else delete c.bgBlur; }
     if (id === 'tone2') c.tone2 = cb.checked ? { color: '#0066c5', side: 'bottom', line: 0, feather: 1.2, em: true } : null;
     commit(b); renderInspector(); requestDraw();
   });
@@ -3948,6 +3960,7 @@ function bindInspector(c) {
     q('#iFitW').onchange = (e) => { const b = snapshot(); if (e.target.checked) { c.fitWidth = 0.95; fitTextWidth(c); } else delete c.fitWidth; commit(b); renderInspector(); requestDraw(); };
     act('[data-al]', (el) => { c.align = el.dataset.al; force(['align']); });
     const sc = q('#iStrokeC'); if (sc) sc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.stroke.color || '#000000', { input: (col) => { c.stroke.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['stroke', 'color']); commit(b); renderInspector(); } } }); };
+    const bxc = q('#iBoxC'); if (bxc) bxc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.box.color || '#000000', { input: (col) => { c.box.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['box', 'color']); commit(b); renderInspector(); } } }); };
     const t2 = q('#iT2Color'); if (t2) t2.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.tone2.color || '#ffffff', { input: (col) => { c.tone2.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['tone2', 'color']); commit(b); renderInspector(); } } }); };
     for (const [sel, key, num] of [['#iT2Side', 'side', false], ['#iT2Line', 'line', true], ['#iT2Feather', 'feather', true]]) {
       const el = q(sel); if (!el) continue; let b0 = null;
@@ -4451,6 +4464,7 @@ function buildCapcutDraft(proj, base) {
         const pts = [...cuts].sort((a, b) => a - b);
         const fontPath = slash(fontFiles.get(c.font) || '');
         if (!fontPath) warn.add('PC에 없는 글꼴: ' + c.font);
+        if (c.box) warn.add('글자 뒤 상자 (CapCut 글자 「배경」으로 다시 해 주세요)');
         const baseStyle = (() => { try { return JSON.parse(e.mat.content).styles[0]; } catch { return {}; } })();
         const styles = [];
         for (let i = 0; i < pts.length - 1; i++) {
@@ -4484,6 +4498,7 @@ function buildCapcutDraft(proj, base) {
       }
       if (c.masks && c.masks.length) warn.add('마스크 (CapCut에서 다시 넣어 주세요)');
       if (R.cropOf(c)) warn.add('화면 자르기 (CapCut에서 다시 해 주세요)');
+      if (c.bgBlur) warn.add('배경 흐림 채우기 (CapCut 「배경 → 흐림」으로 다시 해 주세요)');
       const k = c.kfs || {};
       if (k.pos) { s.common_keyframes.push(kfEntry('KFTypePositionX', k.pos, q => q.x)); s.common_keyframes.push(kfEntry('KFTypePositionY', k.pos, q => q.y)); }
       if (k.scale) { s.common_keyframes.push(kfEntry('KFTypeScaleX', k.scale, q => q.v)); s.common_keyframes.push(kfEntry('KFTypeScaleY', k.scale, q => q.v)); }
@@ -5209,7 +5224,7 @@ async function hwEncoder() {
 }
 // 영상 클립 하나를 ffmpeg 로 순서대로 디코딩해서 프레임을 넘겨주는 장치
 function visibleRegion(c, m, W, H) {
-  if (!m || !m.w || !m.h || c.flipX || R.cropOf(c) || (c.rot || 0) !== 0) return null;
+  if (!m || !m.w || !m.h || c.flipX || R.cropOf(c) || c.bgBlur || (c.rot || 0) !== 0) return null;   // 배경 흐림은 원본 전체가 필요
   if (c.kfs && (c.kfs.pos || c.kfs.scale || c.kfs.rot)) return null;
   const sc = c.scale == null ? 1 : c.scale, fit = Math.min(W / m.w, H / m.h), s = fit * sc;
   const left = W / 2 + (c.x || 0) * W / 2 - m.w * s / 2, top = H / 2 - (c.y || 0) * H / 2 - m.h * s / 2;

@@ -66,6 +66,8 @@
   fadeIn?: 초, fadeOut?: 초,
   sfx?: true,         // audio 만: 효과음으로 취급
   crop?: { l, r, t, b },                                  // video·image: 원본 비율 0~0.9
+  bgBlur?: { amt, dim },                                  // video·image: 배경 흐림 채우기 — 같은 장면을 화면 꽉 차게 키워 흐리게 뒤에 깖. amt 흐림 0~1(기본 0.5), dim 어둡게 0~1(기본 0.15)
+  box?: { color, alpha, padX, padY },                     // text: 글자 뒤 상자 — 줄마다 그 줄 폭만큼. padX·padY = 글자 크기 배수(기본 0.22·0.12), alpha 기본 1
   mask?: { type: 'split', x, y, rot, feather, invert }    // video·image·compound: 분할 마스크 }
 ```
 

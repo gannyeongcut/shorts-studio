@@ -3619,7 +3619,7 @@ function projectPane() {
         <span class="k">저장</span><span>편집하면 자동으로 저장돼요</span>
       </div>
       <h3>한 번에</h3>
-      <div class="row-btns" style="margin-bottom:16px"><button id="pFxAll">모든 자막에 등장 효과·「!」 떨림</button><button id="pSfxAll">효과음 음량 맞추기</button><button id="pPrune">빈 트랙 정리</button></div>
+      <div class="row-btns" style="margin-bottom:16px"><button id="pFxAll">모든 자막에 등장 효과·「!」 떨림</button><button id="pSfxAll">효과음 음량 맞추기</button><button id="pPrune">빈 트랙 정리</button><button id="pGSpeed">전체 배속 바꾸기 (지금 ${globalSpeedNow()}×)</button></div>
       <h3>단축키</h3>
       <div class="keys">
         ${typeof keysHelpHtml === "function" ? keysHelpHtml() : ""}
@@ -3648,6 +3648,7 @@ function renderInspector() {
     insp.innerHTML = projectPane();
     $('#pFxAll').onclick = () => applyTextFx(allTexts());
     $('#pSfxAll').onclick = () => normalizeSfx([]);
+    $('#pGSpeed').onclick = globalSpeedDialog;
     $('#pPrune').onclick = () => { const b = snapshot(); const n = pruneEmptyTracks(); if (n) { commit(b); renderTimeline(); } toast(n ? `빈 트랙 ${n}개를 지웠어요` : '빈 트랙이 없어요'); };
     insp.querySelectorAll('[data-ptab]').forEach(b => b.onclick = () => { localStorage.setItem('projTab', b.dataset.ptab); insp.querySelectorAll('[data-ptab]').forEach(x => x.classList.toggle('on', x === b)); insp.querySelectorAll('[data-ppane]').forEach(x => x.classList.toggle('hidden', x.dataset.ppane !== b.dataset.ptab)); });
     if (typeof ttsBind === 'function') ttsBind(null);
@@ -5470,7 +5471,6 @@ async function exportVideo(out, opt, setP) {
 $('#btnImport').onclick = async () => importFiles(await ipcRenderer.invoke('open-files', { properties: ['openFile', 'multiSelections'], filters: [{ name: '영상·음성·이미지', extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }, { name: '모든 파일', extensions: ['*'] }] }));
 $('#btnNew').onclick = async () => { await confirmDiscard(); newProjectFromHome(); };
 $('#btnHome').onclick = goHome; $('#btnHome2').onclick = goHome;
-$('#btnGlobalSpeed').onclick = () => { menuPop.classList.add('hidden'); globalSpeedDialog(); };
 $('#btnRename').onclick = async () => { const n = await prompt2('프로젝트 이름', root.name); if (n) { root.name = n; setDirty(); } };
 $('#homeCreate').onclick = newProjectFromHome;
 $('#homeAll').onclick = () => { homeFolder = null; renderHome(); };

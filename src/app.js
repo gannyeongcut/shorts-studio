@@ -2920,6 +2920,69 @@ function speedMany(m) {
   toast(`${cs.length}개 클립 배속 기준×${+m.toFixed(3)} · 전체 ${Math.abs(d).toFixed(2)}초 ${d <= 0 ? '짧아짐' : '길어짐'}${extra ? ' · ' + extra : ''}`, extra ? 6000 : 3000);
   return { n: cs.length, linked: linked.length, capped, over, rebased, straddle, delta: d };
 }
+// ── 전체 배속 바꾸기 (2026-12-19): 쇼츠 빌드가 다 만든 뒤 건 전체 배속(root.x_speedup, 예 1.2)을 다른 값(1·1.1 …)으로.
+// 클립 배속 = 전체 배속 × 컷편집 배속 → 모든 클립을 한 번에: 시각 ×(S1/S2), 배속 ×(S2/S1). 컷편집에서 건 배속(손으로 바꾼 것 포함)은 그 몫으로 남음.
+// 한꺼번에 계산해 넣어 겹침·줄 밀림이 없고, 템플릿(복합) 안쪽까지 같이 늘이고 줄임. 영상·글자 경계는 원래 시각에서 바로 프레임에 맞추고
+// 배속은 「원본 구간 ÷ 새 길이」(컷마다 ±1% 흔들림 없음). 소리는 프레임에 안 맞춤(빌드와 같음). 메인 줄 연동·뒤 클립 당기기는 안 거침. 실행 취소 한 번
+const globalSpeedNow = () => +(root && root.x_speedup) || 1;
+function applyGlobalSpeed(S2) {
+  S2 = +S2; const S1 = globalSpeedNow();
+  if (!(S2 >= 0.25 && S2 <= 4)) throw new Error('전체 배속은 0.25~4 사이로 주세요');
+  if (Math.abs(S2 - S1) < 1e-9) return { from: S1, to: S2, n: 0, capped: 0 };
+  const k = S1 / S2, F = frame(), snapF = (t) => Math.round(t / F) * F;
+  let n = 0, capped = 0;
+  const one = (c) => {
+    const s0 = c.start, e0 = c.start + c.dur, src = c.dur * (c.speed || 1);
+    if (c.type === 'audio') { c.start = s0 * k; c.dur = c.dur * k; }
+    else { c.start = snapF(s0 * k); c.dur = Math.max(F, snapF(e0 * k) - c.start); }
+    const r = c.dur / (e0 - s0);
+    if (c.type === 'video' || c.type === 'audio') {
+      c.speed = +(src / c.dur).toFixed(6);
+      if (c.speed < SPEED_MIN - 1e-9 || c.speed > SPEED_MAX + 1e-9) capped++;
+      if (c.gsBase) c.gsBase = +(c.gsBase / k).toFixed(6);   // 그룹 배속 기준도 같은 비율 — 그룹 배속 숫자는 그대로
+    }
+    if (c.kfs) {   // 글자의 등장 효과(크기·흔들림)는 길이 그대로, 움직임(위치)만 같이 — 빌드와 같음
+      if (c.type === 'text') { if (c.kfs.pos) c.kfs = { ...c.kfs, pos: c.kfs.pos.map(q => ({ ...q, t: q.t * r })) }; }
+      else c.kfs = mapKfs(c.kfs, t => t * r);
+    }
+    if (c.type === 'compound') { if (c.in) c.in = c.in * k; for (const x of c.clips || []) one(x); }
+    n++;
+  };
+  for (const c of root.clips) one(c);
+  for (const nt of root.notes || []) nt.t = +(nt.t * k).toFixed(3);   // 메모 자리도 같이
+  if (Math.abs(S2 - 1) < 1e-9) delete root.x_speedup; else root.x_speedup = +S2.toFixed(4);
+  return { from: S1, to: S2, n, capped };
+}
+function globalSpeed(S2) {
+  if (scopePath.length) { toast('복합 클립 안에서 나와서 바꿔 주세요'); return; }
+  const before = snapshot(), total0 = R.projectDuration(root);
+  let r; try { r = applyGlobalSpeed(S2); } catch (e) { toast(e.message); return; }
+  if (!r.n) { toast(`이미 전체 ${r.to}배예요`); return; }
+  commit(before); renderTimeline(); renderInspector(); requestDraw();
+  const t1 = R.projectDuration(root);
+  toast(`전체 배속 ${r.from}× → ${r.to}× · ${total0.toFixed(2)}초 → ${t1.toFixed(2)}초 (컷편집 배속은 그대로)${r.capped ? ` · ⚠ ${r.capped}개는 배속 한계(${SPEED_MIN}~${SPEED_MAX}) 밖` : ''}`, 4500);
+  return r;
+}
+function globalSpeedDialog() {
+  if (!root) return;
+  const S1 = globalSpeedNow();
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="modal-box"><h2>전체 배속 바꾸기</h2>
+    <div class="mini">지금 전체 <b>${S1}×</b> · 길이 ${R.projectDuration(root).toFixed(2)}초. 컷편집에서 건 배속은 그대로 두고 전체 배속만 바꿔요 (Ctrl+Z 한 번에 되돌아감)</div>
+    <div class="row" style="margin:12px 0 4px;gap:6px;display:flex;align-items:center">
+      ${[1, 1.1, 1.2].map(v => `<button class="gsChip${Math.abs(v - S1) < 1e-9 ? ' accent' : ''}" data-v="${v}">${v}×</button>`).join('')}
+      <input id="gsNum" type="number" step="0.05" min="0.25" max="4" value="${S1}" style="width:72px;margin-left:8px"> ×
+    </div>
+    <div class="btns"><button class="c">취소</button><button class="accent o">바꾸기</button></div></div>`;
+  document.body.appendChild(m);
+  const close = () => m.remove(), num = m.querySelector('#gsNum');
+  m.querySelector('.c').onclick = close;
+  m.addEventListener('mousedown', (e) => { if (e.target === m) close(); });
+  m.querySelectorAll('.gsChip').forEach(b => b.onclick = () => { num.value = b.dataset.v; m.querySelectorAll('.gsChip').forEach(x => x.classList.toggle('accent', x === b)); });
+  num.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') m.querySelector('.o').click(); if (e.key === 'Escape') close(); });
+  m.querySelector('.o').onclick = () => { const v = parseFloat(num.value); if (!(v > 0)) return; close(); globalSpeed(v); };
+  num.focus(); num.select();
+}
 function matchLength() {
   const cs = selClips();
   const v = cs.find(c => c.type === 'video'), a = cs.find(c => c.type === 'audio' || c.type === 'text');
@@ -5407,6 +5470,7 @@ async function exportVideo(out, opt, setP) {
 $('#btnImport').onclick = async () => importFiles(await ipcRenderer.invoke('open-files', { properties: ['openFile', 'multiSelections'], filters: [{ name: '영상·음성·이미지', extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }, { name: '모든 파일', extensions: ['*'] }] }));
 $('#btnNew').onclick = async () => { await confirmDiscard(); newProjectFromHome(); };
 $('#btnHome').onclick = goHome; $('#btnHome2').onclick = goHome;
+$('#btnGlobalSpeed').onclick = () => { menuPop.classList.add('hidden'); globalSpeedDialog(); };
 $('#btnRename').onclick = async () => { const n = await prompt2('프로젝트 이름', root.name); if (n) { root.name = n; setDirty(); } };
 $('#homeCreate').onclick = newProjectFromHome;
 $('#homeAll').onclick = () => { homeFolder = null; renderHome(); };

@@ -240,6 +240,10 @@ function applyOp(op, out) {
       if (op.scale != null) { const s = +op.scale, base = c.scale == null ? 1 : c.scale; if (c.kfs && c.kfs.scale && c.kfs.scale.length && base) c.kfs.scale = c.kfs.scale.map(k => ({ ...k, v: k.v * s / base })); c.scale = s; }
       out.push(inner ? inner.parent.id : c.id); break;
     }
+    case 'global_speed': {   // 전체 배속 바꾸기(앱 「메뉴 → 전체 배속 바꾸기」와 같음): {op, to} — 컷편집 배속은 그대로, 모든 클립(템플릿 안쪽 포함) 한 번에
+      if (scopePath.length) throw new Error('global_speed: 복합 클립 안이 아니라 맨 바깥에서');
+      const r = applyGlobalSpeed(+op.to); op._gs = r; break;
+    }
     case 'shift': { for (const id of op.ids) { const c = get(id); c.start = Math.max(0, c.start + (+op.by)); out.push(id); } break; }
     case 'split': {
       const c = get(op.id), t = +op.t;
@@ -313,7 +317,7 @@ async function rpc(method, p) {
       const notes = (root.notes || []);
       const effects = Object.keys(R.EFFECTS).length ? Object.entries(R.EFFECTS).map(([fx, E]) => ({ fx, name: E.name, dur: E.dur, def: E.def })) : undefined;
       const text_anims = Object.entries(R.TEXT_ANIMS).map(([key, A]) => ({ key, name: A.name, side: A.side, ...(A.cursor ? { cursor: true } : {}), ...(A.mine ? { mine: true } : {}) }));
-      return { open: true, effects, text_anims, name: root.name, folder: projFolder, scope: scopePath.length ? 'compound' : 'root', time: r3(time), duration: r3(R.projectDuration(project)), playing: player.playing, fps: fps(), size: [project.width, project.height], selection, tracks: project.tracks.map(t => ({ id: t.id, name: t.name, type: t.type, main: !!t.main, clips: project.clips.filter(c => c.track === t.id).length })), notes: { open: notes.filter(n => !n.done).length, done: notes.filter(n => n.done).length } };
+      return { open: true, effects, text_anims, name: root.name, speedup: globalSpeedNow(), folder: projFolder, scope: scopePath.length ? 'compound' : 'root', time: r3(time), duration: r3(R.projectDuration(project)), playing: player.playing, fps: fps(), size: [project.width, project.height], selection, tracks: project.tracks.map(t => ({ id: t.id, name: t.name, type: t.type, main: !!t.main, clips: project.clips.filter(c => c.track === t.id).length })), notes: { open: notes.filter(n => !n.done).length, done: notes.filter(n => n.done).length } };
     }
     case 'clips': {
       needOpen();
@@ -361,7 +365,8 @@ async function rpc(method, p) {
       selection = [...new Set(touched)].filter(id => project.clips.some(c => c.id === id));
       renderTimeline(); renderInspector(); requestDraw();
       if (p.label) toast('Claude: ' + p.label, 3000);
-      return { ok: true, touched: selection, clips: selection.map(id => clipSummary(project.clips.find(c => c.id === id))) };
+      const gs = p.ops.map(op => op._gs).filter(Boolean).pop();
+      return { ok: true, ...(gs ? { global_speed: { from: gs.from, to: gs.to, duration: r3(R.projectDuration(root)) } } : {}), touched: selection, clips: selection.map(id => clipSummary(project.clips.find(c => c.id === id))) };
     }
     case 'undo': { needOpen(); ctlSource = 'claude'; try { undo(); } finally { ctlSource = null; } return { ok: true }; }
     case 'redo': { needOpen(); ctlSource = 'claude'; try { redo(); } finally { ctlSource = null; } return { ok: true }; }

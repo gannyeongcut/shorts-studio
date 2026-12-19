@@ -782,3 +782,6 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 /* 템플릿 카드 규격 통일 (2026-12-20 사용자): 폴더·새 폴더 카드도 템플릿 카드와 같은 9:16 */
 #templateList .tpl-box { aspect-ratio: 9/16; overflow: hidden; }
 #templateList .tpl-box canvas { height: 100%; width: 100%; object-fit: contain; }
+/* 템플릿 순서 옮기기 표시 */
+.tpl-btn.drop-l .tpl-box { box-shadow: -4px 0 0 #4f8cff; }
+.tpl-btn.drop-r .tpl-box { box-shadow: 4px 0 0 #4f8cff; }

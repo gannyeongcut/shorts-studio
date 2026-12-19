@@ -1135,7 +1135,7 @@ async function importCapcutPresets() {
 // 템플릿 폴더 (2026-12-20 사용자): 개인 파일 userData/preset-folders.json { folders:[{id,name}], map:{템플릿키: 폴더id} } — GitHub 안 올라감
 const tplKey = (tp) => tp.id || 'n:' + tp.name;
 let tplFolder = null;   // 지금 열린 폴더 (null = 전체)
-function loadTplFolders() { try { const d = JSON.parse(fs.readFileSync(path.join(PATHS.userData, 'preset-folders.json'), 'utf8')); return { folders: d.folders || [], map: d.map || {} }; } catch { return { folders: [], map: {} }; } }
+function loadTplFolders() { try { const d = JSON.parse(fs.readFileSync(path.join(PATHS.userData, 'preset-folders.json'), 'utf8')); return { folders: d.folders || [], map: d.map || {}, order: d.order || [] }; } catch { return { folders: [], map: {}, order: [] }; } }
 function saveTplFolders(d) { fs.writeFileSync(path.join(PATHS.userData, 'preset-folders.json'), JSON.stringify(d, null, 1)); }
 async function newTplFolder() {
   const n = await prompt2('새 폴더 이름', '새 폴더'); if (!n) return;
@@ -1165,6 +1165,23 @@ function tplDropTarget(el, folderId) {
   el.addEventListener('dragleave', () => el.classList.remove('drop'));
   el.addEventListener('drop', (e) => { el.classList.remove('drop'); const tp = tpOf(); if (!tp) return; e.preventDefault(); e.stopPropagation(); dragCur = -1; hideDropPh(); putTplInFolder(tp, folderId); });
 }
+// 템플릿 카드끼리: 끌어다 다른 카드 왼쪽·오른쪽 절반에 놓으면 그 앞·뒤로 순서 옮김 (2026-12-20 사용자)
+function tplReorderTarget(el, tp, shown) {
+  const dragTp = () => { const d = DRAG_ADD[dragCur]; return d && d.info && d.info.tp; };
+  const side = (e) => { const r = el.getBoundingClientRect(); return e.clientX < r.left + r.width / 2 ? 'l' : 'r'; };
+  const clear = () => el.classList.remove('drop-l', 'drop-r');
+  el.addEventListener('dragover', (e) => { const d = dragTp(); if (!d || d === tp) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; clear(); el.classList.add('drop-' + side(e)); });
+  el.addEventListener('dragleave', clear);
+  el.addEventListener('drop', (e) => {
+    clear(); const d = dragTp(); if (!d || d === tp) return; e.preventDefault(); e.stopPropagation(); dragCur = -1; hideDropPh();
+    const keys = shown.map(tplKey).filter(k => k !== tplKey(d));
+    let i = keys.indexOf(tplKey(tp)); if (side(e) === 'r') i++;
+    keys.splice(i, 0, tplKey(d));
+    const fd = loadTplFolders(); fd.order = keys;
+    if ((fd.map[tplKey(d)] || null) !== (fd.map[tplKey(tp)] || null)) { if (fd.map[tplKey(tp)]) fd.map[tplKey(d)] = fd.map[tplKey(tp)]; else delete fd.map[tplKey(d)]; }   // 다른 폴더 카드 옆에 놓으면 그 폴더로
+    saveTplFolders(fd); renderTemplates();
+  });
+}
 function tplFolderCard(label, ic, onOpen) {
   const b = document.createElement('button'); b.className = 'tpl-btn tpl-folder';
   b.innerHTML = `<div class="tpl-box">${icon(ic)}</div><div class="tn"></div>`;
@@ -1193,7 +1210,10 @@ function renderTemplates() {
       }
     }
   }
-  TEMPLATES.forEach((tp, i) => {
+  // 순서: preset-folders.json 의 order(카드를 끌어 바꾼 순서) → 없는 것은 원래 순서대로 뒤에
+  const oi = new Map(fd.order.map((k, i) => [k, i])), base = new Map(TEMPLATES.map((t, i) => [t, i]));
+  const shown = TEMPLATES.slice().sort((a, b) => ((oi.has(tplKey(a)) ? oi.get(tplKey(a)) : 1e6 + base.get(a)) - (oi.has(tplKey(b)) ? oi.get(tplKey(b)) : 1e6 + base.get(b))));
+  shown.forEach((tp, i) => {
     if (q ? !tp.name.toLowerCase().includes(q) : inFolder(tp) !== tplFolder) return;
     const b = document.createElement('button'); b.className = 'tpl-btn';
     const tbox = document.createElement('div'); tbox.className = 'tpl-box';
@@ -1221,6 +1241,7 @@ function renderTemplates() {
     });
     dragToTimeline(b, (t) => applyTemplate(tp, t), { kind: 'tpl', type: 'compound', label: tp.name, tp, span: (t) => { const st = t < 0.3 ? 0 : t; return [st, tp.cc ? 3 : Math.max(1, (contentEnd() || 60) - st)]; } });
     b.onclick = null;
+    tplReorderTarget(b, tp, shown);
     box.appendChild(b);
     if (tp.cc) { if (tp.thumb) { cv.remove(); tbox.style.backgroundImage = `url('${fileUrl(tp.thumb)}')`; tbox.style.backgroundSize = 'contain'; tbox.style.backgroundPosition = 'center'; tbox.style.backgroundRepeat = 'no-repeat'; } }
     else drawTemplateThumb(cv, tp);

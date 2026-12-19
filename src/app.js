@@ -1108,7 +1108,8 @@ function loadTemplates() {
   try { TEMPLATES = TEMPLATES.concat(JSON.parse(fs.readFileSync(path.join(PATHS.userData, 'capcut-presets.json'), 'utf8'))); } catch { }
 }
 // 사용자 캡컷의 「나의 사전 설정」을 읽기만 해서 통째로 옮김 (캡컷 화면 순서 그대로). 캡컷 파일은 안 건드림
-const ccPresetDir = () => path.join(os.homedir(), 'Movies', 'CapCut', 'User Data', 'Presets', 'Combination', 'Presets');
+const ccPresetDir = () => process.platform === 'darwin' ? path.join(os.homedir(), 'Movies', 'CapCut', 'User Data', 'Presets', 'Combination', 'Presets')
+  : path.join(process.env.LOCALAPPDATA || '', 'CapCut', 'User Data', 'Presets', 'Combination', 'Presets');   // 윈도우 캡컷 (2026-12-20)
 async function importCapcutPresets() {
   const dir = ccPresetDir();
   let names = [];
@@ -6129,13 +6130,16 @@ $('#tlScroll').addEventListener('dragleave', (e) => { if (!tlScroll.contains(e.r
 $('#presetSearch').addEventListener('keydown', (e) => e.stopPropagation());
 // 메뉴
 const menuPop = $('#menuPop'), trackMenu = $('#trackMenu');
+
 $('#btnMenu').onclick = (e) => { e.stopPropagation(); menuPop.classList.toggle('hidden'); };
 // 맥: 위 막대(홈·메뉴·제목·내보내기) 없앰 — 그만큼 화면을 넓게 (2026-12-19 사용자). 메뉴는 맥 메뉴바 「파일」로, 내보내기는 오른쪽 칸 위로, 제목은 플레이어 머리줄에
 let setTlH = () => {};
 const CENTER_MIN = 560;   // 맥 가운데(플레이어) 칸 최소 너비 — style.css 의 minmax(560px,…) 와 같게
 // 맥처럼 화면 배치(ㄷ 모양 재생 줄·타임라인, 틈 5px) — 윈도우도 같이 (2026-12-20 사용자). 위 메뉴 줄 숨기기·내보내기 버튼 옮기기만 맥 전용
 document.documentElement.classList.add('lay');
-if (IS_MAC) { document.documentElement.classList.add('mac'); $('#right').prepend($('#btnExport')); }
+document.documentElement.classList.add('notop');   // 위 메뉴 줄 없음 — 맥·윈도우 모두 (2026-12-20 사용자)
+$('#right').prepend($('#btnExport'));   // 내보내기는 오른쪽 칸 위
+if (IS_MAC) document.documentElement.classList.add('mac');   // 윈도우도 홈·메뉴 버튼·프로젝트 이름 없이 (2026-12-20 사용자)
 {
   // 재생 줄은 플레이어 칸 아래로 튀어나와 타임라인 도구 줄 가운데 자리를 차지 — 플레이어 칸이 ㅗ 모양으로 내려옴, 그만큼 미리보기 크게 (2026-12-19 사용자 그림)
   let fitTransport = () => {

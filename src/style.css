@@ -734,10 +734,10 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .hsort button.on { background: #3d3d42; color: #fff; }
 
 /* 맥: 위 막대 없앰 (2026-12-19) */
-html.mac #topbar { display: none; }
-html.mac body { grid-template-rows: minmax(0,1fr) 5px var(--tl-h); padding-top: 4px; }
-html.mac #right { position: relative; }
-html.mac #right > #btnExport { position: absolute; top: 5px; right: 8px; z-index: 5; height: 28px; }
+html.notop #topbar { display: none; }
+html.notop body { grid-template-rows: minmax(0,1fr) 5px var(--tl-h); padding-top: 4px; }
+html.notop #right { position: relative; }
+html.notop #right > #btnExport { position: absolute; top: 5px; right: 8px; z-index: 5; height: 28px; }
 .drop-ph { pointer-events: none; z-index: 6; }
 .drop-ph.newrow { position: absolute; bottom: auto !important; }   /* 새 줄: #tlInner 안, 맨 위 줄 위 빈 곳 */
 .drag-card { position: fixed; z-index: 9999; pointer-events: none; opacity: .75; margin: 0; }   /* 끄는 카드 그림 (타임라인 안에선 숨김) */
@@ -752,8 +752,7 @@ html.lay #tlTools { height: 30px; }   /* 재생 줄 위아래 여백 줄임 — 
 /* 맥: 칸 사이 틈 전부 같게 — 위·아래·양옆·칸 사이·재생 줄 둘레 모두 5px (2026-12-19 사용자) */
 html.lay #workspace { grid-template-columns: minmax(200px, var(--left-w)) 5px minmax(560px,1fr) 5px minmax(200px, var(--right-w)); }   /* 가운데 최소 560px (app.js CENTER_MIN) */
 html.lay #transport .tc { white-space: nowrap; }
-html.mac body { padding: 5px; grid-template-rows: minmax(0,1fr) 5px calc(var(--tl-h) - 18px); }   /* 도구 줄 18px 줄인 만큼 위 칸 키움 */
-html.lay:not(.mac) body { padding: 0 5px 5px; grid-template-rows: 34px minmax(0,1fr) 5px calc(var(--tl-h) - 18px); }   /* 윈도우: 맥 배치 그대로 + 위 메뉴 줄은 남김 (메뉴·내보내기 버튼이 거기 있음, 2026-12-20 사용자) */
+html.notop body { padding: 5px; grid-template-rows: minmax(0,1fr) 5px calc(var(--tl-h) - 18px); }   /* 도구 줄 18px 줄인 만큼 위 칸 키움 */
 /* 맥: 타임라인 칸을 실제로 ㄷ 모양으로 잘라 냄 (clip-path, app.js fitTransport) */
 #notchLine { display: none; position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 50; }
 html.lay .hsplit:hover, html.lay .hsplit.drag { background: none; }
@@ -773,3 +772,4 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
 #tlAddTrack button { display: none !important; }   /* 「+ 줄 추가」 버튼 없앰 — 줄은 끌어 놓을 때 알아서 생김 (2026-12-19 사용자) */
 #tlAddTrack { background: transparent; }   /* 버튼 없앤 자리의 까만 띠도 없앰 (2026-12-19 사용자) */
+

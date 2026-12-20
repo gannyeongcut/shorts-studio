@@ -4441,13 +4441,20 @@ const canAdj = (c) => c.type === 'video' || (c.type === 'image' && !c.shape) || 
 function setAdj(c, k, v) { const a = { ...(c.adj || {}) }; if (v) a[k] = v; else delete a[k]; if (Object.keys(a).length) c.adj = a; else delete c.adj; }
 const putAdj = (c, a) => { if (a) c.adj = clone(a); else delete c.adj; };
 let adjClip;   // 복사해 둔 조정값 (undefined = 아직 안 함, null = 원본 그대로)
-// 조정 사전 설정: userData/my-adj-presets.json = [{ name, adj }] (저장소 밖 개인 파일). 그때그때 읽어서 앱을 안 껐다 켜도 바뀐 게 보임 (2026-12-20 사용자)
+// 조정 사전 설정: userData/my-adj-presets.json = [{ name, adj, part? }] · part 'detail' = 세부(선명도·노이즈 제거)만 넣고 색은 안 건드림 (저장소 밖 개인 파일). 그때그때 읽어서 앱을 안 껐다 켜도 바뀐 게 보임 (2026-12-20 사용자)
 const adjPresetFile = () => path.join(PATHS.userData, 'my-adj-presets.json');
 function adjPresets() { try { const a = JSON.parse(fs.readFileSync(adjPresetFile(), 'utf8')); return Array.isArray(a) ? a.filter(p => p && p.name && p.adj && typeof p.adj === 'object') : []; } catch { return []; } }
 const saveAdjPresets = (a) => { try { fs.writeFileSync(adjPresetFile(), JSON.stringify(a, null, 1)); return true; } catch (e) { toast('사전 설정을 저장하지 못했어요: ' + e.message, 5000); return false; } };
+const ADJ_DETAIL = Object.keys(R.ADJ).filter(k => R.ADJ[k].g === '세부');
+function putAdjPreset(c, p) {
+  const keep = p.part === 'detail' ? Object.keys(R.ADJ).filter(k => !ADJ_DETAIL.includes(k)) : ADJ_DETAIL.some(k => +p.adj[k]) ? [] : ADJ_DETAIL;   // 세부 값이 없는 색 설정은 넣어 둔 노이즈 제거·선명도를 안 지움
+  const a = { ...(c.adj || {}) };
+  for (const k of Object.keys(R.ADJ)) if (!keep.includes(k)) { if (+p.adj[k]) a[k] = p.adj[k]; else delete a[k]; }
+  putAdj(c, Object.keys(a).length ? a : null);
+}
 function adjPaneHtml(c) {
   const ks = Object.keys(R.ADJ), gs = [...new Set(ks.map(k => R.ADJ[k].g))];
-  const mine = sec('adjp', '내 사전 설정', `<div class="row-btns">${adjPresets().map((p, i) => `<button data-adjp="${i}" title="누르면 고른 클립에 이 값이 들어가요. 오른쪽 클릭 = 지우기">${escapeHtml(p.name)}</button>`).join('')}<button id="iAdjSave" title="지금 조정값을 이름 붙여 저장해요">+ 지금 값 저장</button></div>`);
+  const mine = sec('adjp', '내 사전 설정', `<div class="row-btns">${adjPresets().map((p, i) => `<button data-adjp="${i}" title="${p.part === 'detail' ? '누르면 선명도·노이즈 제거만 들어가고 색은 그대로예요' : '누르면 고른 클립에 이 값이 들어가요'}. 오른쪽 클릭 = 지우기">${escapeHtml(p.name)}${p.part === 'detail' ? ' <span class="adj-part">세부만</span>' : ''}</button>`).join('')}<button id="iAdjSave" title="지금 조정값을 이름 붙여 저장해요">+ 지금 값 저장</button><button id="iAdjSaveD" title="선명도·노이즈 제거만 저장해요. 다른 클립에 넣어도 그 클립의 색은 안 바뀌어요">+ 세부만 저장</button></div>`);
   return mine + gs.map((g, i) => sec('adj' + i, g, ks.filter(k => R.ADJ[k].g === g).map(k => prop(`<span class="adj-l" data-adj0="${k}" title="두 번 누르면 0으로">${R.ADJ[k].name}</span>`, 'adj_' + k, adjVal(c, k))).join(''), { reset: true })).join('') +
     `<div class="row-btns"><button id="iAdjCopy">조정 복사</button><button id="iAdjPaste" ${adjClip === undefined ? 'disabled' : ''}>조정 붙여넣기</button><button id="iAdjClear">모두 초기화</button></div>
     <div class="row-btns"><button id="iAdjTrack" title="같은 줄에 있는 영상·사진 전부를 지금 값과 똑같이 맞춰요">같은 줄 전체에 적용</button></div>
@@ -4995,22 +5002,25 @@ function bindInspector(c) {
     q('#iAdjClear').onclick = () => { adjAct(adjCs(), o => putAdj(o, null)); };
     insp.querySelectorAll('[data-adjp]').forEach(el => {
       const p = adjPresets()[+el.dataset.adjp]; if (!p) return;
-      el.onclick = () => { const cs = adjCs(); toast(adjAct(cs, o => putAdj(o, p.adj)) ? `「${p.name}」 넣었어요${cs.length > 1 ? ` (클립 ${cs.length}개)` : ''}` : '이미 같은 값이에요'); };
+      el.onclick = () => { const cs = adjCs(); toast(adjAct(cs, o => putAdjPreset(o, p)) ? `「${p.name}」 넣었어요${cs.length > 1 ? ` (클립 ${cs.length}개)` : ''}` : '이미 같은 값이에요'); };
       el.oncontextmenu = async (e) => {
         e.preventDefault(); e.stopPropagation();
         if (await choose2(`「${escapeHtml(p.name)}」 사전 설정을 지울까요?`, '이미 넣은 클립의 색은 그대로예요.', ['지우기', '취소']) !== 0) return;
         if (saveAdjPresets(adjPresets().filter(o => o.name !== p.name))) renderInspector();
       };
     });
-    q('#iAdjSave').onclick = async () => {
-      if (!R.adjOf(c)) { toast('조정값이 모두 0이에요 — 먼저 막대를 움직여 주세요'); return; }
-      const adj = clone(c.adj), n = await prompt2('조정 사전 설정 이름', '내 색 ' + (adjPresets().length + 1));
+    const saveAdj = async (detail) => {
+      const adj = Object.fromEntries(Object.entries(c.adj || {}).filter(([k, v]) => +v && (!detail || ADJ_DETAIL.includes(k))));
+      if (!Object.keys(adj).length) { toast(detail ? '선명도와 노이즈 제거가 모두 0이에요 — 먼저 막대를 움직여 주세요' : '조정값이 모두 0이에요 — 먼저 막대를 움직여 주세요'); return; }
+      const n = await prompt2(detail ? '세부 사전 설정 이름 (선명도·노이즈 제거만)' : '조정 사전 설정 이름', (detail ? '노이즈 제거 ' : '내 색 ') + (adjPresets().length + 1));
       if (!n) return;
       const a = adjPresets(), same = a.find(p => p.name === n);
       if (same && await choose2(`「${escapeHtml(n)}」이(가) 이미 있어요`, '지금 값으로 바꿀까요?', ['바꾸기', '취소']) !== 0) return;
-      if (same) same.adj = adj; else a.push({ name: n, adj });
+      const p = { name: n, adj, ...(detail ? { part: 'detail' } : {}) };
+      if (same) a[a.indexOf(same)] = p; else a.push(p);
       if (saveAdjPresets(a)) { renderInspector(); toast(`「${n}」 조정 사전 설정으로 저장했어요`); }
     };
+    q('#iAdjSave').onclick = () => saveAdj(false); q('#iAdjSaveD').onclick = () => saveAdj(true);
     q('#iAdjTrack').onclick = () => {
       const cs = clipsOn(c.track).filter(o => o.type === 'video' || (o.type === 'image' && !o.shape));
       if (!cs.length) { toast('같은 줄에 영상이나 사진이 없어요'); return; }

@@ -68,7 +68,7 @@
   crop?: { l, r, t, b },                                  // video·image: 원본 비율 0~0.9
   bgBlur?: { amt, dim },                                  // video·image: 배경 흐림 채우기 — 같은 장면을 화면 꽉 차게 키워 흐리게 뒤에 깖. amt 흐림 0~1(기본 0.5), dim 어둡게 0~1(기본 0.15)
   mask?: { type: 'split', x, y, rot, feather, invert },   // video·image·compound: 분할 마스크
-  adj?: { bright, contrast, exposure, high, shadow, sat, temp, tint, sharp },   // video·image·compound: 색 조정(밝기·대비·노출·밝은 부분·어두운 부분·채도·색온도·색조·선명도). 값은 −100~100 정수(sharp 만 0~100), 0 인 값은 안 적음, 없으면 원본 그대로. temp + = 따뜻하게(노랑), tint + = 자홍·− = 초록. 식은 render.js 의 adjParams. 강냉컷 전용(CapCut 내보내기는 무시)
+  adj?: { bright, contrast, exposure, high, shadow, sat, temp, tint, sharp, noise },   // video·image·compound: 색 조정(밝기·대비·노출·밝은 부분·어두운 부분·채도·색온도·색조·선명도·노이즈 제거). 값은 −100~100 정수(sharp·noise 는 0~100), 0 인 값은 안 적음, 없으면 원본 그대로. temp + = 따뜻하게(노랑), tint + = 자홍·− = 초록. 식은 render.js 의 adjParams. 강냉컷 전용(CapCut 내보내기는 무시)
   trans?: { type: 'flash'|'white'|'cross'|'blur'|'slide'|'whip'|'zoom', dur: 초, dir?: 'left'|'right'|'up'|'down'(slide·whip 만 — 화면이 움직이는 쪽, 없으면 left), with?: '앞 컷 id' }   // video·image: 같은 줄에서 바로 앞에 붙은 컷과의 화면 전환(경계 한가운데, 컷 길이는 그대로). 뒤 컷에 적음. with 가 지금 앞 컷과 다르면 안 걸림, 없으면 앞 컷이 누구든 걸림. 강냉컷 전용(CapCut 내보내기는 무시) }
 ```
 

@@ -730,6 +730,9 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .trb.on i { box-shadow: 0 0 0 2px #fff; }
 .trb.ghost i { background: none; border: 1.5px dashed var(--accent); box-shadow: none; }
 .an-ctl { margin-top: 12px; border-top: 1px solid #2c2c2f; padding-top: 8px; }
+/* 조정 사전 설정 */
+.adj-part { font-size: 10px; color: var(--dim); margin-left: 3px; }
+
 /* 길이 고정 */
 .an-pin { display: flex; align-items: center; gap: 10px; min-height: 28px; }
 .an-pin .chkrow { margin: 0; }

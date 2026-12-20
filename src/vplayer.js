@@ -5,26 +5,26 @@
 // 줄(트랙)마다 지금 컷 + 다음 컷 2개까지만 칸을 둠. 소리는 src/vaudio.js(준비 전인 컷만 기본 재생기가 <audio> 로 대신).
 // 못 여는 파일은 failed 로 표시 → 그 컷만 기본 재생기가 맡음.
 // 끌기(2026-12-20 사용자, OpenReel 링 버퍼 + FreeCut 끌기 저장소 생각): 풀린 장면을 원본 화질 그대로 원본별로 모아 둠
-// (한도 = 컴퓨터 메모리의 6.25%, 256MB~2GB — 32GB 컴퓨터면 2GB ≈ 1080p 240장 ≈ 10초). 처음엔 640px 로 줄였는데, 9:16 꽉 채우기면
+// (한도 = 설정 「그래픽 메모리」, 자동이면 그래픽카드 메모리의 1/6 · 최대 2GB ≈ 1080p 240장 ≈ 10초). 처음엔 640px 로 줄였는데, 9:16 꽉 채우기면
 // 원본 1px 이 미리보기에서 1.19px 로 커져서 줄인 장면은 흐렸음(2026-12-20 사용자 「우리 것만 열화할 이유 있나?」).
 // 재생선을 끌면 모아 둔 장면을 바로 보여 줌(그대로 최종 화질). 없으면 앞으로 끌 때는 풀던 자리에서 이어서 풀고 끄는 쪽으로 몇 장 더 풀어 둠,
 // 뒤로 끌 때는 1초 앞에서부터 풀어 그 사이를 다 모아 둠(다음 뒤로 끌기는 바로 나옴). 멀리 뛸 때만 그 자리에서 새로 풂.
 'use strict';
 const MB = require('./lib/mediabunny.cjs');
 
-const MAXQ = 5;          // 칸마다 미리 풀어 둘 장면 수 (1080p 한 장 ≈ 8MB)
 // 풀린 장면(VideoFrame)은 받자마자 칸의 그림판에 옮겨 그리고 바로 돌려줌 — 디코더는 내준 장면을 몇 장 넘게 돌려받지 못하면 멈추고,
 // 지금 컷·다음 컷 디코더가 같이 장면을 쥐고 있으면 서로 막혀 재생 속도를 겨우 따라갔음 (시험: 혼자면 5초 분량 121장을 0.26초, 10장 쥐면 8장에서 멈춤)
 const AHEAD = 2.5;       // 몇 초 앞 컷부터 칸을 만들어 둘지
-const NEXT_PER_TRACK = 2;  // 줄마다 미리 준비할 다음 컷 수
 const BEHIND = 0.5;      // 재생 중 풀기가 이만큼(초) 뒤처지면 지금 자리로 건너뜀
-const CACHE_BYTES = Math.max(256e6, Math.min(2e9, require('os').totalmem() * 0.0625));   // 끌기용 장면 모음 한도
-const AHEAD_N = 4;       // 앞으로 끌 때 더 풀어 둘 장면 수 (FreeCut 은 끄는 쪽 3장)
+// 「미리 풀기 양」(설정): 줄마다 준비할 다음 컷 수 · 칸마다 미리 풀어 둘 장면 수(1080p 한 장 ≈ 8MB) · 앞으로 끌 때 더 풀어 둘 장면 수(FreeCut 은 3장)
+const LEVELS = { low: { next: 1, maxq: 3, ahead: 2 }, normal: { next: 2, maxq: 5, ahead: 4 }, high: { next: 3, maxq: 6, ahead: 6 } };
 const BACK_FILL = 1.0;   // 뒤로 끌다 모아 둔 게 없으면 이만큼(초) 앞에서부터 풀어 모아 둠
 const SCRUB_JUMP = 1.5;  // 멈춰서 앞으로 이만큼(초) 안이면 풀던 자리에서 이어서 풂
 
 function createVPlayer(dep) {
-  // dep: { pathOf(clip) → 파일 경로|null, srcTime(clip, t) → 원본 시각, requestDraw() }
+  // dep: { pathOf(clip) → 파일 경로|null, srcTime(clip, t) → 원본 시각, requestDraw(), cacheBytes() → 끌기용 장면 모음 한도(바이트), level() → 'low'|'normal'|'high' }
+  const LV = () => LEVELS[dep.level && dep.level()] || LEVELS.normal;
+  const CACHE_BYTES = () => (dep.cacheBytes && dep.cacheBytes()) || 1e9;
   const files = new Map();     // 경로 → { input, track, ready, failed }
   const slots = new Map();     // 클립 id → 칸
   const lastShown = new Map(); // 줄 → 마지막으로 보인 { img, w, h } (새 칸이 아직 장면이 없을 때 대신 보여 줌)
@@ -46,7 +46,7 @@ function createVPlayer(dep) {
     if (!f.cache || findC(f, it.ts)) return;
     let cv = null;
     const need = it.w * it.h * 4;
-    while (ring.length && ringBytes + need > CACHE_BYTES) {   // 한도를 넘으면 오래 넣은 것부터 버림 (지금 화면에 보이는 그림판은 다시 안 씀)
+    while (ring.length && ringBytes + need > CACHE_BYTES()) {   // 한도를 넘으면 오래 넣은 것부터 버림 (지금 화면에 보이는 그림판은 다시 안 씀)
       const old = ring.shift(); const a = old.f.cache, i = a ? a.indexOf(old.e) : -1; if (i >= 0) a.splice(i, 1);
       ringBytes -= old.e.cv.width * old.e.cv.height * 4; if (!cv && !inUse(old.e.cv)) cv = old.e.cv;
     }
@@ -91,7 +91,7 @@ function createVPlayer(dep) {
     closeS(sample);
     return it;
   }
-  const give = (s, it) => { if (it && !it.cached && s.free.length < MAXQ + 3) s.free.push(it.cv); };
+  const give = (s, it) => { if (it && !it.cached && s.free.length < LV().maxq + 3) s.free.push(it.cv); };
   function makeSlot(clip, p) {
     const f = file(p);
     const s = { id: clip.id, track: clip.track, path: p, f, sink: null, gen: 0, q: [], free: [], shown: null, img: null, shownFor: null,
@@ -106,7 +106,7 @@ function createVPlayer(dep) {
     s.shown = it; s.img = it.cv;
   }
   function stopPump(s) { s.gen++; for (const x of s.q) give(s, x); s.q.length = 0; s.mode = null; s.ended = false; if (s.wake) { s.wake(); s.wake = null; } }
-  // 재생: t 부터 장면을 차례로 풀어 queue 에 MAXQ 장까지 쌓아 둠
+  // 재생: t 부터 장면을 차례로 풀어 queue 에 maxq 장까지 쌓아 둠
   async function pump(s, t) {
     stopPump(s); stat.restarts++;
     const gen = s.gen; s.mode = 'play'; s.itStart = t;
@@ -114,7 +114,7 @@ function createVPlayer(dep) {
     const it = sinkOf(s).samples(Math.max(0, t));
     try {
       while (gen === s.gen && !s.dead) {
-        if (s.q.length >= MAXQ) { await new Promise(r => { s.wake = r; }); continue; }
+        if (s.q.length >= LV().maxq) { await new Promise(r => { s.wake = r; }); continue; }
         const r = await it.next();
         if (gen !== s.gen || s.dead) { r.value && closeS(r.value); break; }
         if (r.done) { s.ended = true; break; }
@@ -167,7 +167,7 @@ function createVPlayer(dep) {
         // 앞으로 끄는 중이면 끄는 쪽으로 몇 장 더 풀어 모아 둠 (새 요청이 오면 바로 그만)
         if (s.dead || s.mode === 'play' || s.dir <= 0 || !s.sit || !s.f.ok) break;
         let n = 0;
-        while (n < AHEAD_N && s.shownFor === s.stillWant && !s.dead && s.mode !== 'play') {
+        while (n < LV().ahead && s.shownFor === s.stillWant && !s.dead && s.mode !== 'play') {
           let it = s.peek; s.peek = null;
           if (!it) { const r = await s.sit.next(); if (s.dead || s.mode === 'play') { r.value && closeS(r.value); break; } if (r.done) break; it = grab(s, r.value); addC(s.f, it); }
           if (s.cur && s.cur !== s.shown) give(s, s.cur); s.cur = it; n++;
@@ -201,11 +201,11 @@ function createVPlayer(dep) {
     for (const L of byTrack.values()) {
       L.next.sort((a, b) => a.start - b.start);
       for (const c of L.act) keep.add(c.id);
-      for (const c of L.next.slice(0, NEXT_PER_TRACK)) keep.add(c.id);
+      for (const c of L.next.slice(0, LV().next)) keep.add(c.id);
     }
     for (const s of [...slots.values()]) if (!keep.has(s.id)) kill(s, true);
     for (const L of byTrack.values()) {
-      for (const c of [...L.act, ...L.next.slice(0, NEXT_PER_TRACK)]) {
+      for (const c of [...L.act, ...L.next.slice(0, LV().next)]) {
         const p = dep.pathOf(c);
         let s = slots.get(c.id);
         if (s && s.path !== p) { kill(s, false); s = null; }
@@ -249,7 +249,11 @@ function createVPlayer(dep) {
     for (const f of files.values()) { f.disposed = true; try { f.input && f.input.dispose && f.input.dispose(); } catch { } }
     files.clear();
   }
+  // 한도를 낮췄으면 바로 줄임
+  function trimCache() {
+    while (ring.length && ringBytes > CACHE_BYTES()) { const old = ring.shift(); const a = old.f.cache, i = a ? a.indexOf(old.e) : -1; if (i >= 0) a.splice(i, 1); ringBytes -= old.e.cv.width * old.e.cv.height * 4; }
+  }
   function stats() { return { ...stat, slots: slots.size, queued: [...slots.values()].reduce((a, s) => a + s.q.length, 0) }; }
-  return { handles, sync, source, blank, busy, resetAll, stats, slots };
+  return { handles, sync, source, blank, busy, resetAll, stats, slots, trimCache, cacheUsed: () => ringBytes };
 }
 module.exports = { createVPlayer };

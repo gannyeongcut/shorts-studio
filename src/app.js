@@ -1521,6 +1521,22 @@ function requestDraw() { needDraw = true; }
 // 새 재생기(시험): 설정 「새 재생기」를 켜면 영상 장면은 vplayer, 소리는 vaudio 가 맡음 (소리가 준비 전인 컷만 아래 player 가 <audio> 로 대신)
 const newPlayerOn = () => localStorage.getItem('newPlayer') === '1';
 const vpPathMemo = new Map();
+// ── 새 재생기가 그래픽카드를 얼마나 쓸지 (2026-12-20 사용자: 그래픽카드 메모리에 맞춰 자동 + 설정에서 올리고 내리기) ──
+// 그래픽 메모리 = 윈도우 장치 기록(HardwareInformation.qwMemorySize, 카드마다 정확한 바이트). 못 읽으면 컴퓨터 메모리로 어림
+let gpuVram = +localStorage.getItem('gpuVram') || 0;
+function detectVram() {
+  if (process.platform !== 'win32') return;
+  require('child_process').execFile('reg', ['query', 'HKLM\\SYSTEM\\ControlSet001\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}', '/s', '/v', 'HardwareInformation.qwMemorySize'], { windowsHide: true }, (err, out) => {
+    const v = Math.max(0, ...[...String(out || '').matchAll(/REG_QWORD\s+0x([0-9a-f]+)/gi)].map(x => parseInt(x[1], 16)));
+    if (v > 0) { gpuVram = v; localStorage.setItem('gpuVram', String(v)); VP.trimCache(); }
+  });
+}
+setTimeout(detectVram, 1500);
+const VP_FRAME = 1920 * 1080 * 4;   // 1080p 한 장
+const vpAutoBytes = () => gpuVram ? clamp(gpuVram / 6, 256e6, 2e9) : clamp(os.totalmem() * 0.0625, 256e6, 2e9);   // 자동 = 그래픽 메모리의 1/6 (12GB → 2GB)
+const vpMaxBytes = () => gpuVram ? Math.max(512e6, gpuVram / 2) : 4e9;                                             // 막대 끝 = 그래픽 메모리의 절반
+const vpCacheBytes = () => { const mb = +localStorage.getItem('vpCacheMB'); return mb > 0 ? clamp(mb * 1e6, 256e6, vpMaxBytes()) : vpAutoBytes(); };
+const vpLevel = () => localStorage.getItem('vpLevel') || 'normal';
 const VP = require('./vplayer.js').createVPlayer({
   pathOf: (c) => {   // 매 화면 컷마다 불려서 2초 기억 — readyVideoProxy 는 사본이 없으면 매번 디스크를 봄 (잘게 자른 프로젝트에서 화면 갱신이 초당 9번까지 떨어졌음)
     const m = mediaById(c.mediaId); if (!m || m.type !== 'video') return null;
@@ -1532,7 +1548,8 @@ const VP = require('./vplayer.js').createVPlayer({
     const lt0 = c._post && t >= clipEnd(c) - 1e-3 ? Math.max(0, c.dur - frame()) : t - c.start;
     return Math.min(c.in + lt0 * (c.speed || 1), c.in + c.dur * (c.speed || 1) - 0.02);
   },
-  requestDraw: () => requestDraw()
+  requestDraw: () => requestDraw(),
+  cacheBytes: () => vpCacheBytes(), level: () => vpLevel()
 });
 const vpHandles = (c) => newPlayerOn() && VP.handles(c);
 // 새 재생기의 소리: 컷마다 ffmpeg(atempo, 내보내기와 같은 식)로 미리 풀어 Web Audio 로 예약 재생. 시계도 소리 시계 (src/vaudio.js)
@@ -6916,7 +6933,7 @@ function showSettings() {
     ['stretchSubs', '메인 컷 속도를 바꾸면 컷 안쪽 자막도 같은 비율로 늘리기·줄이기', true],
     ['heavyProxy', '무거운 영상(4K·60fps)은 가벼운 미리보기 사본으로', true],
     ['moveAllKf', '미리보기에서 끌 때 위치 키프레임 모두 함께 옮기기', false],
-    ['newPlayer', '새 재생기(시험) — 영상을 강냉컷이 직접 풀어서 짧은 컷이 많아도 덜 끊기게 (끄면 기본 재생기)', false]
+    ['newPlayer', '새 재생기(시험) — 영상·소리를 강냉컷이 직접 풀어서 짧은 컷이 많아도 안 끊기게 (끄면 기본 재생기)', false]
   ];
   const on = (k, def) => { const v = localStorage.getItem(k); return v == null ? def : v === '1'; };
   const m = document.createElement('div'); m.className = 'modal';
@@ -6926,6 +6943,13 @@ function showSettings() {
       <div class="mini">${d.help}</div></div>`).join('')}
     <h3 style="margin:18px 0 8px;font-size:13px">켜고 끄기</h3>
     ${toggles.map(([k, l, d]) => `<label class="chkrow"><input type="checkbox" data-tog="${k}" ${on(k, d) ? 'checked' : ''}> ${l}</label>`).join('')}
+    <h3 style="margin:18px 0 8px;font-size:13px">새 재생기 — 그래픽카드 쓰는 양</h3>
+    <div class="set-row"><div class="set-l">그래픽 메모리 (끌기용 장면 모음)</div>
+      <div class="set-c"><input type="range" id="vpMem" min="256" max="${Math.round(vpMaxBytes() / 1e6)}" step="64" value="${Math.round(vpCacheBytes() / 1e6)}"><span class="set-v" id="vpMemV"></span><button class="kf-btn" id="vpMemAuto">자동</button></div>
+      <div class="mini" id="vpMemHelp"></div></div>
+    <div class="set-row"><div class="set-l">미리 풀기 양</div>
+      <div class="set-c"><select id="vpLevel"><option value="low">낮음 — 그래픽카드 덜 씀</option><option value="normal">보통</option><option value="high">높음 — 아주 짧은 컷이 많을 때</option></select></div>
+      <div class="mini">다음 컷을 몇 개·몇 장 미리 풀어 둘지. 낮음 = 다음 컷 1개·3장 (짧은 컷이 줄줄이면 끊길 수 있음), 보통 = 2개·5장, 높음 = 3개·6장. 그래픽카드 사용률은 이 양과 위 메모리 양을 따라 오르내려요</div></div>
     <div class="km-wrap">${keymapSectionHtml()}</div>
     <div class="btns"><button class="c accent">닫기</button></div></div>`;
   document.body.appendChild(m);
@@ -6933,6 +6957,19 @@ function showSettings() {
   m.querySelectorAll('[data-set]').forEach(r => { paintRange(r); r.oninput = () => { localStorage.setItem('set.' + r.dataset.set, r.value); m.querySelector(`[data-v="${r.dataset.set}"]`).textContent = r.value + SETTINGS_DEF[r.dataset.set].unit; paintRange(r); }; });
   m.querySelectorAll('[data-def]').forEach(b => b.onclick = () => { const k = b.dataset.def, r = m.querySelector(`[data-set="${k}"]`); r.value = SETTINGS_DEF[k].def; r.oninput(); });
   m.querySelectorAll('[data-tog]').forEach(cb => cb.onchange = () => { localStorage.setItem(cb.dataset.tog, cb.checked ? '1' : '0'); if (cb.dataset.tog === 'linkage') updateLinkBtn(); if (cb.dataset.tog === 'newPlayer') { player.pause(); VA.clear(); player.resetAll(); player.sync(true); requestDraw(); } if (!homeOpen) renderInspector(); });
+  // 새 재생기 그래픽카드 쓰는 양 — 바로 적용 (다시 켤 필요 없음)
+  const vm = m.querySelector('#vpMem'), vmv = m.querySelector('#vpMemV'), vmh = m.querySelector('#vpMemHelp'), vl = m.querySelector('#vpLevel');
+  const paintVp = () => {
+    const auto = !(+localStorage.getItem('vpCacheMB') > 0), b = vpCacheBytes(), n = Math.floor(b / VP_FRAME);
+    vmv.textContent = (auto ? '자동 ' : '') + Math.round(b / 1e6) + 'MB';
+    vmh.textContent = `${gpuVram ? `이 컴퓨터 그래픽 메모리 ${(gpuVram / 2 ** 30).toFixed(1)}GB · 자동 = 그 1/6(${Math.round(vpAutoBytes() / 1e6)}MB)` : `그래픽 메모리를 못 읽어서 자동 = 컴퓨터 메모리의 6.25%(${Math.round(vpAutoBytes() / 1e6)}MB)`} · 지금 1080p 약 ${n}장(약 ${Math.round(n / 24)}초 분량). 낮추면 메모리를 덜 쓰고, 멀리 끌 때 조금 늦게 따라와요`;
+    if (!vm.matches(':active')) vm.value = Math.round(b / 1e6);
+    paintRange(vm);
+  };
+  vm.oninput = () => { localStorage.setItem('vpCacheMB', vm.value); VP.trimCache(); paintVp(); };
+  m.querySelector('#vpMemAuto').onclick = () => { localStorage.removeItem('vpCacheMB'); VP.trimCache(); paintVp(); };
+  vl.value = vpLevel(); vl.onchange = () => { localStorage.setItem('vpLevel', vl.value); player.sync(true); requestDraw(); };
+  paintVp();
   m.querySelector('.c').onclick = () => m.remove();
   m.addEventListener('mousedown', (e) => { if (e.target === m) m.remove(); });
 }

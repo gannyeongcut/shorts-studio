@@ -663,10 +663,49 @@ function adjusted(src, w, h, a, px) {
   gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   return gl.isContextLost() ? adjCpu(src, w, h, P, px) : cv;
 }
+// ── 도형: type 'image' 클립에 mediaId 대신 shape 가 있음 → 사진이 들어가는 일(자리·키프레임·마스크·전환)은 그대로 되고 그림만 여기서 그림
+// shape = { kind: 'rect'|'circle'|'star', w, h (화면 가로에 대한 비율), fill, noFill, line (테두리 두께, 화면 가로 비율 · 안쪽으로), lineColor, round 0~1, points (별 꼭짓점 수), inner (별 안쪽 깊이 0~1) }
+const SHAPES = { rect: '네모', circle: '동그라미', star: '별' };
+const SHAPE_DEF = { kind: 'rect', w: 0.4, h: 0.4, fill: '#ffffff', line: 0, lineColor: '#000000', round: 0, points: 5, inner: 0.4 };
+const shapeSize = (sh, W) => ({ w: Math.max(1, (sh.w ?? SHAPE_DEF.w) * W), h: Math.max(1, (sh.h ?? SHAPE_DEF.h) * W) });   // 100% 일 때 화면 px
+// 원본 1px 이 화면에서 몇 px 인지(배율 100%) — 영상·사진은 화면에 맞추고, 도형은 적힌 크기 그대로
+const fitOf = (clip, sw, sh, W, H) => clip.shape ? 1 : Math.min(W / sw, H / sh);
+function shapePath(g, sh, w, h) {   // 원점 = 왼쪽 위
+  const k = Math.max(0, Math.min(1, +sh.round || 0));
+  g.beginPath();
+  if (sh.kind === 'circle') g.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+  else if (sh.kind === 'star') {
+    const n = Math.max(3, Math.min(30, Math.round(sh.points || SHAPE_DEF.points))), q = Math.max(0.05, Math.min(1, sh.inner ?? SHAPE_DEF.inner)), P = [];
+    for (let i = 0; i < n * 2; i++) { const r = i % 2 ? q : 1, a = -Math.PI / 2 + i * Math.PI / n; P.push([Math.cos(a) * r, Math.sin(a) * r]); }
+    const xs = P.map(p => p[0]), ys = P.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), s = 1 / Math.max(x1 - x0, y1 - y0);   // 비율은 그대로 두고 상자에 꽉 차게
+    roundPoly(g, P.map(([x, y]) => [w * (0.5 + (x - (x0 + x1) / 2) * s), h * (0.5 + (y - (y0 + y1) / 2) * s)]), k, [0.75, 0.35]);
+  } else g.roundRect(0, 0, w, h, Math.min(w, h) / 2 * k);
+}
+const shapeCache = new Map();
+// 도형 그림판 (pw×ph = 실제로 보일 px, pW = 화면 가로가 몇 px 로 보이는지 — 테두리 두께용). 같은 값이면 다시 안 그림
+function shapeCanvas(sh, pw, ph, pW) {
+  const f = Math.min(1, 4096 / Math.max(pw, ph)), w = Math.max(1, Math.round(pw * f)), h = Math.max(1, Math.round(ph * f)), lw = Math.max(0, (+sh.line || 0) * pW * f);
+  const key = JSON.stringify(sh) + w + 'x' + h;
+  let cv = shapeCache.get(key); if (cv) { shapeCache.delete(key); shapeCache.set(key, cv); return cv; }
+  cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d');
+  shapePath(g, sh, w, h);
+  if (lw < 0.05) { if (!sh.noFill) { g.fillStyle = sh.fill || SHAPE_DEF.fill; g.fill(); } }
+  else {   // 테두리는 안쪽으로 — 도형 크기가 안 변함. 테두리 색으로 다 칠하고, 테두리만큼 안으로 줄인 속을 따로 얹음(가장자리에 속 색이 안 비침)
+    g.fillStyle = sh.lineColor || SHAPE_DEF.lineColor; g.fill();
+    const iv = document.createElement('canvas'); iv.width = w; iv.height = h;
+    const q = iv.getContext('2d'); shapePath(q, sh, w, h); q.fillStyle = sh.noFill ? '#000' : sh.fill || SHAPE_DEF.fill; q.fill();
+    q.globalCompositeOperation = 'destination-out'; q.lineWidth = lw * 2; q.lineJoin = 'miter'; q.miterLimit = 40; q.stroke();
+    g.globalCompositeOperation = sh.noFill ? 'destination-out' : 'source-atop'; g.drawImage(iv, 0, 0);
+  }
+  shapeCache.set(key, cv); while (shapeCache.size > 24) shapeCache.delete(shapeCache.keys().next().value);
+  return cv;
+}
 // 영상/이미지 그리기. src 는 drawImage 가능한 것, sw/sh 는 원본 크기
 // 화면 자르기: clip.crop = { l, r, t, b } (원본 가로·세로에 대한 비율 0~0.9)
 function cropOf(clip) { const c = clip.crop; if (!c) return null; const l = c.l || 0, r = c.r || 0, t = c.t || 0, b = c.b || 0; return (l || r || t || b) ? { l, r, t, b } : null; }
 function drawVisual(ctx, src, sw, sh, clip, tf, W, H, sub) {
+  if (clip.shape) { const M = ctx.getTransform(), q = Math.abs(tf.scale) * (Math.hypot(M.a, M.b) || 1); src = shapeCanvas(clip.shape, sw * q, sh * q, W * q); }
   if (!src || !sw || !sh) return;
   const cr = cropOf(clip);
   const nw = src.videoWidth || src.naturalWidth || src.width || sw, nh = src.videoHeight || src.naturalHeight || src.height || sh;   // 실제 픽셀
@@ -676,7 +715,7 @@ function drawVisual(ctx, src, sw, sh, clip, tf, W, H, sub) {
   const blit = sub && !cr
     ? (g, x, y, w, h) => g.drawImage(src, 0, 0, nw, nh, x + sub.x / sw * w, y + sub.y / sh * h, sub.w / sw * w, sub.h / sh * h)
     : (g, x, y, w, h) => g.drawImage(src, sx, sy, sW, sH, x, y, w, h);
-  const fit = Math.min(W / sw, H / sh);
+  const fit = fitOf(clip, sw, sh, W, H);
   const s = fit * tf.scale, dw = sw * s, dh = sh * s;
   const adj = adjOf(clip);
   if (adj) src = adjusted(src, nw, nh, adj, Math.max(1, (sub && !cr ? nw / (sub.w / sw) : sW) / dw));   // 선명도 폭 = 화면 1px (가로 1080 기준) — 원본 크기·미리보기 배율이 달라도 비슷하게   // 배경 흐림도 조정한 색으로
@@ -877,7 +916,7 @@ function templateHole(project, t, getSource, W, H) {
 // 컷이 놓인 영상 줄: 메인 줄에 영상이 있으면 메인 줄, 비어 있으면(2026-12-18부터 쇼츠는 메인 줄을 비우고 그 위 줄에서 편집)
 // 영상·사진이 있는 줄 중 가장 아래 줄(템플릿 줄 빼고)
 function baseVideoTrack(project) {
-  const vis = (c) => c.type === 'video' || c.type === 'image' || (c.type === 'compound' && !c.tpl);
+  const vis = (c) => c.type === 'video' || (c.type === 'image' && !c.shape) || (c.type === 'compound' && !c.tpl);
   const main = project.tracks.find(tr => tr.main);
   if (main && project.clips.some(c => c.track === main.id && vis(c))) return main;
   for (let i = project.tracks.length - 1; i >= 0; i--) {
@@ -889,7 +928,7 @@ function baseVideoTrack(project) {
 // 메인 영상이 화면에 차지하는 칸 (없으면 null)
 function mainRect(project, t, getSource, W, H) {
   const main = baseVideoTrack(project);
-  const mc = main && project.clips.find(c => c.track === main.id && c.type !== 'audio' && isActive(c, t));
+  const mc = main && project.clips.find(c => c.track === main.id && c.type !== 'audio' && !c.shape && isActive(c, t));
   if (!mc || mc.type === 'compound' || mc.type === 'text') return null;
   const s = getSource(mc); if (!s || !s.w || !s.h) return null;
   const tf = transformAt(mc, t), cr = cropOf(mc);
@@ -980,7 +1019,7 @@ function transBox(list, k, W, H, cw, ch) {
   for (const [c, tf, s] of list) {
     if (c.bgBlur) return { x: 0, y: 0, w: cw, h: ch };   // 배경 흐림은 화면을 꽉 채움
     const cr = cropOf(c), sw = s.w * (cr ? 1 - cr.l - cr.r : 1), sh = s.h * (cr ? 1 - cr.t - cr.b : 1);
-    const f = Math.min(W / sw, H / sh) * tf.scale, r = (tf.rot || 0) * Math.PI / 180, C = Math.abs(Math.cos(r)), S = Math.abs(Math.sin(r));
+    const f = fitOf(c, sw, sh, W, H) * tf.scale, r = (tf.rot || 0) * Math.PI / 180, C = Math.abs(Math.cos(r)), S = Math.abs(Math.sin(r));
     const bw = (sw * C + sh * S) * f, bh = (sw * S + sh * C) * f, [cx, cy] = clipCenter(W, H, tf);
     x0 = Math.min(x0, cx - bw / 2); x1 = Math.max(x1, cx + bw / 2); y0 = Math.min(y0, cy - bh / 2); y1 = Math.max(y1, cy + bh / 2);
   }
@@ -1075,8 +1114,9 @@ function drawTransition(ctx, p, t, getSource, pre, k, W, H, fps) {
   put(bl);
 }
 
-function renderFrame(ctx, project, t, getSource, opts = {}) {
+function renderFrame(ctx, project, t, getMedia, opts = {}) {
   const W = project.width, H = project.height;
+  const getSource = (c) => c.shape ? { src: null, ...shapeSize(c.shape, W) } : getMedia(c);   // 도형은 파일이 없음 — 그림은 drawVisual 이 그때 크기로 만듦
   ctx.save();
   const k = opts.scale || 1;
   ctx.setTransform(k, 0, 0, k, 0, 0);
@@ -1129,4 +1169,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: clip.boxW ? Math.max(mw, w) : w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { ADJ, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { SHAPES, SHAPE_DEF, shapeSize, shapeCanvas, ADJ, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

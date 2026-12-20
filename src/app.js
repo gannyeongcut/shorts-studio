@@ -1711,6 +1711,7 @@ const player = {
 
 const pastEnd = (c, el) => el.currentTime >= c.in + c.dur * (c.speed || 1) - 0.012;   // 재생이 컷 끝(원본 기준)까지 감 — 그 뒤는 잘라 낸 장면
 function sourceFor(clip) {
+  if (clip.shape) return null;   // 도형은 render.js 가 바로 그림
   const m = mediaById(clip.mediaId);
   if (!m) return null;
   if (m.type === 'image') { const im = imageNow(resolveMediaPath(m)); return im ? { src: im, w: im.naturalWidth, h: im.naturalHeight } : null; }
@@ -1748,9 +1749,9 @@ function clipBox(c, tf) {
   const cx = W / 2 + tf.x * W / 2, cy = H / 2 - tf.y * H / 2;
   if (c.type === 'text') { const b = R.textBounds(sctx, c, tf, W, H); return { cx, cy, w: b.w, h: b.h }; }
   if (c.type === 'compound') return { cx, cy, w: W * tf.scale, h: H * tf.scale };
-  const m = mediaById(c.mediaId); if (!m || !m.w) return null;
+  const m = c.shape ? R.shapeSize(c.shape, W) : mediaById(c.mediaId); if (!m || !m.w) return null;
   const cr = R.cropOf(c), mw = m.w * (cr ? 1 - cr.l - cr.r : 1), mh = m.h * (cr ? 1 - cr.t - cr.b : 1);
-  const s = Math.min(W / mw, H / mh) * tf.scale;
+  const s = (c.shape ? 1 : Math.min(W / mw, H / mh)) * tf.scale;
   return { cx, cy, w: mw * s, h: mh * s };
 }
 
@@ -1803,7 +1804,7 @@ function selGeom(c) {
   const bottom = pt(0, hh);
   const off = 26; // 회전 손잡이: 상자 아래쪽으로 26px
   const rotH = [bottom[0] - sin * off, bottom[1] + cos * off];
-  const sides = c.type === 'text' ? [pt(-hw, 0), pt(hw, 0)] : [];   // 글자: 좌우 손잡이로 상자 폭(줄 바꿈 폭) 조절
+  const sides = c.type === 'text' ? [pt(-hw, 0), pt(hw, 0)] : c.shape ? [pt(-hw, 0), pt(hw, 0), pt(0, -hh), pt(0, hh)] : [];   // 글자: 좌우 손잡이로 상자 폭(줄 바꿈 폭) 조절 · 도형: 네 변 손잡이로 가로·세로 따로
   return { c, tf, b, sr, corners, center, rotH, sides, a };
 }
 // 「불러오는 중」은 보여 줄 장면이 하나도 없어 화면이 빌 때만 (앞 장면이라도 보이면 안 띄움 — 가려서 더 느려 보임), 1초 넘게 걸릴 때만
@@ -1862,8 +1863,8 @@ function drawOverlay() {
     if (selection.length > 1) continue;
     if (maskEditOn(c)) { drawMaskOverlay(c, g); continue; }   // 마스크 칸이 열려 있으면 마스크 테두리·손잡이만
     for (const [x, y] of g.corners) { octx.beginPath(); octx.arc(x, y, 5, 0, Math.PI * 2); octx.fillStyle = '#fff'; octx.fill(); octx.strokeStyle = '#555'; octx.lineWidth = 1; octx.stroke(); }
-    for (const [x, y] of g.sides) {   // 좌우 손잡이: 세로 막대
-      octx.save(); octx.translate(x, y); octx.rotate(g.a); octx.beginPath(); octx.roundRect(-3, -9, 6, 18, 3);
+    for (const [i, [x, y]] of g.sides.entries()) {   // 좌우 손잡이: 세로 막대 (도형은 위아래도)
+      octx.save(); octx.translate(x, y); octx.rotate(g.a + (i > 1 ? Math.PI / 2 : 0)); octx.beginPath(); octx.roundRect(-3, -9, 6, 18, 3);
       octx.fillStyle = '#fff'; octx.fill(); octx.strokeStyle = '#555'; octx.lineWidth = 1; octx.stroke(); octx.restore();
     }
     // 회전 손잡이
@@ -1939,6 +1940,12 @@ function opaqueAt(c, px, py) {
   try {
     if (c.type === 'compound') {
       const cv = R.compoundCanvases.get(c.id); if (!cv) return true;
+      return cv.getContext('2d').getImageData(Math.floor(lx * cv.width), Math.floor(ly * cv.height), 1, 1).data[3] > 16;
+    }
+    if (c.shape) {
+      const cr = R.cropOf(c), z = R.shapeSize(c.shape, project.width), k = Math.min(1, 400 / Math.max(z.w, z.h)), cv = R.shapeCanvas(c.shape, z.w * k, z.h * k, project.width * k);
+      if (c.shape.noFill && !(c.shape.line > 0)) return true;   // 속도 테두리도 꺼져 안 보이면 상자로 잡음
+      if (cr) { lx = cr.l + lx * (1 - cr.l - cr.r); ly = cr.t + ly * (1 - cr.t - cr.b); }
       return cv.getContext('2d').getImageData(Math.floor(lx * cv.width), Math.floor(ly * cv.height), 1, 1).data[3] > 16;
     }
     const m = mediaById(c.mediaId), im = m && imageNow(resolveMediaPath(m)); if (!im) return true;
@@ -2105,14 +2112,14 @@ function handleAt(e) {
   const near = ([x, y], r) => Math.hypot(mx - x, my - y) <= r;
   if (near(g.rotH, 11)) return { g, h: 'rot' };
   const i = g.corners.findIndex(p => near(p, 9)); if (i >= 0) return { g, h: i };
-  const si = g.sides.findIndex(p => near(p, 10)); if (si >= 0) return { g, h: 'side' };
+  const si = g.sides.findIndex(p => near(p, 10)); if (si >= 0) return { g, h: 'side', si };
   return null;
 }
 overlay.addEventListener('mousemove', (e) => {
   if (e.buttons) return;
   { const mh = maskHandleAt(e); if (mh && mh.h !== 'move') { overlay.style.cursor = mh.h === 'edge' ? 'ns-resize' : mh.h === 'side' ? 'ew-resize' : mh.h === 'ring' ? 'nwse-resize' : mh.h === 'rot' ? 'default' : 'nwse-resize'; return; } if (mh) { overlay.style.cursor = 'ns-resize'; return; } }   // 마스크 경계 위: 위아래 화살표
   const h = handleAt(e);
-  if (h) { overlay.style.cursor = h.h === 'rot' ? 'default' : h.h === 'side' ? 'ew-resize' : (h.h % 2 ? 'nesw-resize' : 'nwse-resize'); return; }   // 회전 손잡이도 기본 화살표
+  if (h) { overlay.style.cursor = h.h === 'rot' ? 'default' : h.h === 'side' ? (h.si > 1 ? 'ns-resize' : 'ew-resize') : (h.h % 2 ? 'nesw-resize' : 'nwse-resize'); return; }   // 회전 손잡이도 기본 화살표
   overlay.style.cursor = 'default';   // 요소 위에서도 기본 화살표 (4방향 화살표는 안 씀 — 2026-12-14 사용자)
 });
 // ── 효과 범위 끌기: 효과 클립 하나를 골랐을 때 미리보기 점선 칸 안을 끌면 옮기고, 가장자리·모서리를 끌면 크기
@@ -2181,6 +2188,10 @@ overlay.addEventListener('mousedown', (e) => {
       if (ev.shiftKey) r = Math.round(r / 15) * 15;
       else if (!modKey(ev)) for (const s of [-180, -90, 0, 90, 180]) if (Math.abs(r - s) < 3) r = s;
       setTf(c, { rot: +r.toFixed(2) });
+    } else if (hd && hd.h === 'side' && c.shape) {   // 도형: 가운데 기준으로 그 방향 크기만
+      const a = tf0.rot * Math.PI / 180, dx = qx - b0.cx, dy = qy - b0.cy, cr = R.cropOf(c), v = hd.si > 1;
+      const half = Math.abs(v ? -dx * Math.sin(a) + dy * Math.cos(a) : dx * Math.cos(a) + dy * Math.sin(a)), keep = cr ? (v ? 1 - cr.t - cr.b : 1 - cr.l - cr.r) : 1;
+      c.shape[v ? 'h' : 'w'] = +clamp(half * 2 / (project.width * (tf0.scale || 1) * keep), 0.005, 8).toFixed(4); requestDraw();
     } else if (hd && hd.h === 'side') {
       // 가운데 기준 양쪽으로 같이 벌어짐. 상자 폭 = 마우스까지 거리 × 2 (회전된 상자 축 방향)
       const a = tf0.rot * Math.PI / 180, lx = Math.abs((qx - b0.cx) * Math.cos(a) + (qy - b0.cy) * Math.sin(a));
@@ -2586,17 +2597,24 @@ function clipSub(c) {
   if (c.volume != null && c.volume !== 1 && c.type !== 'text') sub += `${Math.round(c.volume * 100)}% `;
   return sub;
 }
+const shapeThumbs = new Map();
+function shapeThumb(sh) {   // 타임라인 클립에 보일 작은 그림
+  const k = JSON.stringify(sh); let u = shapeThumbs.get(k);
+  if (!u) { const z = R.shapeSize(sh, 1080), f = 64 / Math.max(z.w, z.h); u = R.shapeCanvas(sh, z.w * f, z.h * f, 1080 * f).toDataURL(); if (shapeThumbs.size > 200) shapeThumbs.clear(); shapeThumbs.set(k, u); }
+  return u;
+}
 function clipEl(c) {
   const d = document.createElement('div');
   d.dataset.id = c.id;
-  d.className = `clip ${c.type}` + (dragPh.has(c.id) ? ' ph' : '') + (selection.includes(c.id) ? ' sel' : '') + (c.muted ? ' muted' : '') + (c.noAudio ? ' noaudio' : '');
+  d.className = `clip ${c.type}` + (c.shape ? ' shape' : '') + (dragPh.has(c.id) ? ' ph' : '') + (selection.includes(c.id) ? ' sel' : '') + (c.muted ? ' muted' : '') + (c.noAudio ? ' noaudio' : '');
   d.style.left = c.start * pps + 'px';
   d.style.width = Math.max(4, c.dur * pps) + 'px';
   const m = mediaById(c.mediaId);
-  let name = c.type === 'text' ? (c.text || '').replace(/\n/g, ' ') : c.type === 'effect' ? (c.name || (R.EFFECTS[c.fx] || {}).name || '효과') : (c.name || (m ? m.name : '?'));
+  let name = c.type === 'text' ? (c.text || '').replace(/\n/g, ' ') : c.type === 'effect' ? (c.name || (R.EFFECTS[c.fx] || {}).name || '효과')  : (c.name || (c.shape ? R.SHAPES[c.shape.kind] || '도형' : m ? m.name : '?'));
   if (c.type === 'compound') d.innerHTML = `<div class="cmp-body"></div>`;
   const sub = clipSub(c);
   if (speedHandleOn(c)) d.classList.add('spd');
+  if (c.shape) d.innerHTML = `<div class="thumbs" style="background-image:url('${shapeThumb(c.shape)}')"></div>`;
   if (c.type === 'image' && m) d.innerHTML = `<div class="thumbs" style="background-image:url('${m.thumb || fileUrl(resolveMediaPath(m))}')"></div>`;
   d.innerHTML += `<div class="bar">${c.type === 'compound' ? icon('template', 'cmpi') : ''}<span class="nm">${escapeHtml(name)}</span>${c.type === 'text' || c.type === 'audio' ? '' : `<span class="sub">${sub}${fmt(c.dur)}</span>`}</div><div class="h l"></div><div class="h r"></div>`;
   d.title = `${name}\n${fmt(c.start)} 부터 · 길이 ${fmt(c.dur)}${sub ? ' · ' + sub : ''}`;
@@ -3270,7 +3288,7 @@ function mergeClips() {
       if (a.mediaId !== b.mediaId) { toast('같은 영상(소리)에서 나온 조각만 합칠 수 있어요'); return; }
       if (Math.abs((b.speed || 1) - sp) > 1e-4) { toast('속도가 다른 조각은 합칠 수 없어요 — 속도를 같게 맞춘 뒤 합치세요', 3500); return; }
       if (Math.abs(b.in - (a.in + a.dur * sp)) > f * 1.5 * sp) { toast('원본이 이어지지 않아요 — 한 클립을 자른 조각처럼, 원본이 끊김 없이 이어질 때만 합칠 수 있어요', 4000); return; }
-    } else if (a.type === 'image') { if (a.mediaId !== b.mediaId) { toast('같은 이미지 조각만 합칠 수 있어요'); return; } }
+    } else if (a.type === 'image') { if (a.mediaId !== b.mediaId || !eq(a, b, 'shape')) { toast(a.shape || b.shape ? '똑같은 도형 조각만 합칠 수 있어요' : '같은 이미지 조각만 합칠 수 있어요'); return; } }
     else if (a.type === 'text') { if (a.text !== b.text) { toast('글자가 같은 자막 조각만 합칠 수 있어요'); return; } }
     else { toast('이 종류는 합칠 수 없어요'); return; }
   }
@@ -3586,11 +3604,17 @@ function reattachAudio() {
   commit(before); renderTimeline(); renderInspector(); requestDraw();
   toast(moved ? `소리를 영상에 다시 합쳤어요 — 따로 옮기거나 자른 소리 ${moved}개는 영상 자리에 맞춰졌어요` : '소리를 영상에 다시 합쳤어요', moved ? 4500 : 2500);
 }
+function fitShape(c) {   // 네모는 화면 전체, 나머지는 모양 비율 그대로 화면에 들어가는 가장 큰 크기
+  const W = project.width, H = project.height, z = R.shapeSize(c.shape, W), f = Math.min(W / z.w, H / z.h);
+  if (c.shape.kind === 'rect') Object.assign(c.shape, { w: 1, h: H / W }); else Object.assign(c.shape, { w: +(z.w * f / W).toFixed(4), h: +(z.h * f / W).toFixed(4) });
+  setTf(c, { scale: 1, x: 0, y: 0 });
+}
 function fitSel(mode) {
   const cs = selClips().filter(c => c.type === 'video' || c.type === 'image');
   if (!cs.length) { toast('영상이나 이미지 클립을 선택해 주세요'); return; }
   const before = snapshot();
   for (const c of cs) {
+    if (c.shape) { fitShape(c); continue; }
     const m = mediaById(c.mediaId); if (!m || !m.w) continue;
     const s = mode === 'contain' ? 1 : coverScale(m, c);
     setTf(c, { scale: s, x: 0, y: 0 });
@@ -4348,15 +4372,23 @@ const P = {
   maskH: { min: 1, step: 1, dec: 0, v: m => m * MB.h, m: v => Math.max(1, v) / MB.h },
   maskRot: { min: -360, max: 360, step: 1, unit: '°', dec: 1, v: m => m, m: v => v },
   maskFeather: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
+  spW: { min: 10, max: 1920, step: 1, unit: 'px', dec: 0, v: m => m * project.width, m: v => clamp(v, 5, 8000) / project.width },
+  spH: { min: 10, max: 1920, step: 1, unit: 'px', dec: 0, v: m => m * project.width, m: v => clamp(v, 5, 8000) / project.width },
+  spRound: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => clamp(v, 0, 100) / 100 },
+  spPoints: { min: 3, max: 20, step: 1, unit: '개', dec: 0, v: m => m, m: v => clamp(Math.round(v), 3, 20) },
+  spInner: { min: 5, max: 95, step: 1, unit: '%', dec: 0, v: m => (1 - m) * 100, m: v => +(1 - clamp(v, 5, 95) / 100).toFixed(4) },
+  spLine: { min: 1, max: 100, step: 1, unit: 'px', dec: 0, v: m => m * project.width, m: v => clamp(v, 1, 1000) / project.width },
   maskRound: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 }
 };
 for (const [k, a] of Object.entries(R.ADJ)) P['adj_' + k] = { min: a.min ?? -100, max: 100, step: 1, dec: 0, v: m => m, m: v => clamp(Math.round(v), a.min ?? -100, 100) };
 // 배경·그림자·글로우 칸: 속성 키 → [clip 안 객체, 값 이름]. 기본값은 캡컷 기본값
 const SUB_K = { bgAlpha: ['bg', 'alpha'], bgRadius: ['bg', 'radius'], bgPadY: ['bg', 'padY'], bgPadX: ['bg', 'padX'], bgOffY: ['bg', 'oy'], bgOffX: ['bg', 'ox'],
   shAlpha: ['shadow', 'alpha'], shBlur: ['shadow', 'blur'], shDist: ['shadow', 'dist'], shAngle: ['shadow', 'angle'],
+  spW: ['shape', 'w'], spH: ['shape', 'h'], spRound: ['shape', 'round'], spPoints: ['shape', 'points'], spInner: ['shape', 'inner'], spLine: ['shape', 'line'],
   st2W: ['stroke2', 'w'], st2Blur: ['stroke2', 'blur'], ryAlpha: ['rays', 'alpha'], ryW: ['rays', 'w'], ryH: ['rays', 'h'], ryAngle: ['rays', 'angle'], ryGlow: ['rays', 'glow'],
   glStrength: ['glow', 'strength'], glRange: ['glow', 'range'], glOffY: ['glow', 'oy'], glOffX: ['glow', 'ox'] };
 const SUB_DEF = {
+  shape: R.SHAPE_DEF,
   bg: { color: '#000000', alpha: 1, radius: 0, padY: 0.14, padX: 0.14, oy: 0, ox: 0, mode: 'block' },
   shadow: { color: '#000000', alpha: 0.53, blur: 0.047, dist: 8, angle: 0 },   // 사용자 기본값 (2026-12-19): 53% · 흐림 15% · 거리 8 · 0°
   glow: { color: '#a8a8a8', strength: 30, range: 20, oy: 0, ox: 0 },
@@ -4405,7 +4437,7 @@ function sec(id, title, body, opts = {}) {
 const segSel = {};
 // ── 조정 칸 (그리기는 render.js 의 ADJ). 0 인 값은 안 적고, 전부 0 이면 adj 자체가 없음 ──
 const adjVal = (c, k) => +((c.adj || {})[k]) || 0;
-const canAdj = (c) => c.type === 'video' || c.type === 'image' || c.type === 'compound';
+const canAdj = (c) => c.type === 'video' || (c.type === 'image' && !c.shape) || c.type === 'compound';   // 도형은 색을 도형 칸에서 바로 고름
 function setAdj(c, k, v) { const a = { ...(c.adj || {}) }; if (v) a[k] = v; else delete a[k]; if (Object.keys(a).length) c.adj = a; else delete c.adj; }
 const putAdj = (c, a) => { if (a) c.adj = clone(a); else delete c.adj; };
 let adjClip;   // 복사해 둔 조정값 (undefined = 아직 안 함, null = 원본 그대로)
@@ -4437,7 +4469,7 @@ const MASK_ICON = {
 };
 function maskBaseOf(c) {
   if (c.type === 'compound') return { w: project.width, h: project.height };
-  const m = mediaById(c.mediaId), cr = R.cropOf(c);
+  const m = c.shape ? R.shapeSize(c.shape, project.width) : mediaById(c.mediaId), cr = R.cropOf(c);
   if (!m || !m.w) return { w: project.width, h: project.height };
   return { w: m.w * (cr ? 1 - cr.l - cr.r : 1), h: m.h * (cr ? 1 - cr.t - cr.b : 1) };
 }
@@ -4482,6 +4514,15 @@ function maskPaneHtml(c, KN) {
     ${t === 'text' ? `<div class="prow"><div class="pl">글자</div><textarea id="iMaskText" class="txt" rows="2">${escapeHtml(am.text || '')}</textarea></div>` : ''}
     <div class="mini">${t === 'split' ? '선 아래쪽이 보여요. ' : t === 'film' ? '가로 띠 안쪽이 보여요. ' : ''}미리보기의 청록 점선을 끌면 옮겨지고, 점을 끌면 크기·회전이 바뀌어요.</div>`;
   return h + sec('mask', '마스크 설정', rows, { reset: true });
+}
+// ── 도형 칸 (그리기는 render.js shapeCanvas) ──
+function shapeSec(c) {
+  const s = (f) => subv(c, 'shape', f), kind = c.shape.kind;
+  return sec('shape', R.SHAPES[kind] || '도형', `${prop('가로', 'spW', s('w'))}${prop('세로', 'spH', s('h'))}
+      ${kind === 'rect' ? prop('모서리 둥글게', 'spRound', s('round')) : ''}
+      ${kind === 'star' ? prop('꼭짓점 수', 'spPoints', s('points')) + prop('뾰족하게', 'spInner', s('inner')) + prop('끝 둥글게', 'spRound', s('round')) : ''}`) +
+    sec('spFill', '채우기', c.shape.noFill ? '' : `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iSpFill', s('fill'))}</div></div>`, { check: !c.shape.noFill }) +
+    sec('spLine', '테두리', c.shape.line > 0 ? `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iSpLine', s('lineColor'))}</div></div>${prop('굵기', 'spLine', s('line'))}` : '', { check: c.shape.line > 0 });
 }
 function segBar(items, on) { return `<div class="seg">${items.map((s, i) => `<button data-segi="${i}" class="${i === on ? 'on' : ''}">${s}</button>`).join('')}</div>`; }
 // ── 효과 범위: 메인 영상 칸(기본) · 화면 전체 · 직접 정하기 (render.js effectRect)
@@ -4659,7 +4700,7 @@ function renderInspectorInner() {
     if (typeof ttsBind === 'function') ttsBind(null);
     return;
   }
-  const sameKind = cs.length > 1 && ['text', 'video', 'audio', 'image'].includes(cs[0].type) && cs.every(x => x.type === cs[0].type);
+  const sameKind = cs.length > 1 && ['text', 'video', 'audio', 'image'].includes(cs[0].type) && cs.every(x => x.type === cs[0].type && !x.shape === !cs[0].shape);
   multiCtx = sameKind ? { pid: cs[0].id, ids: cs.map(x => x.id) } : null;
   if (cs.length > 1 && !sameKind) {
     insp.innerHTML = `<div class="itabs"><button class="on">${cs.length}개 선택</button></div>
@@ -4681,7 +4722,7 @@ function renderInspectorInner() {
         <button data-al2="left" title="왼쪽 맞춤">${alignIcon('left')}</button><button data-al2="hc" title="가로 가운데">${alignIcon('hc')}</button><button data-al2="right" title="오른쪽 맞춤">${alignIcon('right')}</button>
         <button data-al2="top" title="위 맞춤">${alignIcon('top')}</button><button data-al2="vc" title="세로 가운데">${alignIcon('vc')}</button><button data-al2="bottom" title="아래 맞춤">${alignIcon('bottom')}</button>
       </div>
-      ${c.type === 'video' || c.type === 'image' ? `<div class="row-btns"><button id="iCover">꽉 채우기</button><button id="iContain">맞추기</button><button id="iFlip">좌우 반전</button></div>` : ''}
+      ${c.shape ? `<div class="row-btns"><button id="iShapeFit">화면에 꽉 차게</button></div>` : c.type === 'video' || c.type === 'image' ? `<div class="row-btns"><button id="iCover">꽉 채우기</button><button id="iContain">맞추기</button><button id="iFlip">좌우 반전</button></div>` : ''}
       ${hasKf ? `<div class="mini">키프레임 ${kfTimes(c, TF_GROUPS).length}곳 · 키프레임이 있는 값은 바꾸면 재생 위치에 키프레임이 생겨요 <button class="kf-btn" id="iKfClear">모두 지우기</button></div>` : ''}`,
     { reset: true, kf: kfNav(c, TF_GROUPS) });
   const blendSec = () => sec('blend', '혼합', prop('불투명도', 'opacity', tf.opacity, KN('opacity')) + prop('흐리게', 'blur', c.blur || 0), { reset: true, kf: KN('opacity') });
@@ -4724,12 +4765,12 @@ function renderInspectorInner() {
     const cr = c.crop || {};
     const cropPane = c.type === 'compound' ? '<div class="mini" style="margin-top:10px">복합 클립은 자르기를 못 해요.</div>' : sec('crop', '자르기', `${prop('왼쪽', 'cropL', cr.l || 0)}${prop('오른쪽', 'cropR', cr.r || 0)}${prop('위', 'cropT', cr.t || 0)}${prop('아래', 'cropB', cr.b || 0)}
         <div class="row-btns"><button id="iCropCover">자른 화면으로 꽉 채우기</button></div><div class="mini">원본에서 잘라 낸 부분은 안 보이고, 남은 화면이 클립 크기가 돼요.</div>`, { reset: true });
-    panes.push(['video', c.type === 'image' ? '이미지' : '동영상', segBar(c.type === 'compound' ? ['기본', '자르기', '마스크'] : ['기본', '자르기', '마스크', '전환'], segIdx) +
-      `<div class="segpane ${segIdx === 0 ? '' : 'hidden'}" data-segpane="0">` + transformSec() + blendSec() +
-      (c.type !== 'compound' ? sec('bgblur', '배경 흐림 채우기', c.bgBlur ? `${prop('흐림', 'bgBlurAmt', c.bgBlur.amt == null ? 0.5 : c.bgBlur.amt)}${prop('어둡게', 'bgBlurDim', c.bgBlur.dim == null ? 0.15 : c.bgBlur.dim)}<div class="mini">같은 장면을 화면에 꽉 차게 키워 흐리게 뒤에 깔아요 — 영상을 억지로 늘리지 않고 빈칸을 채울 때. 클립 크기·위치는 그대로.</div>` : '<div class="mini">켜면 빈칸(검은 부분)을 같은 장면을 흐리게 키워 채워요.</div>', { check: !!c.bgBlur }) : '') +
+    panes.push(['video', c.shape ? '도형' : c.type === 'image' ? '이미지' : '동영상', segBar(c.type === 'compound' ? ['기본', '자르기', '마스크'] : ['기본', '자르기', '마스크', '전환'], segIdx) +
+      `<div class="segpane ${segIdx === 0 ? '' : 'hidden'}" data-segpane="0">` + (c.shape ? shapeSec(c) : '') + transformSec() + blendSec() +
+      (c.type !== 'compound' && !c.shape ? sec('bgblur', '배경 흐림 채우기', c.bgBlur ? `${prop('흐림', 'bgBlurAmt', c.bgBlur.amt == null ? 0.5 : c.bgBlur.amt)}${prop('어둡게', 'bgBlurDim', c.bgBlur.dim == null ? 0.15 : c.bgBlur.dim)}<div class="mini">같은 장면을 화면에 꽉 차게 키워 흐리게 뒤에 깔아요 — 영상을 억지로 늘리지 않고 빈칸을 채울 때. 클립 크기·위치는 그대로.</div>` : '<div class="mini">켜면 빈칸(검은 부분)을 같은 장면을 흐리게 키워 채워요.</div>', { check: !!c.bgBlur }) : '') +
       (c.type === 'compound' ? sec('cmp', '복합 클립', `<div class="row-btns"><button id="iEnter">안으로 들어가기</button><button id="iUnwrap">복합 클립 풀기</button><button id="iFitEnd">끝까지 늘리기</button></div>
         ${!scopePath.length ? `<label class="chkrow"><input type="checkbox" id="iAutoFit" ${c.autoFit ? 'checked' : ''}> 영상 길이에 자동으로 맞추기</label>` : ''}<div class="mini">안쪽 클립 ${c.clips.length}개 · 두 번 눌러도 들어가요 · 단축키 Alt+G 만들기, Alt+Shift+G 풀기</div>`) : '') +
-      (c.type === 'image' ? sec('img', '이미지', `<div class="row-btns"><button id="iReplace">이미지 바꾸기</button></div><div class="mini">템플릿의 「작품 로고」 자리는 여기서 작품마다 바꿔 넣으세요.</div>`) : '') +
+      (c.type === 'image' && !c.shape ? sec('img', '이미지', `<div class="row-btns"><button id="iReplace">이미지 바꾸기</button></div><div class="mini">템플릿의 「작품 로고」 자리는 여기서 작품마다 바꿔 넣으세요.</div>`) : '') +
       `</div><div class="segpane ${segIdx === 1 ? '' : 'hidden'}" data-segpane="1">${cropPane}</div><div class="segpane ${segIdx === 2 ? '' : 'hidden'}" data-segpane="2">${maskPane}</div>${c.type === 'compound' ? '' : `<div class="segpane ${segIdx === TRANS_SEG ? '' : 'hidden'}" data-segpane="3"><div id="transPane">${transPaneHtml()}</div></div>`}`]);
   }
   if (canAdj(c)) panes.push(['adj', '조정', adjPaneHtml(c)]);
@@ -4783,7 +4824,7 @@ function renderInspectorInner() {
     renderTimeline();   // 속도 탭이면 컷 양 끝이 속도 손잡이로 바뀜
   });
   if (multiCtx) {   // 같은 종류 여러 개: 맨 위에 안내 + 여러 클립 버튼
-    const kind = { text: '자막', video: '영상', audio: '소리', image: '그림' }[c.type];
+    const kind = c.shape ? '도형' : { text: '자막', video: '영상', audio: '소리', image: '그림' }[c.type];
     const btns = c.type === 'text' ? '<button id="iFxAll">고른 자막에 효과</button>' : c.type === 'image' ? '' : '<button id="iNormAll">고른 클립 음량 맞추기</button><button id="iSfxAll">고른 소리를 효과음으로 맞추기</button>';
     insp.querySelector('.ibody').insertAdjacentHTML('afterbegin', `<div class="multi-bar"><b>${kind} ${cs.length}개 선택</b> · 바꾼 칸만 전부에 들어가요 (나머지 값은 각자 그대로)${c.type === 'audio' ? '' : '. 위치는 움직인 만큼 다 같이'}${btns ? `<div class="row-btns">${btns}</div>` : ''}</div>${multiSpeedSec(cs)}`);
     bindMultiSpeed();
@@ -4946,7 +4987,7 @@ function bindInspector(c) {
       if (saveAdjPresets(a)) { renderInspector(); toast(`「${n}」 조정 사전 설정으로 저장했어요`); }
     };
     q('#iAdjTrack').onclick = () => {
-      const cs = clipsOn(c.track).filter(o => o.type === 'video' || o.type === 'image');
+      const cs = clipsOn(c.track).filter(o => o.type === 'video' || (o.type === 'image' && !o.shape));
       if (!cs.length) { toast('같은 줄에 영상이나 사진이 없어요'); return; }
       const a = c.adj; toast(adjAct(cs, o => putAdj(o, a)) ? `같은 줄 클립 ${cs.length}개를 같은 조정값으로 맞췄어요` : '이미 모두 같은 값이에요');
     };
@@ -4957,6 +4998,8 @@ function bindInspector(c) {
     const b = snapshot(), id = cb.dataset.check;
     if (cb.checked) collapsed.delete(id);   // 켜면 바로 설정이 펼쳐짐
     if (id === 'stroke') c.stroke = cb.checked ? { color: '#000000', w: 0.06 } : null;
+    if (id === 'spFill') { if (cb.checked) delete c.shape.noFill; else { c.shape.noFill = true; if (!(c.shape.line > 0)) c.shape.line = 0.012; } force(['shape', 'noFill'], ['shape', 'line']); }   // 속을 끄면 테두리라도 보이게
+    if (id === 'spLine') { c.shape.line = cb.checked ? 0.012 : 0; if (!cb.checked) delete c.shape.noFill; force(['shape', 'line'], ['shape', 'noFill']); }
     if (id === 'shadow') c.shadow = cb.checked ? { ...SUB_DEF.shadow } : null;
     if (id === 'glow') c.glow = cb.checked ? { ...SUB_DEF.glow } : null;
     if (id === 'stroke2') c.stroke2 = cb.checked ? { ...SUB_DEF.stroke2 } : null;
@@ -4981,6 +5024,10 @@ function bindInspector(c) {
   act('[data-al2]', (el) => { if (multiCtx) { multiCtx.ownPos = true; selClips().forEach(o => alignClip(o, el.dataset.al2, true)); } else alignClip(c, el.dataset.al2); });   // 여러 개: 저마다 자기 크기로 맞춤
   if (q('#iRipple')) q('#iRipple').onchange = (e) => localStorage.setItem('ripple', e.target.checked ? '1' : '0');
   if (q('#iStretch')) q('#iStretch').onchange = (e) => localStorage.setItem('stretchSubs', e.target.checked ? '1' : '0');
+  act('#iShapeFit', () => eachSel(fitShape));
+  for (const [sel, f] of [['#iSpFill', 'fill'], ['#iSpLine', 'lineColor']]) {
+    const el = q(sel); if (el) el.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, subv(c, 'shape', f), { input: (col) => { c.shape[f] = col; requestDraw(); }, done: (ch) => { if (ch) { force(['shape', f]); commit(b); renderInspector(); renderTimeline(); } } }); };
+  }
   act('#iCover', () => { const m = mediaById(c.mediaId); if (m && m.w) setTf(c, { scale: coverScale(m, c), x: 0, y: 0 }); });
   act('#iContain', () => setTf(c, { scale: 1, x: 0, y: 0 }));
   act('#iFlip', () => c.flipX = !c.flipX);
@@ -5484,7 +5531,8 @@ function buildCapcutDraft(proj, base) {
   const kfEntry = (prop, list, f) => ({ id: ccUuid(), material_id: '', property_type: prop, keyframe_list: list.map(k => ({ id: ccUuid(), curveType: 'Line', time_offset: usOf(k.t), left_control: { x: 0, y: 0 }, right_control: { x: 0, y: 0 }, values: [f(k)], string_value: '', graphID: '' })) });
   let total = 0;
   for (const tr of ordered) {
-    const cs = clips.filter(c => c.track === tr.id).sort((a, b) => a.start - b.start);
+    if (clips.some(c => c.track === tr.id && c.shape)) warn.add('도형 (CapCut에서 다시 넣어 주세요)');
+    const cs = clips.filter(c => c.track === tr.id && !c.shape).sort((a, b) => a.start - b.start);
     if (!cs.length) continue;
     const kind0 = cs[0].type === 'text' ? 'text' : cs[0].type === 'audio' ? 'audio' : 'video';
     const exTrack = (ex[kind0] || ex.video).track;
@@ -6777,7 +6825,7 @@ function openTrackMenu(tr, anchor) {
 // 새 효과 줄 자리: 영상이 놓인 줄들 바로 위 (영상 컷은 메인 위 「영상」 줄에 두므로 메인 바로 위에 두면 영상 아래로 가서 안 보임 — 2026-12-20)
 function effectTrackAt() {
   const m = project.tracks.findIndex(t => t.main), lim = m < 0 ? project.tracks.length : m;
-  const v = project.tracks.findIndex((t, i) => i < lim && !t.main && project.clips.some(c => c.track === t.id && (c.type === 'video' || c.type === 'image') && !c.tpl));
+  const v = project.tracks.findIndex((t, i) => i < lim && !t.main && project.clips.some(c => c.track === t.id && (c.type === 'video' || (c.type === 'image' && !c.shape)) && !c.tpl));
   return v >= 0 ? v : m < 0 ? 0 : m;
 }
 const isEffectTrack = (tr) => tr && trackKind(tr) === 'effect';
@@ -6810,6 +6858,31 @@ function loadMyEffects() {
   const R2 = Object.assign(Object.create(R), { registerEffect: (key, spec) => R.registerEffect(key, Object.assign(spec, { mine: true })) });
   try { delete require.cache[require.resolve(f)]; const fn = require(f); if (typeof fn === 'function') fn(R2); }
   catch (e) { console.warn(e); reportError('my-effects.js', e); setTimeout(() => toast('개인 효과 파일(my-effects.js)을 못 읽었어요: ' + (e.message || e), 6000), 1500); }
+}
+// ── 도형 ── (type 'image' + shape, 그리기는 render.js)
+const SHAPE_DUR = 3;
+const SHAPE_NEW = { rect: { kind: 'rect', w: 0.5, h: 0.3, fill: '#ffffff' }, circle: { kind: 'circle', w: 0.36, h: 0.36, fill: '#ffffff' }, star: { kind: 'star', w: 0.36, h: 0.36, fill: '#faff03', points: 5, inner: 0.4 } };
+function addShapeClip(kind, at, trackId) {
+  if (!SHAPE_NEW[kind]) return null;
+  const before = snapshot();
+  const c = { id: 'c' + uid(), type: 'image', name: R.SHAPES[kind], shape: clone(SHAPE_NEW[kind]), start: Math.max(0, at ?? time), dur: SHAPE_DUR, in: 0, speed: 1, volume: 1, x: 0, y: 0, scale: 1, rot: 0, opacity: 1 };
+  if (trackId && fitsTrack('image', trackById(trackId)) && !overlaps({}, trackId, c.start, c.dur)) c.track = trackId;
+  else { const tr = { id: 'tr' + uid(), name: '도형' }; project.tracks.unshift(tr); c.track = tr.id; }
+  project.clips.push(c);
+  selection = [c.id]; inspTab.image = 'video'; segSel.image = 0;
+  commit(before); renderTimeline(); renderInspector(); requestDraw();
+  return c;
+}
+function renderShapes() {
+  const box = $('#shapeList'); if (!box) return; box.innerHTML = '';
+  for (const [k, name] of Object.entries(R.SHAPES)) {
+    const b = document.createElement('button'); b.className = 'tpl-btn'; b.title = name;
+    b.innerHTML = `<div class="tpl-box shape"><canvas width="120" height="120"></canvas></div><div class="tn">${name}</div>`;
+    const sh = SHAPE_NEW[k], f = 120 / Math.max(sh.w, sh.h), cv = R.shapeCanvas(sh, sh.w * f, sh.h * f, 120);
+    b.querySelector('canvas').getContext('2d').drawImage(cv, (120 - cv.width) / 2, (120 - cv.height) / 2);
+    dragToTimeline(b, (t, tid) => addShapeClip(k, t, tid), { kind: 'media', type: 'image', label: name, span: (t) => [t, SHAPE_DUR] });
+    box.appendChild(b);
+  }
 }
 const hasEffects = () => Object.keys(R.EFFECTS).length > 0;
 function renderEffects() {
@@ -7033,7 +7106,7 @@ bootWhenReady(async function boot() {
   if (PATHS.cli && PATHS.cli.exportIn) { setRoot(newProject()); loadTemplates(); requestAnimationFrame(loop); await runHeadlessExport(PATHS.cli); return; }
   setRoot(newProject());
   loadTemplates(); loadTextPresetsExtra();
-  renderTextPresets(); renderTemplates(); renderEffects();
+  renderTextPresets(); renderTemplates(); renderShapes(); renderEffects();
   afterLoad(); updateTitle();
   requestAnimationFrame(loop);
   importLegacyAutosave();

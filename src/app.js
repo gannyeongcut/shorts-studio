@@ -57,7 +57,7 @@ const SETTINGS_DEF = {
   panSens: { label: '스페이스+끌기 이동 민감도', min: 0.2, max: 5, step: 0.1, def: 1, unit: '배', help: '스페이스를 누른 채 타임라인을 끌 때 아래 스크롤바가 마우스보다 얼마나 움직이나 (1 = 마우스와 똑같이)' },
   nudge1: { label: 'Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 1, unit: 'px', help: '영상·자막을 고르고 Alt+방향키를 누를 때 움직이는 픽셀 (1080×1920 기준)' },
   nudge5: { label: 'Ctrl + Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 5, unit: 'px', help: 'Ctrl·Alt를 누른 채 ↑↓ (← →는 클립 맨 앞·끝으로 재생선)' },
-  nudge10: { label: 'Shift + Alt + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 10, unit: 'px', help: 'Shift·Alt를 누른 채 방향키' },
+  nudge10: { label: 'Shift + 방향키 이동 거리', min: 1, max: 50, step: 1, def: 10, unit: 'px', help: '영상·자막을 고르고 Shift를 누른 채 방향키 (Alt를 같이 눌러도 됨)' },
   zoomSens: { label: '확대 버튼 민감도', min: 5, max: 100, step: 1, def: 25, unit: '%', help: '확대·축소 버튼 한 번에 컷 길이가 몇 % 늘어나거나 줄어드나 (기본 25%). 휠 확대는 캡컷처럼 정해진 단계로 움직여요' }
 };
 const setting = (k) => { const v = parseFloat(localStorage.getItem('set.' + k)); return isFinite(v) ? v : SETTINGS_DEF[k].def; };
@@ -6899,6 +6899,7 @@ window.addEventListener('keydown', (e) => {
     if (x < tlScroll.scrollLeft + 20 || x > tlScroll.scrollLeft + w - 20) tlScroll.scrollLeft = Math.max(0, x - w / 2);
   }
   else if (e.altKey && k.startsWith('arrow')) { e.preventDefault(); if (nudgeTargets().length) nudgeSel(k, setting(e.shiftKey ? 'nudge10' : modKey(e) ? 'nudge5' : 'nudge1')); }   // Alt+방향키 = 고른 영상·자막 옮기기 (그냥 방향키는 늘 재생선)
+  else if (e.shiftKey && !modKey(e) && k.startsWith('arrow') && nudgeTargets().length) { e.preventDefault(); nudgeSel(k, setting('nudge10')); }   // Shift+방향키 = 고른 영상·자막 10픽셀 (2026-12-20 사용자). 안 골랐거나 소리만 골랐으면 아래 재생선 1초
   else if (k === 'arrowleft') { e.preventDefault(); seek(time - (e.shiftKey ? 1 : frame())); }
   else if (k === 'arrowright') { e.preventDefault(); seek(time + (e.shiftKey ? 1 : frame())); }
   else if (k === 'escape' && scopePath.length) exitCompound();   // 복합 클립 안이면 Esc 한 번에 바깥으로

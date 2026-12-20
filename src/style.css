@@ -791,5 +791,9 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 .lib-vol { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px; font-size: 12px; color: #a8aab0; }
 .lib-vol input { flex: 1; min-width: 60px; }
 .lib-vol span { width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
-.lib-row .lib-ivol { flex: none; width: 54px; cursor: pointer; }
-.lib-row .lib-ivv { flex: none; width: 34px; text-align: right; color: #8a8c93; font-size: 11px; font-variant-numeric: tabular-nums; }
+.lib-row .lib-db { flex: none; display: flex; align-items: center; border: 1px solid #34363c; border-radius: 5px; background: #17181b; height: 22px; }
+.lib-row .lib-db:focus-within { border-color: var(--accent); }
+.lib-row .lib-ivol { width: 38px; border: 0; background: none; color: #dcdce0; font-size: 11px; text-align: right; padding: 0 1px; outline: none; font-variant-numeric: tabular-nums; cursor: text; }
+.lib-row .lib-db span { font-size: 10px; color: #8a8c93; padding: 0 5px 0 2px; }
+.lib-row .lib-add { flex: none; width: 22px; height: 22px; padding: 0; font-size: 15px; line-height: 1; color: #cfcfd3; }
+.lib-row .lib-add:hover { color: var(--accent); }

@@ -34,12 +34,24 @@ function stopLibPreview() { if (libAudio) { libAudio.pause(); libAudio = null; }
 const libMaster = (kind) => { const v = localStorage.getItem('libVol-' + kind); return v == null ? 1 : +v; };
 const libItemVol = (it) => it.vol == null ? 1 : +it.vol;
 let libPlayingKind = null, libPlayingIt = null;
-function applyLibVolume() { if (libAudio && libPlayingIt) libAudio.volume = Math.max(0, Math.min(1, libMaster(libPlayingKind) * libItemVol(libPlayingIt))); }
+let libCtx = null, libGain = null;
+function applyLibVolume() {
+  if (!libAudio || !libPlayingIt) return;
+  const g = Math.max(0, libMaster(libPlayingKind) * libItemVol(libPlayingIt));
+  if (libGain) libGain.gain.value = g; else libAudio.volume = Math.min(1, g);
+}
+// dB ↔ 배율: 보관함 음량은 −30~+30dB (2026-12-20 사용자)
+const LIB_DB_MIN = -30, LIB_DB_MAX = 30;
+const volToDb = (v) => v <= 0 ? LIB_DB_MIN : Math.max(LIB_DB_MIN, Math.min(LIB_DB_MAX, 20 * Math.log10(v)));
+const dbToVol = (d) => Math.pow(10, d / 20);
+const fmtDb = (d) => (d > 0.04 ? '+' : '') + (Math.abs(d) < 0.05 ? '0' : d.toFixed(1).replace(/\.0$/, ''));
 function toggleLibPreview(kind, it, row) {
   const key = kind + '/' + it.file;
   if (libPlaying === key) { stopLibPreview(); return; }
   stopLibPreview();
-  libAudio = new Audio(fileUrl(libPath(kind, it))); libPlaying = key; libPlayingKind = kind; libPlayingIt = it; applyLibVolume(); row.classList.add('playing');
+  libAudio = new Audio(fileUrl(libPath(kind, it))); libPlaying = key; libPlayingKind = kind; libPlayingIt = it; libGain = null;
+  try { libCtx = libCtx || new AudioContext(); if (libCtx.state === 'suspended') libCtx.resume(); const src = libCtx.createMediaElementSource(libAudio); libGain = libCtx.createGain(); src.connect(libGain).connect(libCtx.destination); } catch { libGain = null; }   // +dB 까지 실제로 커지게
+  applyLibVolume(); row.classList.add('playing');
   libAudio.onended = stopLibPreview;
   libAudio.play().catch(() => { toast('미리 듣기를 못 했어요 — 타임라인에 넣으면 들을 수 있어요'); stopLibPreview(); });
 }
@@ -70,13 +82,22 @@ function renderLib(kind) {
   for (const it of items) {
     const row = document.createElement('div'); row.className = 'lib-row'; row.draggable = true;
     row.title = '끌어서 타임라인에 놓기 · ▶ 미리 듣기 · 이름 두 번 누르면 바꾸기';
-    row.innerHTML = `<button class="lib-play" title="미리 듣기">${icon('play')}</button><span class="lib-name">${escapeHtml(it.name)}</span><span class="lib-dur">${fmt(it.dur || 0, false)}</span><input type="range" class="lib-ivol" min="0" max="200" step="5" value="${Math.round(libItemVol(it) * 100)}" title="이 소리 음량 — 미리 듣기와 타임라인에 넣을 때 (두 번 누르면 100%)" draggable="false"><span class="lib-ivv">${Math.round(libItemVol(it) * 100)}%</span><button class="lib-fav${it.fav ? ' on' : ''}" title="${it.fav ? '즐겨찾기 빼기' : '즐겨찾기 추가'}"><svg viewBox="0 0 24 24"><path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3L2.9 9.5l6.3-.9z"/></svg></button>`;
-    { const iv = row.querySelector('.lib-ivol'), ivv = row.querySelector('.lib-ivv');
-      const setV = (v, save) => { it.vol = v; ivv.textContent = Math.round(v * 100) + '%'; if (libPlayingIt && libPlayingIt.file === it.file) { libPlayingIt.vol = v; applyLibVolume(); } if (save) { const d = loadLib(), x = d[kind].find(y => y.file === it.file); if (x) { if (Math.abs(v - 1) < 1e-6) delete x.vol; else x.vol = v; saveLib(d); } } };
+    row.innerHTML = `<button class="lib-play" title="미리 듣기">${icon('play')}</button><span class="lib-name">${escapeHtml(it.name)}</span><span class="lib-dur">${fmt(it.dur || 0, false)}</span><span class="lib-db" title="이 소리 음량(−30~+30dB) — 미리 듣기와 타임라인에 넣을 때. 휠 = 1dB(Shift 0.1dB) · 두 번 누르면 0dB"><input class="lib-ivol" draggable="false" value="${fmtDb(volToDb(libItemVol(it)))}"><span>dB</span></span><button class="lib-add" title="재생 위치에 넣기">＋</button><button class="lib-fav${it.fav ? ' on' : ''}" title="${it.fav ? '즐겨찾기 빼기' : '즐겨찾기 추가'}"><svg viewBox="0 0 24 24"><path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3L2.9 9.5l6.3-.9z"/></svg></button>`;
+    { const iv = row.querySelector('.lib-ivol');
+      const setDb = (d, save) => {
+        d = Math.round(Math.max(LIB_DB_MIN, Math.min(LIB_DB_MAX, d)) * 10) / 10; const v = Math.abs(d) < 0.05 ? 1 : dbToVol(d);
+        it.vol = v; iv.value = fmtDb(d);
+        if (libPlayingIt && libPlayingIt.file === it.file) { libPlayingIt.vol = v; applyLibVolume(); }
+        if (save) { const dd = loadLib(), x = dd[kind].find(y => y.file === it.file); if (x) { if (v === 1) delete x.vol; else x.vol = +v.toFixed(5); saveLib(dd); } }
+      };
+      const cur = () => volToDb(libItemVol(it));
       iv.addEventListener('mousedown', (e) => e.stopPropagation()); iv.addEventListener('dragstart', (e) => { e.preventDefault(); e.stopPropagation(); });
-      const paint = () => { if (typeof paintRange === 'function') paintRange(iv); }; paint();
-      iv.oninput = () => { setV(+iv.value / 100, false); paint(); }; iv.onchange = () => setV(+iv.value / 100, true);
-      iv.ondblclick = () => { iv.value = 100; setV(1, true); paint(); }; }
+      iv.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') iv.blur(); if (e.key === 'Escape') { iv.value = fmtDb(cur()); iv.blur(); } if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); setDb(cur() + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 0.1 : 1), true); } });
+      iv.addEventListener('focus', () => iv.select());
+      iv.addEventListener('change', () => { const n = parseFloat(String(iv.value).replace(/[^\d.+-]/g, '')); setDb(isFinite(n) ? n : cur(), true); });
+      iv.addEventListener('wheel', (e) => { e.preventDefault(); e.stopPropagation(); setDb(cur() + (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 0.1 : 1), true); }, { passive: false });
+      iv.ondblclick = () => setDb(0, true);
+      row.querySelector('.lib-add').onclick = (e) => { e.stopPropagation(); libToTimeline(kind, it, null, typeof time === 'number' ? time : undefined); }; }
     row.querySelector('.lib-play').onclick = (e) => { e.stopPropagation(); toggleLibPreview(kind, it, row); };
     row.querySelector('.lib-name').ondblclick = async () => { const n = await prompt2('이름 바꾸기', it.name); if (!n) return; const d = loadLib(); const x = d[kind].find(y => y.file === it.file); if (x) { x.name = n; saveLib(d); renderLib(kind); } };
     row.querySelector('.lib-fav').onclick = (e) => { e.stopPropagation(); const d = loadLib(), x = d[kind].find(y => y.file === it.file); if (!x) return; x.fav = !x.fav; if (!x.fav) delete x.fav; saveLib(d); renderLib(kind); };

@@ -1518,12 +1518,23 @@ const sctx = stage.getContext('2d');
 let needDraw = true;
 function requestDraw() { needDraw = true; }
 
+// 새 재생기(시험): 설정 「새 재생기」를 켜면 영상 장면은 vplayer 가 풀고, 소리는 아래 player 가 그대로 맡음
+const newPlayerOn = () => localStorage.getItem('newPlayer') === '1';
+const VP = require('./vplayer.js').createVPlayer({
+  pathOf: (c) => { const m = mediaById(c.mediaId); return m && m.type === 'video' ? (readyVideoProxy(m) || resolveMediaPath(m)) : null; },
+  srcTime: (c, t) => {   // 기본 재생기 sync 와 같은 식 — 겹치는 전환이 끝날 때까지 마지막 장면, 컷 끝 너머(잘라 낸 장면)는 안 보임
+    const lt0 = c._post && t >= clipEnd(c) - 1e-3 ? Math.max(0, c.dur - frame()) : t - c.start;
+    return Math.min(c.in + lt0 * (c.speed || 1), c.in + c.dur * (c.speed || 1) - 0.02);
+  },
+  requestDraw: () => requestDraw()
+});
+const vpHandles = (c) => newPlayerOn() && VP.handles(c);
 const player = {
   playing: false, t0: 0, time0: 0, rate: 1, els: new Map(), actx: null,
   ctx() { if (!this.actx) this.actx = new AudioContext(); return this.actx; },
   // 다 쓴 영상 창은 버리지 않고 잠깐 맡아 둠 — 같은 영상의 다른 컷이 다시 쓰면 파일을 새로 열지 않아 빨리 나옴
   pool: new Map(), poolN: 0,
-  resetAll() { for (const id of [...this.els.keys()]) this.drop(id); for (const list of this.pool.values()) list.forEach(e => this.kill(e)); this.pool.clear(); this.poolN = 0; },
+  resetAll() { VP.resetAll(); for (const id of [...this.els.keys()]) this.drop(id); for (const list of this.pool.values()) list.forEach(e => this.kill(e)); this.pool.clear(); this.poolN = 0; },
   kill(e) { for (const x of [e, e.aud].filter(Boolean)) { try { x.el.pause(); x.el.removeAttribute('src'); x.el.load(); x.gain && x.gain.disconnect(); } catch { } } },
   drop(id) { const e = this.els.get(id); if (!e) return; this.kill(e); this.els.delete(id); },
   park(id) {
@@ -1543,7 +1554,7 @@ const player = {
     const p = resolveMediaPath(m);
     // 소리 클립(영상에서 떼어 낸 원본 소리 포함)은 <audio> 로 — 전엔 영상 파일이면 <video> 로 열어 1080p 화면까지 한 번 더 풀어서,
     // 배속 구간에서 밀리고(waiting) 밀린 만큼 다시 찾느라 뚝뚝 끊겼음 (2026-12-18 「1217 하숙2」)
-    const asAudio = clip.type === 'audio';
+    const asAudio = clip.type === 'audio' || vpHandles(clip);
     const vp = asAudio ? null : readyVideoProxy(m);
     const ap = vp ? null : readyProxy(m);
     const key = p + '|' + (vp || '') + '|' + (ap || '') + (asAudio ? '|a' : '');
@@ -1597,6 +1608,7 @@ const player = {
     const left = R.projectDuration(project) - time, wrapTo = left < 2.5 ? 2.5 - left : -1;
     for (const c of R.leafClips(project)) {
       if (c.type !== 'video' && c.type !== 'audio') continue;
+      if (vpHandles(c) && (c.muted || c.noAudio || (trackById(c.track) || {}).muted)) continue;   // 새 재생기가 화면을 맡고 소리도 꺼져 있으면 열 것 없음
       const near = time >= c.start - 2.5 && time < clipEnd(c) + Math.max(0.5, c._post || 0);   // 2.5초 앞부터 미리 열어 둠
       const wrap = !near && c.start <= wrapTo;
       if (!near && !wrap) continue;
@@ -1634,6 +1646,7 @@ const player = {
       }
     }
     for (const id of [...this.els.keys()]) if (!keep.has(id)) this.park(id);
+    if (newPlayerOn()) VP.sync(R.leafClips(project), T(), this.playing, force);
   }
 };
 
@@ -1642,6 +1655,7 @@ function sourceFor(clip) {
   const m = mediaById(clip.mediaId);
   if (!m) return null;
   if (m.type === 'image') { const im = imageNow(resolveMediaPath(m)); return im ? { src: im, w: im.naturalWidth, h: im.naturalHeight } : null; }
+  if (vpHandles(clip)) return VP.source(clip, T(), player.playing);
   const e = player.els.get(clip.id);
   if (!e) return null;
   const el = e.el, w = el.videoWidth || m.w, h = el.videoHeight || m.h;
@@ -1733,6 +1747,7 @@ function selGeom(c) {
 let loadingSince = 0;
 function drawLoading() {
   const blank = (c) => {
+    if (vpHandles(c)) return VP.blank(c);
     const e = player.els.get(c.id);
     if (!e) return true;
     if (e.el.readyState >= 2 && !e.el.seeking && !e.wait) return false;
@@ -6856,7 +6871,8 @@ function showSettings() {
     ['ripple', '길이가 바뀌면 뒤쪽 자막·소리도 같이 당기기', true],
     ['stretchSubs', '메인 컷 속도를 바꾸면 컷 안쪽 자막도 같은 비율로 늘리기·줄이기', true],
     ['heavyProxy', '무거운 영상(4K·60fps)은 가벼운 미리보기 사본으로', true],
-    ['moveAllKf', '미리보기에서 끌 때 위치 키프레임 모두 함께 옮기기', false]
+    ['moveAllKf', '미리보기에서 끌 때 위치 키프레임 모두 함께 옮기기', false],
+    ['newPlayer', '새 재생기(시험) — 영상을 강냉컷이 직접 풀어서 짧은 컷이 많아도 덜 끊기게 (끄면 기본 재생기)', false]
   ];
   const on = (k, def) => { const v = localStorage.getItem(k); return v == null ? def : v === '1'; };
   const m = document.createElement('div'); m.className = 'modal';
@@ -6872,7 +6888,7 @@ function showSettings() {
   wireKeymapSection(m);
   m.querySelectorAll('[data-set]').forEach(r => { paintRange(r); r.oninput = () => { localStorage.setItem('set.' + r.dataset.set, r.value); m.querySelector(`[data-v="${r.dataset.set}"]`).textContent = r.value + SETTINGS_DEF[r.dataset.set].unit; paintRange(r); }; });
   m.querySelectorAll('[data-def]').forEach(b => b.onclick = () => { const k = b.dataset.def, r = m.querySelector(`[data-set="${k}"]`); r.value = SETTINGS_DEF[k].def; r.oninput(); });
-  m.querySelectorAll('[data-tog]').forEach(cb => cb.onchange = () => { localStorage.setItem(cb.dataset.tog, cb.checked ? '1' : '0'); if (cb.dataset.tog === 'linkage') updateLinkBtn(); if (!homeOpen) renderInspector(); });
+  m.querySelectorAll('[data-tog]').forEach(cb => cb.onchange = () => { localStorage.setItem(cb.dataset.tog, cb.checked ? '1' : '0'); if (cb.dataset.tog === 'linkage') updateLinkBtn(); if (cb.dataset.tog === 'newPlayer') { player.resetAll(); player.sync(true); requestDraw(); } if (!homeOpen) renderInspector(); });
   m.querySelector('.c').onclick = () => m.remove();
   m.addEventListener('mousedown', (e) => { if (e.target === m) m.remove(); });
 }

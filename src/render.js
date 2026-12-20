@@ -48,6 +48,7 @@ function migrateKf(clip) {
 }
 function transformAt(clip, t) {
   const tf = { x: clip.x || 0, y: clip.y || 0, scale: clip.scale == null ? 1 : clip.scale, rot: clip.rot || 0, opacity: clip.opacity == null ? 1 : clip.opacity };
+  if (clip.fxs && clip.fxs.length) tf.t = t;   // 클립에 건 효과 (drawVisual)
   if (Array.isArray(clip.kf) && clip.kf.length) migrateKf(clip);
   const k = clip.kfs; if (!k) { if (clip.masks || clip.mask) tf.masks = masksAt(clip, t); return tf; }
   const lt = t - clip.start;
@@ -584,20 +585,94 @@ function drawBgBlur(ctx, src, sx, sy, sW, sH, bb, alpha, W, H) {
 const ADJ = {
   bright: { name: '밝기', g: '빛' }, contrast: { name: '대비', g: '빛' }, exposure: { name: '노출', g: '빛' }, high: { name: '밝은 부분', g: '빛' }, shadow: { name: '어두운 부분', g: '빛' },
   sat: { name: '채도', g: '색' }, temp: { name: '색온도', g: '색' }, tint: { name: '색조', g: '색' },
-  sharp: { name: '선명도', g: '세부', min: 0 }
+  sharp: { name: '선명도', g: '세부', min: 0 }, vignette: { name: '비네트', g: '세부' },
+  curve0: { name: '가장 어두운 곳', g: '커브' }, curve1: { name: '어두운 쪽', g: '커브' }, curve2: { name: '가운데', g: '커브' }, curve3: { name: '밝은 쪽', g: '커브' }, curve4: { name: '가장 밝은 곳', g: '커브' }
 };
+// HSL: 색 여섯 갈래마다 색상(±30°)·채도·밝기. 갈래 가운데 색상 = 0°, 60°, … (이웃 갈래와 겹쳐 부드럽게 넘어감)
+const HSL_BANDS = [['red', '빨강'], ['yellow', '노랑'], ['green', '초록'], ['cyan', '청록'], ['blue', '파랑'], ['magenta', '자홍']];
+for (const [b, nm] of HSL_BANDS) { ADJ[b + 'H'] = { name: '색상', g: 'HSL ' + nm }; ADJ[b + 'S'] = { name: '채도', g: 'HSL ' + nm }; ADJ[b + 'L'] = { name: '밝기', g: 'HSL ' + nm }; }
+// LUT: adj.lutFile = .cube 파일 경로, adj.lut = 세기(0~100). 파일은 처음 쓸 때 한 번 읽어 둠
+ADJ.lut = { name: '세기', g: 'LUT', min: 0 };
 const adjOf = (clip) => { const a = clip.adj; return a && Object.keys(ADJ).some(k => +a[k]) ? a : null; };
+// .cube 읽기 → { n, rgb: Uint8Array(가로 n*n · 세로 n, 파랑 조각이 가로로 이어짐) }
+function parseCube(text) {
+  let n = 0, lo = [0, 0, 0], hi = [1, 1, 1]; const v = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const ln = raw.trim(); if (!ln || ln[0] === '#') continue;
+    const w = ln.split(/\s+/);
+    if (w[0] === 'LUT_3D_SIZE') n = +w[1];
+    else if (w[0] === 'DOMAIN_MIN') lo = w.slice(1, 4).map(Number);
+    else if (w[0] === 'DOMAIN_MAX') hi = w.slice(1, 4).map(Number);
+    else if (/^[-+.\d]/.test(w[0]) && w.length >= 3) v.push(+w[0], +w[1], +w[2]);
+  }
+  if (!(n >= 2 && n <= 129) || v.length < n * n * n * 3) throw new Error('3D LUT(.cube)가 아니에요');
+  const rgb = new Uint8Array(n * n * n * 3);
+  for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) {
+    const i = (r + g * n + b * n * n) * 3, o = (g * n * n + b * n + r) * 3;   // 줄 g, 칸 b*n + r
+    for (let k = 0; k < 3; k++) rgb[o + k] = Math.round(Math.max(0, Math.min(1, (v[i + k] - lo[k]) / ((hi[k] - lo[k]) || 1))) * 255);
+  }
+  return { n, rgb };
+}
+const lutCache = new Map();   // 경로 → { n, rgb } · null = 못 읽음
+function lutOf(file) {
+  if (!file) return null;
+  if (!lutCache.has(file)) {
+    let L = null;
+    try { L = parseCube(require('fs').readFileSync(file, 'utf8')); } catch (e) { console.warn('LUT 못 읽음', file, e.message); }
+    lutCache.set(file, L);
+  }
+  return lutCache.get(file);
+}
+// 커브 다섯 점(0·¼·½·¾·1, 값 ±100 = 출력 ±0.25) → 256칸 표. 다 0 이면 null
+const curveMemo = new Map();
+function curveTable(a) {
+  const ys = [0, 1, 2, 3, 4].map(i => i / 4 + Math.max(-1, Math.min(1, (+a['curve' + i] || 0) / 100)) * 0.25);
+  if (ys.every((y, i) => Math.abs(y - i / 4) < 1e-9)) return null;
+  const key = ys.join(); if (curveMemo.has(key)) return curveMemo.get(key);
+  const P = (i) => ys[Math.max(0, Math.min(4, i))], t = new Uint8Array(256);
+  for (let x = 0; x < 256; x++) {
+    const f = x / 255 * 4, i = Math.min(3, Math.floor(f)), u = f - i;   // 캣멀-롬 (점 사이를 부드럽게)
+    const p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
+    const y = 0.5 * (2 * p1 + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (-p0 + 3 * p1 - 3 * p2 + p3) * u * u * u);
+    t[x] = Math.round(Math.max(0, Math.min(1, y)) * 255);
+  }
+  if (curveMemo.size > 50) curveMemo.clear();
+  curveMemo.set(key, t); return t;
+}
 // 막대 값 → 식에 들어가는 수
 function adjParams(a) {
   const v = (k) => Math.max(ADJ[k].min == null ? -1 : ADJ[k].min, Math.min(1, (+a[k] || 0) / 100));
   let r = 1 + 0.2 * v('temp'), g = 1 - 0.15 * v('tint'), b = 1 - 0.2 * v('temp');
   const n = Math.pow(2, v('exposure') * 0.7) / (0.2126 * r + 0.7152 * g + 0.0722 * b);   // 색만 옮기고 밝기는 그대로
   const c = v('contrast'), s = v('sat'), h = v('high'), d = v('shadow');
-  return { gain: [r * n, g * n, b * n], gamma: Math.pow(2, -v('bright') * 0.8), con: c > 0 ? 1 + c : 1 + c * 0.7, sat: 1 + s, high: h * (h > 0 ? 0.95 : 1.6), shadow: d * (d > 0 ? 1.6 : 0.95), sharp: v('sharp') * 1.5 };
+  const hsl = HSL_BANDS.some(([bd]) => v(bd + 'H') || v(bd + 'S') || v(bd + 'L')) ? { H: HSL_BANDS.map(([bd]) => v(bd + 'H')), S: HSL_BANDS.map(([bd]) => v(bd + 'S')), L: HSL_BANDS.map(([bd]) => v(bd + 'L')) } : null;
+  const lut = v('lut') > 0 ? lutOf(a.lutFile) : null;
+  return { gain: [r * n, g * n, b * n], gamma: Math.pow(2, -v('bright') * 0.8), con: c > 0 ? 1 + c : 1 + c * 0.7, sat: 1 + s, high: h * (h > 0 ? 0.95 : 1.6), shadow: d * (d > 0 ? 1.6 : 0.95), sharp: v('sharp') * 1.5,
+    vign: v('vignette'), hsl, curve: curveTable(a), lut, lutAmt: lut ? v('lut') : 0 };
 }
 const ADJ_FS = `precision highp float;
-uniform sampler2D tex; uniform vec2 px; uniform vec3 gain; uniform float gamma, con, sat, high, shadow, sharp; varying vec2 uv;
+uniform sampler2D tex, curveTex, lutTex; uniform vec2 px; uniform vec3 gain; uniform float gamma, con, sat, high, shadow, sharp, vign, useHsl, useCurve, lutN, lutAmt;
+uniform float hH[6], hS[6], hL[6]; varying vec2 uv;
 const vec3 W = vec3(0.2126, 0.7152, 0.0722);
+vec3 rgb2hsl(vec3 c) {
+  float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), l = (mx + mn) * 0.5, d = mx - mn, h = 0.0, s = 0.0;
+  if (d > 1e-5) {
+    s = l > 0.5 ? d / (2.0 - mx - mn) : d / (mx + mn);
+    if (mx == c.r) h = (c.g - c.b) / d + (c.g < c.b ? 6.0 : 0.0); else if (mx == c.g) h = (c.b - c.r) / d + 2.0; else h = (c.r - c.g) / d + 4.0;
+    h /= 6.0;
+  }
+  return vec3(h, s, l);
+}
+float hue2rgb(float p, float q, float t) { t = fract(t); if (t < 1.0 / 6.0) return p + (q - p) * 6.0 * t; if (t < 0.5) return q; if (t < 2.0 / 3.0) return p + (q - p) * (2.0 / 3.0 - t) * 6.0; return p; }
+vec3 hsl2rgb(vec3 h) {
+  if (h.y <= 0.0) return vec3(h.z);
+  float q = h.z < 0.5 ? h.z * (1.0 + h.y) : h.z + h.y - h.z * h.y, p = 2.0 * h.z - q;
+  return vec3(hue2rgb(p, q, h.x + 1.0 / 3.0), hue2rgb(p, q, h.x), hue2rgb(p, q, h.x - 1.0 / 3.0));
+}
+vec3 lutAt(vec3 c) {
+  float n = lutN, b = c.b * (n - 1.0), b0 = floor(b), b1 = min(b0 + 1.0, n - 1.0), x = c.r * (n - 1.0) + 0.5, y = (c.g * (n - 1.0) + 0.5) / n;
+  return mix(texture2D(lutTex, vec2((b0 * n + x) / (n * n), y)).rgb, texture2D(lutTex, vec2((b1 * n + x) / (n * n), y)).rgb, b - b0);
+}
 void main() {
   vec4 s = texture2D(tex, uv); vec3 c = s.rgb;
   if (sharp > 0.0) {
@@ -610,9 +685,21 @@ void main() {
   c *= 1.0 + shadow * (1.0 - l) * (1.0 - l) + high * l * (1.0 - l);
   l = dot(c, W);
   c = clamp(l + (c - l) * sat, 0.0, 1.0);
+  if (useHsl > 0.5) {
+    vec3 h = rgb2hsl(c);
+    if (h.y > 1e-4) {
+      float dh = 0.0, ds = 0.0, dl = 0.0;
+      for (int i = 0; i < 6; i++) { float w = max(0.0, 1.0 - abs(fract(h.x - float(i) / 6.0 + 0.5) - 0.5) * 6.0); dh += w * hH[i]; ds += w * hS[i]; dl += w * hL[i]; }
+      float k = min(1.0, h.y * 2.0);
+      c = hsl2rgb(vec3(fract(h.x + dh / 12.0), clamp(h.y * (1.0 + ds), 0.0, 1.0), clamp(h.z + dl * 0.3 * k, 0.0, 1.0)));
+    }
+  }
+  if (useCurve > 0.5) c = vec3(texture2D(curveTex, vec2((c.r * 255.0 + 0.5) / 256.0, 0.5)).r, texture2D(curveTex, vec2((c.g * 255.0 + 0.5) / 256.0, 0.5)).r, texture2D(curveTex, vec2((c.b * 255.0 + 0.5) / 256.0, 0.5)).r);
+  if (lutAmt > 0.0) c = mix(c, lutAt(c), lutAmt);
+  if (vign != 0.0) { float w = smoothstep(0.35, 1.0, length(uv - 0.5) * 1.41421356) * abs(vign) * 0.85; c = vign > 0.0 ? c * (1.0 - w) : mix(c, vec3(1.0), w); }
   gl_FragColor = vec4(c * s.a, s.a);
 }`;
-let adjGl = null;   // { cv, gl, u } · false = 못 씀
+let adjGl = null;   // { cv, gl, u, t } · false = 못 씀
 function adjInit() {
   const cv = document.createElement('canvas'), gl = cv.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false });
   if (!gl) return false;
@@ -624,16 +711,59 @@ function adjInit() {
   gl.useProgram(p);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
   const at = gl.getAttribLocation(p, 'a'); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-  const u = {}; for (const k of ['px', 'gain', 'gamma', 'con', 'sat', 'high', 'shadow', 'sharp']) u[k] = gl.getUniformLocation(p, k);
-  return { cv, gl, u, max: gl.getParameter(gl.MAX_TEXTURE_SIZE) };
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  const t = [0, 1, 2].map(i => {   // 0 = 영상, 1 = 커브 표, 2 = LUT
+    const tx = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tx);
+    for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    return tx;
+  });
+  gl.activeTexture(gl.TEXTURE0);
+  const u = {}; for (const k of ['px', 'gain', 'gamma', 'con', 'sat', 'high', 'shadow', 'sharp', 'vign', 'useHsl', 'useCurve', 'lutN', 'lutAmt', 'hH', 'hS', 'hL', 'tex', 'curveTex', 'lutTex']) u[k] = gl.getUniformLocation(p, k);
+  gl.uniform1i(u.tex, 0); gl.uniform1i(u.curveTex, 1); gl.uniform1i(u.lutTex, 2);
+  return { cv, gl, u, t, curve: null, lut: null, max: gl.getParameter(gl.MAX_TEXTURE_SIZE) };
+}
+// 점 하나 (CPU 쪽 — 셰이더와 같은 식). c = [r,g,b] 0~1 을 고쳐 씀
+function hsl2(c) {
+  const mx = Math.max(c[0], c[1], c[2]), mn = Math.min(c[0], c[1], c[2]), l = (mx + mn) / 2, d = mx - mn; let h = 0, s = 0;
+  if (d > 1e-5) { s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn); h = (mx === c[0] ? (c[1] - c[2]) / d + (c[1] < c[2] ? 6 : 0) : mx === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4) / 6; }
+  return [h, s, l];
+}
+const fract = (x) => x - Math.floor(x);
+function h2r(p, q, t) { t = fract(t); return t < 1 / 6 ? p + (q - p) * 6 * t : t < 0.5 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; }
+function hslTail(c, P, ux, uy) {
+  const cl = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
+  if (P.hsl) {
+    const h = hsl2(c);
+    if (h[1] > 1e-4) {
+      let dh = 0, ds = 0, dl = 0;
+      for (let i = 0; i < 6; i++) { const w = Math.max(0, 1 - Math.abs(fract(h[0] - i / 6 + 0.5) - 0.5) * 6); dh += w * P.hsl.H[i]; ds += w * P.hsl.S[i]; dl += w * P.hsl.L[i]; }
+      const k = Math.min(1, h[1] * 2), H = fract(h[0] + dh / 12), S = cl(h[1] * (1 + ds)), L = cl(h[2] + dl * 0.3 * k);
+      if (S <= 0) c[0] = c[1] = c[2] = L;
+      else { const q = L < 0.5 ? L * (1 + S) : L + S - L * S, p = 2 * L - q; c[0] = h2r(p, q, H + 1 / 3); c[1] = h2r(p, q, H); c[2] = h2r(p, q, H - 1 / 3); }
+    }
+  }
+  if (P.curve) for (let k = 0; k < 3; k++) { const f = c[k] * 255, i = Math.min(254, Math.floor(f)); c[k] = (P.curve[i] + (P.curve[i + 1] - P.curve[i]) * (f - i)) / 255; }
+  if (P.lut) {
+    const L = P.lut, n = L.n, at = (r, g, b, k) => L.rgb[(g * n * n + b * n + r) * 3 + k] / 255;
+    const f = c.map(v => cl(v) * (n - 1)), i0 = f.map(v => Math.min(n - 2, Math.floor(v))), u = f.map((v, j) => v - i0[j]), o = [0, 0, 0];
+    for (let k = 0; k < 3; k++) {
+      let s = 0;
+      for (let dz = 0; dz < 2; dz++) for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) s += at(i0[0] + dx, i0[1] + dy, i0[2] + dz, k) * (dx ? u[0] : 1 - u[0]) * (dy ? u[1] : 1 - u[1]) * (dz ? u[2] : 1 - u[2]);
+      o[k] = s;
+    }
+    for (let k = 0; k < 3; k++) c[k] += (o[k] - c[k]) * P.lutAmt;
+  }
+  if (P.vign) {
+    const d = Math.hypot(ux - 0.5, uy - 0.5) * Math.SQRT2, e = cl((d - 0.35) / 0.65), w = e * e * (3 - 2 * e) * Math.abs(P.vign) * 0.85;
+    for (let k = 0; k < 3; k++) c[k] = P.vign > 0 ? c[k] * (1 - w) : c[k] + (1 - c[k]) * w;
+  }
 }
 let adjCv = null;
 function adjCpu(src, w, h, P, px) {
   const cv = adjCv || (adjCv = document.createElement('canvas')); cv.width = w; cv.height = h;
   const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, w, h);
   const im = g.getImageData(0, 0, w, h), d = im.data, s = P.sharp > 0 ? d.slice() : null, c = [0, 0, 0], st = Math.max(1, Math.round(px)), cl = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
+  const tail = P.hsl || P.curve || P.lut || P.vign;
   for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
     if (!d[i + 3]) continue;
     for (let k = 0; k < 3; k++) {
@@ -644,7 +774,9 @@ function adjCpu(src, w, h, P, px) {
     const lum = () => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     let l = lum(); const m = 1 + P.shadow * (1 - l) * (1 - l) + P.high * l * (1 - l);
     c[0] *= m; c[1] *= m; c[2] *= m; l = lum();
-    for (let k = 0; k < 3; k++) d[i + k] = cl(l + (c[k] - l) * P.sat) * 255;
+    for (let k = 0; k < 3; k++) c[k] = cl(l + (c[k] - l) * P.sat);
+    if (tail) hslTail(c, P, (x + 0.5) / w, (y + 0.5) / h);
+    for (let k = 0; k < 3; k++) d[i + k] = cl(c[k]) * 255;
   }
   g.putImageData(im, 0, 0); return cv;
 }
@@ -653,13 +785,18 @@ function adjusted(src, w, h, a, px) {
   const P = adjParams(a);
   if (adjGl && adjGl.gl.isContextLost()) adjGl = null;   // 그래픽 드라이버가 다시 켜진 뒤
   if (adjGl === null) { try { adjGl = adjInit(); } catch (e) { adjGl = false; console.warn('색 조정: 그래픽카드를 못 써서 CPU로 계산해요', e); } }
-  if (!adjGl || w > adjGl.max || h > adjGl.max) return adjCpu(src, w, h, P, px);
-  const { cv, gl, u } = adjGl;
+  if (!adjGl || w > adjGl.max || h > adjGl.max || (P.lut && P.lut.n * P.lut.n > adjGl.max)) return adjCpu(src, w, h, P, px);
+  const G = adjGl, { cv, gl, u } = G;
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   gl.viewport(0, 0, w, h);
+  if (P.curve && G.curve !== P.curve) { gl.activeTexture(gl.TEXTURE1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 256, 1, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, P.curve); G.curve = P.curve; }
+  if (P.lut && G.lut !== P.lut) { gl.activeTexture(gl.TEXTURE2); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, P.lut.n * P.lut.n, P.lut.n, 0, gl.RGB, gl.UNSIGNED_BYTE, P.lut.rgb); G.lut = P.lut; }
+  gl.activeTexture(gl.TEXTURE0);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
   gl.uniform2f(u.px, px / w, px / h); gl.uniform3fv(u.gain, P.gain);
-  for (const k of ['gamma', 'con', 'sat', 'high', 'shadow', 'sharp']) gl.uniform1f(u[k], P[k]);
+  for (const k of ['gamma', 'con', 'sat', 'high', 'shadow', 'sharp', 'vign', 'lutAmt']) gl.uniform1f(u[k], P[k]);
+  gl.uniform1f(u.useHsl, P.hsl ? 1 : 0); gl.uniform1f(u.useCurve, P.curve ? 1 : 0); gl.uniform1f(u.lutN, P.lut ? P.lut.n : 2);
+  if (P.hsl) { gl.uniform1fv(u.hH, P.hsl.H); gl.uniform1fv(u.hS, P.hsl.S); gl.uniform1fv(u.hL, P.hsl.L); }
   gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   return gl.isContextLost() ? adjCpu(src, w, h, P, px) : cv;
 }
@@ -668,6 +805,7 @@ function adjusted(src, w, h, a, px) {
 function cropOf(clip) { const c = clip.crop; if (!c) return null; const l = c.l || 0, r = c.r || 0, t = c.t || 0, b = c.b || 0; return (l || r || t || b) ? { l, r, t, b } : null; }
 function drawVisual(ctx, src, sw, sh, clip, tf, W, H, sub) {
   if (!src || !sw || !sh) return;
+  if (clip.fxs && clip.fxs.length && typeof document !== 'undefined' && clipFxOn(clip)) { drawVisualFx(ctx, src, sw, sh, clip, tf, W, H, sub); return; }
   const cr = cropOf(clip);
   const nw = src.videoWidth || src.naturalWidth || src.width || sw, nh = src.videoHeight || src.naturalHeight || src.height || sh;   // 실제 픽셀
   let sx = 0, sy = 0, sW = nw, sH = nh;
@@ -839,6 +977,82 @@ registerEffect('mosaic', { name: '모자이크', dur: 2, anchor: 'start', builti
   def: { block: 28 }, ui: [{ title: '모자이크', props: [{ key: 'block', label: '블록 크기', min: 4, max: 120, unit: 'px', int: true }] }], note: BOX_NOTE });
 registerEffect('blurBox', { name: '흐림 가리기', dur: 2, anchor: 'start', builtin: true, range: { x: 0, y: 0, w: 0.3, h: 0.18 }, draw: drawBlurBox,
   def: { blur: 24 }, ui: [{ title: '흐림', props: [{ key: 'blur', label: '흐림 세기', min: 2, max: 100, unit: 'px', int: true }] }], note: BOX_NOTE });
+// ── 기본 효과 6종 (2026-12-20): 글로우·필름 그레인·색수차·방사형 흐림·모션 흐림·글리치 — 범위(기본 = 메인 영상 칸) 안에 걸림
+// 크기 값은 1080 폭 기준 px → 지금 캔버스 배율(k)로. 난수는 클립 id·프레임으로 정해서 미리보기 = 내보내기
+function fxGrab(ctx, i) {   // 칸 그림을 빈 판에 복사 → [판, 칸]
+  const A = fxArea(ctx), [c, g] = fxCv(i, Math.max(1, A.w), Math.max(1, A.h));
+  g.drawImage(ctx.canvas, A.x, A.y, A.w, A.h, 0, 0, A.w, A.h); return [c, g, A];
+}
+function fxPut(ctx, A, fn) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none'; ctx.beginPath(); ctx.rect(A.x, A.y, A.w, A.h); ctx.clip(); fn(ctx); ctx.restore(); }
+const fxK = (ctx) => ctx.getTransform().a || 1;
+const fxFrame = (lt) => Math.floor(lt * 30 + 1e-6);
+function drawGlow(ctx, clip) {
+  const [c, , A] = fxGrab(ctx, 7), r = Math.max(1, effVal(clip, 'size') * fxK(ctx)), s = effVal(clip, 'strength') / 100;
+  const [b, h] = fxCv(8, c.width, c.height); h.filter = `contrast(1.6) brightness(${(0.85 + s * 0.5).toFixed(2)}) blur(${r.toFixed(1)}px)`; h.drawImage(c, 0, 0); h.filter = 'none';   // 밝은 곳만 남겨 번지게
+  fxPut(ctx, A, (g) => { g.globalCompositeOperation = 'screen'; g.globalAlpha = Math.min(1, s); g.drawImage(b, A.x, A.y); });
+}
+let grainTile = null;
+function drawGrain(ctx, clip, lt) {
+  const A = fxArea(ctx), N = 256, amt = effVal(clip, 'amount') / 100, sz = Math.max(1, effVal(clip, 'size') * fxK(ctx));
+  if (!grainTile) { grainTile = document.createElement('canvas'); grainTile.width = grainTile.height = N; }
+  const g = grainTile.getContext('2d'), im = g.createImageData(N, N), rnd = seeded(strHash(String(clip.id)) + fxFrame(lt) * 7919);
+  for (let i = 0; i < im.data.length; i += 4) { const v = (rnd() + rnd() + rnd()) / 3 * 255; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
+  g.putImageData(im, 0, 0);
+  fxPut(ctx, A, (o) => {
+    o.globalCompositeOperation = 'overlay'; o.globalAlpha = Math.min(1, amt); o.imageSmoothingEnabled = sz > 1.5;
+    const step = N * sz; for (let y = A.y; y < A.y + A.h; y += step) for (let x = A.x; x < A.x + A.w; x += step) o.drawImage(grainTile, x, y, step, step);
+  });
+}
+function splitRGB(ctx, c, A, dx, dy) {   // 빨강은 +, 파랑은 - 쪽으로 밀어 다시 더함
+  const layer = (i, col) => { const [l, g] = fxCv(i, c.width, c.height); g.drawImage(c, 0, 0); g.globalCompositeOperation = 'multiply'; g.fillStyle = col; g.fillRect(0, 0, l.width, l.height); g.globalCompositeOperation = 'destination-in'; g.drawImage(c, 0, 0); g.globalCompositeOperation = 'source-over'; return l; };
+  const R = layer(10, '#f00'), G = layer(11, '#0f0'), B = layer(12, '#00f');
+  fxPut(ctx, A, (o) => { o.fillStyle = '#000'; o.fillRect(A.x, A.y, A.w, A.h); o.globalCompositeOperation = 'lighter'; o.drawImage(R, A.x + dx, A.y + dy); o.drawImage(G, A.x, A.y); o.drawImage(B, A.x - dx, A.y - dy); });
+}
+function drawChroma(ctx, clip) {
+  const [c, , A] = fxGrab(ctx, 7), d = effVal(clip, 'shift') * fxK(ctx), an = effVal(clip, 'angle') * Math.PI / 180;
+  splitRGB(ctx, c, A, Math.cos(an) * d, Math.sin(an) * d);
+}
+function drawZoomBlur(ctx, clip) {
+  const [c, , A] = fxGrab(ctx, 7), s = effVal(clip, 'strength') / 100 * 0.25, n = 12;
+  const cx = A.w * (0.5 + effVal(clip, 'cx') / 200), cy = A.h * (0.5 - effVal(clip, 'cy') / 200);
+  const [b, g] = fxCv(8, c.width, c.height);
+  for (let i = 0; i < n; i++) { const z = 1 + s * i / (n - 1); g.globalAlpha = 1 / (i + 1); g.setTransform(z, 0, 0, z, cx * (1 - z), cy * (1 - z)); g.drawImage(c, 0, 0); }
+  fxPut(ctx, A, (o) => o.drawImage(b, A.x, A.y));
+}
+function drawMotionBlur(ctx, clip) {
+  const [c, , A] = fxGrab(ctx, 7), L = effVal(clip, 'length') * fxK(ctx), an = effVal(clip, 'angle') * Math.PI / 180, n = 12;
+  const [b, g] = fxCv(8, c.width, c.height);
+  for (let i = 0; i < n; i++) { const f = (i / (n - 1) - 0.5) * L; g.globalAlpha = 1 / (i + 1); g.drawImage(c, Math.cos(an) * f, Math.sin(an) * f); }
+  g.globalAlpha = 1; g.globalCompositeOperation = 'destination-over'; g.drawImage(c, 0, 0); g.globalCompositeOperation = 'source-over';   // 가장자리 빈 곳은 원래 그림으로
+  fxPut(ctx, A, (o) => o.drawImage(b, A.x, A.y));
+}
+function drawGlitch(ctx, clip, lt) {
+  const [c, , A] = fxGrab(ctx, 7), k = fxK(ctx), s = effVal(clip, 'strength') / 100, sp = Math.max(1, effVal(clip, 'speed'));
+  const rnd = seeded(strHash(String(clip.id)) + Math.floor(lt * sp) * 104729);
+  if (rnd() > 0.35 + 0.6 * s) return;   // 쉬는 순간도 있음
+  const [b, g] = fxCv(8, c.width, c.height); g.drawImage(c, 0, 0);
+  const cnt = 3 + Math.floor(rnd() * 8 * s + 2);
+  for (let i = 0; i < cnt; i++) {
+    const y = rnd() * c.height, hh = (4 + rnd() * 70) * k * s + 2, off = (rnd() - 0.5) * 2 * 90 * k * s;
+    g.drawImage(c, 0, y, c.width, hh, off, y, c.width, hh);
+  }
+  const d = (rnd() - 0.5) * 24 * k * s;
+  if (Math.abs(d) < 0.5) fxPut(ctx, A, (o) => o.drawImage(b, A.x, A.y));
+  else splitRGB(ctx, b, A, d, 0);   // 빨강·파랑 어긋남
+}
+const FULL = '처음엔 메인 영상 칸에 걸려요. 화면 전체나 일부에만 걸려면 「범위」에서 바꿔요.';
+registerEffect('glow', { name: '글로우', dur: 2, anchor: 'start', builtin: true, draw: drawGlow, note: FULL,
+  def: { strength: 60, size: 30 }, ui: [{ title: '글로우', props: [{ key: 'strength', label: '세기', min: 0, max: 150, unit: '%', int: true }, { key: 'size', label: '번짐', min: 2, max: 120, unit: 'px', int: true }] }] });
+registerEffect('grain', { name: '필름 그레인', dur: 2, anchor: 'start', builtin: true, draw: drawGrain, note: FULL,
+  def: { amount: 35, size: 1 }, ui: [{ title: '그레인', props: [{ key: 'amount', label: '세기', min: 0, max: 100, unit: '%', int: true }, { key: 'size', label: '알갱이 크기', min: 1, max: 4, step: 0.5, dec: 1 }] }] });
+registerEffect('chroma', { name: '색수차', dur: 2, anchor: 'start', builtin: true, draw: drawChroma, note: FULL,
+  def: { shift: 8, angle: 0 }, ui: [{ title: '색수차', props: [{ key: 'shift', label: '어긋남', min: 0, max: 60, unit: 'px', int: true }, { key: 'angle', label: '방향', min: -180, max: 180, unit: '°', int: true }] }] });
+registerEffect('zoomBlur', { name: '방사형 흐림', dur: 2, anchor: 'start', builtin: true, draw: drawZoomBlur, note: FULL,
+  def: { strength: 40, cx: 0, cy: 0 }, ui: [{ title: '방사형 흐림', props: [{ key: 'strength', label: '세기', min: 0, max: 100, unit: '%', int: true }, { key: 'cx', label: '가운데 가로', min: -100, max: 100, int: true }, { key: 'cy', label: '가운데 세로', min: -100, max: 100, int: true }] }] });
+registerEffect('motionBlur', { name: '모션 흐림', dur: 2, anchor: 'start', builtin: true, draw: drawMotionBlur, note: FULL,
+  def: { length: 40, angle: 0 }, ui: [{ title: '모션 흐림', props: [{ key: 'length', label: '길이', min: 0, max: 200, unit: 'px', int: true }, { key: 'angle', label: '방향', min: -180, max: 180, unit: '°', int: true }] }] });
+registerEffect('glitch', { name: '글리치', dur: 1, anchor: 'start', builtin: true, draw: drawGlitch, note: FULL,
+  def: { strength: 60, speed: 12 }, ui: [{ title: '글리치', props: [{ key: 'strength', label: '세기', min: 0, max: 100, unit: '%', int: true }, { key: 'speed', label: '바뀌는 빠르기', min: 1, max: 30, unit: '/초', int: true }] }] });
 // 효과 범위 (clip.range): 없음·'main' = 메인 영상이 화면에 차지하는 칸(템플릿 테두리·제목 칸은 그대로), 'full' = 화면 전체,
 //   { x, y, w, h } = 직접 정한 칸 (가운데 x,y 는 -1~1·y 위가 +, w,h 는 화면 대비 0~1). 결과 = 프로젝트 px 칸, 화면 전체면 null
 function effectRect(clip, project, t, getSource, W, H) {
@@ -914,15 +1128,72 @@ function drawEffect(ctx, clip, lt, rect) {
     if (rangeCv.width !== cv.width || rangeCv.height !== cv.height) { rangeCv.width = cv.width; rangeCv.height = cv.height; }
     const g = rangeCv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'copy'; g.globalAlpha = 1; g.drawImage(cv, 0, 0); g.globalCompositeOperation = 'source-over';
   }
+  const ms = masksAt(clip, clip.start + lt), A = R || { x: 0, y: 0, w: cv.width, h: cv.height };
+  if (ms) fxPreCopy(cv);   // 마스크: 효과 전 그림을 두었다가 모양 밖은 되돌림
   fxRange = R;
   try { E.draw(ctx, clip, lt); } catch (e) { console.warn('효과 그리기 실패', clip.fx, e); }
   fxRange = null;
+  if (ms) fxMaskBlend(ctx, ms, { cx: A.x + A.w / 2, cy: A.y + A.h / 2, w: A.w, h: A.h, rot: 0, flip: false });
   if (R) {
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
     ctx.beginPath(); ctx.rect(0, 0, cv.width, cv.height); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip('evenodd');
     ctx.clearRect(0, 0, cv.width, cv.height); ctx.drawImage(rangeCv, 0, 0);
     ctx.restore();
   }
+}
+
+// ── 효과 마스크 · 클립에 건 효과 (2026-12-20 사용자) ──
+// 효과 클립의 clip.masks = 효과가 걸릴 모양 (틀 = 효과 범위 칸). 클립에 건 효과: clip.fxs = [{ id, fx, eff, masks?, maskOff?, off? }] — 그 클립에만 걸림 (틀 = 클립 상자)
+// 마스크 키프레임은 마스크 id 로 clip.kfs['m:<id>:pos'] 등에 (클립 마스크와 같은 방식)
+let fxPre = null;
+function fxPreCopy(cv) {
+  if (!fxPre) fxPre = document.createElement('canvas');
+  if (fxPre.width !== cv.width || fxPre.height !== cv.height) { fxPre.width = cv.width; fxPre.height = cv.height; }
+  const g = fxPre.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'copy'; g.globalAlpha = 1; g.filter = 'none'; g.drawImage(cv, 0, 0); g.globalCompositeOperation = 'source-over';
+}
+// 지금 캔버스(효과 뒤) 를 마스크 안에만 남기고 밖은 fxPre(효과 전)로. B = 틀(캔버스 px): 가운데·폭·높이·회전(rad)·좌우 반전
+function fxMaskBlend(ctx, masks, B) {
+  const cv = ctx.canvas, W = cv.width, H = cv.height, [mc, mg] = fxCv(13, W, H), blurK = Math.min(Math.abs(B.w), Math.abs(B.h)) * 0.2;
+  for (const m of masks) {   // 여러 개면 합침
+    const f = m.feather || 0, br = f > 0.002 ? f * blurK : 0, [tc, tg] = fxCv(14, W, H);
+    if (m.invert) { tg.fillStyle = '#fff'; tg.fillRect(0, 0, W, H); tg.globalCompositeOperation = 'destination-out'; }
+    tg.setTransform(1, 0, 0, 1, B.cx, B.cy); tg.rotate(B.rot || 0); if (B.flip) tg.scale(-1, 1);
+    if (br) tg.filter = `blur(${br.toFixed(2)}px)`;
+    tg.fillStyle = '#fff'; maskShape(tg, m, B.w, B.h);
+    tg.setTransform(1, 0, 0, 1, 0, 0); tg.filter = 'none'; tg.globalCompositeOperation = 'source-over';
+    mg.drawImage(tc, 0, 0);
+  }
+  const [ec, eg] = fxCv(15, W, H); eg.drawImage(cv, 0, 0); eg.globalCompositeOperation = 'destination-in'; eg.drawImage(mc, 0, 0); eg.globalCompositeOperation = 'source-over';
+  const [oc, og] = fxCv(16, W, H); og.drawImage(fxPre, 0, 0); og.globalCompositeOperation = 'destination-out'; og.drawImage(mc, 0, 0); og.globalCompositeOperation = 'source-over';
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.filter = 'none';
+  ctx.globalCompositeOperation = 'copy'; ctx.drawImage(oc, 0, 0); ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(ec, 0, 0); ctx.restore();
+}
+const clipFxOn = (clip) => clip.fxs.some(e => !e.off && EFFECTS[e.fx] && typeof EFFECTS[e.fx].draw === 'function');
+let clipFxLayer = null;
+function drawVisualFx(ctx, src, sw, sh, clip, tf, W, H, sub) {
+  const cv = ctx.canvas, M = ctx.getTransform();
+  if (!clipFxLayer) clipFxLayer = document.createElement('canvas');
+  const L = clipFxLayer; if (L.width !== cv.width || L.height !== cv.height) { L.width = cv.width; L.height = cv.height; }
+  const g = L.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.clearRect(0, 0, L.width, L.height);
+  g.setTransform(M);
+  drawVisual(g, src, sw, sh, { ...clip, fxs: null }, tf, W, H, sub);   // 클립만 빈 판에
+  // 클립 상자 (캔버스 px) — drawVisual 과 같은 셈
+  const cr = cropOf(clip); let bw = sw, bh = sh; if (cr) { bw = sw * (1 - cr.l - cr.r); bh = sh * (1 - cr.t - cr.b); }
+  const s = Math.min(W / bw, H / bh) * tf.scale, k = Math.hypot(M.a, M.b) || 1, [px, py] = clipCenter(W, H, tf);
+  const B = { cx: M.a * px + M.c * py + M.e, cy: M.b * px + M.d * py + M.f, w: bw * s * k, h: bh * s * k, rot: (tf.rot || 0) * Math.PI / 180, flip: !!clip.flipX };
+  const ex = Math.abs(B.w * Math.cos(B.rot)) / 2 + Math.abs(B.h * Math.sin(B.rot)) / 2, ey = Math.abs(B.w * Math.sin(B.rot)) / 2 + Math.abs(B.h * Math.cos(B.rot)) / 2;
+  const x0 = Math.max(0, Math.floor(B.cx - ex)), y0 = Math.max(0, Math.floor(B.cy - ey)), x1 = Math.min(L.width, Math.ceil(B.cx + ex)), y1 = Math.min(L.height, Math.ceil(B.cy + ey));
+  const lt = (tf.t != null ? tf.t : clip.start) - clip.start;
+  if (x1 - x0 >= 2 && y1 - y0 >= 2) for (const e of clip.fxs) {
+    const E = EFFECTS[e.fx]; if (e.off || !E || typeof E.draw !== 'function') continue;
+    const ms = !e.maskOff && e.masks && e.masks.length ? e.masks.map(m => maskAt(clip, m, clip.start + lt)) : null;
+    if (ms) fxPreCopy(L);
+    fxRange = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    try { E.draw(g, { id: clip.id + ':' + e.id, fx: e.fx, eff: e.eff || {}, start: clip.start, dur: clip.dur }, lt); } catch (err) { console.warn('클립 효과 그리기 실패', e.fx, err); }
+    fxRange = null; g.setTransform(M);
+    if (ms) { fxMaskBlend(g, ms, B); g.setTransform(M); }
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(L, 0, 0); ctx.restore();
 }
 
 // ── 화면 전환 ──
@@ -933,7 +1204,40 @@ const TRANS = {
   flash: { name: '화이트 플래시', dur: 0.4 },
   white: { name: '화이트 디졸브', dur: 1 },
   cross: { name: '크로스 디졸브', dur: 0.6, mix: true },
-  blur: { name: '블러 디졸브', dur: 0.8, mix: true }
+  blur: { name: '블러 디졸브', dur: 0.8, mix: true },
+  // 2026-12-20 추가: comp(g, A, B, e, w, h) = 앞 컷 A·뒤 컷 B 판을 e(0→1)만큼 넘어가게 g 에 그림
+  black: { name: '블랙 디졸브', dur: 1, color: '#000' },
+  push: { name: '밀기', dur: 0.5, mix: true, comp: (g, A, B, e, w) => { e = smooth(e); g.drawImage(A, -e * w, 0); g.drawImage(B, (1 - e) * w, 0); } },
+  pushUp: { name: '위로 밀기', dur: 0.5, mix: true, comp: (g, A, B, e, w, h) => { e = smooth(e); g.drawImage(A, 0, -e * h); g.drawImage(B, 0, (1 - e) * h); } },
+  slide: { name: '덮기', dur: 0.5, mix: true, comp: (g, A, B, e, w) => { e = smooth(e); g.drawImage(A, 0, 0); g.drawImage(B, (1 - e) * w, 0); } },
+  wipe: { name: '와이프', dur: 0.6, mix: true, comp: (g, A, B, e, w, h) => {
+    const [t, k] = transLayer(3, g.canvas), f = w * 0.15, x = e * (w + f) - f;
+    k.drawImage(B, 0, 0); const gr = k.createLinearGradient(x, 0, x + f, 0); gr.addColorStop(0, '#000'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    k.globalCompositeOperation = 'destination-in'; k.fillStyle = gr; k.fillRect(0, 0, w, h); k.globalCompositeOperation = 'source-over';
+    g.drawImage(A, 0, 0); g.drawImage(t, 0, 0);
+  } },
+  circle: { name: '원형 열기', dur: 0.6, mix: true, comp: (g, A, B, e, w, h) => {
+    g.drawImage(A, 0, 0); g.save(); g.beginPath(); g.arc(w / 2, h / 2, smooth(e) * Math.hypot(w, h) / 2, 0, Math.PI * 2); g.clip(); g.drawImage(B, 0, 0); g.restore();
+  } },
+  zoomIn: { name: '줌 인', dur: 0.5, mix: true, comp: (g, A, B, e, w, h) => {
+    const z = (s, img, a) => { g.save(); g.globalAlpha = a; g.translate(w / 2, h / 2); g.scale(s, s); g.drawImage(img, -w / 2, -h / 2); g.restore(); };
+    const q = smooth(e); z(1 + q * 0.8, A, 1); z(1.4 - 0.4 * q, B, q);
+  } },
+  spin: { name: '회전', dur: 0.6, mix: true, comp: (g, A, B, e, w, h) => {
+    const q = smooth(e), ang = (q < 0.5 ? q : q - 1) * Math.PI, s = 1 + 0.9 * Math.sin(Math.PI * q);   // 반 바퀴 돌며 커졌다 돌아옴 (모서리 빈 곳 안 보이게)
+    g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+    g.save(); g.translate(w / 2, h / 2); g.rotate(ang); g.scale(s, s); g.drawImage(q < 0.5 ? A : B, -w / 2, -h / 2); g.restore();
+  } },
+  blinds: { name: '블라인드', dur: 0.7, mix: true, comp: (g, A, B, e, w, h) => {
+    const n = 8, bw = w / n, q = smooth(e);
+    g.drawImage(A, 0, 0); g.save(); g.beginPath(); for (let i = 0; i < n; i++) g.rect(i * bw, 0, Math.ceil(bw * q), h); g.clip(); g.drawImage(B, 0, 0); g.restore();
+  } },
+  glitch: { name: '글리치', dur: 0.4, mix: true, comp: (g, A, B, e, w, h) => {
+    const src = e < 0.5 ? A : B, amt = Math.sin(Math.PI * e), rnd = seeded(1 + Math.floor(e * 24) * 7919), k = w / 1080;
+    const [t, k2] = transLayer(3, g.canvas); k2.drawImage(src, 0, 0);
+    for (let i = 0; i < 3 + Math.floor(amt * 9); i++) { const y = rnd() * h, hh = (6 + rnd() * 80) * k * amt + 2, off = (rnd() - 0.5) * 220 * k * amt; k2.drawImage(src, 0, y, w, hh, off, y, w, hh); }
+    splitRGB(g, t, { x: 0, y: 0, w, h }, 26 * k * amt * (rnd() < 0.5 ? -1 : 1), 0);
+  } }
 };
 const transClip = (c) => c.type === 'video' || c.type === 'image';
 function prevCut(scope, b) {   // 같은 줄에서 바로 앞에 붙은 영상·사진
@@ -980,13 +1284,14 @@ function drawTransition(ctx, p, t, getSource, pre, k, W, H, fps) {
   const put = (cv) => { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(cv, 0, 0); ctx.restore(); };
   if (!TRANS[p.type].mix) {
     const before = t < p.cut - EDGE_EPS, cv = layer(0, before ? p.a : p.b, t); if (!cv) return;
-    const g = cv.getContext('2d'); g.globalCompositeOperation = 'source-atop'; g.globalAlpha = whiteAmount(p.type, u); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+    const g = cv.getContext('2d'); g.globalCompositeOperation = 'source-atop'; g.globalAlpha = whiteAmount(p.type, u); g.fillStyle = TRANS[p.type].color || '#fff'; g.fillRect(0, 0, cv.width, cv.height);
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
     put(cv); return;
   }
   const aEnd = p.a.start + p.a.dur - 1 / fps;
   const A = layer(0, p.a, Math.min(t, Math.max(p.a.start, aEnd)), true), B = layer(1, p.b, Math.max(t, p.b.start));
   if (!A || !B) { if (A || B) put(A || B); return; }   // 한쪽이 아직 안 열렸으면 있는 쪽만
+  if (TRANS[p.type].comp) { const [out, g] = transLayer(2, like); TRANS[p.type].comp(g, A, B, (u + 1) / 2, like.width, like.height); put(out); return; }
   const m = p.type === 'blur' ? smooth((u / 0.7 + 1) / 2) : (u + 1) / 2;
   const [mix, g] = transLayer(2, like);
   g.globalAlpha = 1 - m; g.drawImage(A, 0, 0); g.globalCompositeOperation = 'lighter'; g.globalAlpha = m; g.drawImage(B, 0, 0);   // 더하기로 섞어야 가운데서 어두워지지 않음
@@ -1054,4 +1359,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: clip.boxW ? Math.max(mw, w) : w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { ADJ, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { ADJ, HSL_BANDS, parseCube, lutOf, lutCache, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

@@ -404,8 +404,8 @@ input[type=range]:hover::-webkit-slider-thumb { background: #e9fdff; }
 .clip.sel { border: none; box-shadow: 0 0 0 2px #fff; z-index: 2; }
 .clip.sel .h { background: transparent; width: 8px; }
 .clip.sel .h:hover, .clip .h:hover { background: transparent; }
-/* 길이 조절은 안쪽 칸이 아니라 경계에서: 손잡이 칸을 가장자리에 바짝 좁히고, 올리면 경계선만 하얗게 (2026-12-20 사용자) */
-.clip .h { width: 6px; }
+/* 길이 조절 손잡이: 가장자리 12px 안에서 잡힘, 올리면 경계선만 하얗게 (2026-12-20 사용자 — 6px 은 너무 좁아 넓힘) */
+.clip .h, .clip.sel .h { width: 12px; }
 .clip:has(.h.l:hover) { box-shadow: inset 2px 0 0 #fff; }
 .clip:has(.h.r:hover) { box-shadow: inset -2px 0 0 #fff; }
 .clip.sel:has(.h.l:hover) { box-shadow: 0 0 0 2px #fff, inset 2px 0 0 #fff; }
@@ -715,6 +715,7 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .tr-none i:last-child { background: linear-gradient(90deg, transparent calc(50% - 1px), #111 calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)); }
 .tr-flash i:last-child { background: linear-gradient(90deg, transparent 42%, #fff 50%, transparent 80%); }
 .tr-white i:last-child { background: linear-gradient(90deg, transparent 8%, #fff 45% 55%, transparent 92%); }
+.tr-black i:last-child { background: linear-gradient(90deg, transparent 8%, #000 45% 55%, transparent 92%); }
 .tr-cross i:first-child { background: linear-gradient(90deg, #1f7f86 25%, #c0724d 75%); }
 .tr-blur i:first-child { background: linear-gradient(90deg, #1f7f86 25%, #c0724d 75%); }
 .tr-blur i:last-child { background: radial-gradient(circle at 35% 45%, rgba(255,255,255,.5), transparent 35%), radial-gradient(circle at 65% 60%, rgba(255,255,255,.4), transparent 30%); filter: blur(3px); }
@@ -829,3 +830,10 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 .lib-row .lib-db span { font-size: 10px; color: #8a8c93; padding: 0 5px 0 2px; }
 .lib-row .lib-add { flex: none; width: 22px; height: 22px; padding: 0; font-size: 15px; line-height: 1; color: #cfcfd3; }
 .lib-row .lib-add:hover { color: var(--accent); }
+
+/* 영상에 건 효과 (2026-12-20) */
+.clip .fxb { margin-left: 4px; padding: 0 3px; border-radius: 3px; background: #6a4c93; color: #fff; font-size: 9px; line-height: 12px; flex: none; }
+.clip.fx-drop { box-shadow: 0 0 0 2px #b48cff, inset 0 0 0 999px rgba(180,140,255,.18) !important; }
+.mk-chip.off { opacity: .5; text-decoration: line-through; }
+.cfx-add { flex-wrap: wrap; }
+.cfx-mask { margin-top: 12px; border-top: 1px solid #333; padding-top: 10px; }

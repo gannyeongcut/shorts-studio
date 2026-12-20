@@ -727,6 +727,35 @@ function readyProxy(m) {
   if (v === undefined) { const f = proxyPathFor(p); v = fs.existsSync(f) ? f : null; if (v) proxyCache.set(p, v); }
   return v;
 }
+// 영상에서 떼어 낸 소리 클립은 소리만 그대로 복사한 파일(다시 압축 안 함)로 틂 — 4K 영상 파일을 <audio> 로 열면
+// 큰 영상 덩어리 사이에서 소리를 찾느라 재생·찾기가 늦음. 내보내기는 그대로 원본 (2026-12-20 사용자)
+const aonlyCache = new Map(), aonlyJobs = new Map();
+function audioOnlyPathFor(m) { const src = resolveMediaPath(m), ext = /\.(webm|mkv)$/i.test(src) ? '.webm' : /^pcm/.test(m.audioCodec || '') ? '.wav' : '.mp4';   // 원본과 같은 갈래의 틀 — mp4 원본의 「앞부분 건너뛰기」 표시가 살아야 소리가 안 밀림
+  return proxyPathFor(src).replace(/\.m4a$/, '_a' + ext);
+}
+function readyAudioOnly(m) {
+  if (!m || m.type !== 'video' || !m.hasAudio || !m.audioCodec || needsAudioProxy(m)) return null;
+  const p = resolveMediaPath(m); let v = aonlyCache.get(p);
+  if (v === undefined) { const f = audioOnlyPathFor(m); v = fs.existsSync(f) ? f : null; if (v) aonlyCache.set(p, v); }
+  return v;
+}
+async function ensureAudioOnly(m) {
+  if (!m || m.type !== 'video' || !m.hasAudio) return;
+  const p = resolveMediaPath(m); if (!fs.existsSync(p)) return;
+  if (!m.audioCodec) m.audioCodec = (await probe(p)).audioCodec;
+  if (!m.audioCodec || needsAudioProxy(m) || readyAudioOnly(m)) return;
+  const out = audioOnlyPathFor(m); if (aonlyJobs.has(out)) return;
+  const job = (async () => {
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    const tmp = out.replace(/(\.\w+)$/, '.part$1');
+    const r = await run(['-hide_banner', '-loglevel', 'error', '-y', '-i', p, '-map', '0:a:0', '-vn', '-c:a', 'copy', tmp]);
+    aonlyJobs.delete(out);
+    if (r.code === 0 && fs.existsSync(tmp)) { await renameRetry(tmp, out); aonlyCache.set(p, out); player.resetAll(); requestDraw(); }
+    else { try { fs.unlinkSync(tmp); } catch { } console.warn('소리만 복사 못 함 (원본 영상으로 틂)', m.name, (r.stderr || '').slice(-200)); }
+  })();
+  aonlyJobs.set(out, job); return job;
+}
+const usesAsAudio = (clips, id) => clips.some(c => (c.type === 'audio' && c.mediaId === id) || (c.clips && usesAsAudio(c.clips, id)));
 function proxyPathFor(file) {
   let st = { size: 0, mtimeMs: 0 }; try { st = fs.statSync(file); } catch { }
   const h = require('crypto').createHash('sha1').update(file + '|' + st.size + '|' + st.mtimeMs).digest('hex').slice(0, 16);
@@ -735,6 +764,7 @@ function proxyPathFor(file) {
 async function ensureAudioProxies() {
   for (const m of root.media) {
     if (m.builtin || m.type === 'image') continue;
+    if (m.type === 'video' && m.hasAudio && usesAsAudio(root.clips || [], m.id)) ensureAudioOnly(m);   // 예전에 떼어 낸 소리도
     if (!m.hasAudio) { if (m.type === 'video' && heavyProxyOn() && isHeavyVideo(m) && !readyVideoProxy(m)) ensureVideoProxy(m); continue; }
     const p = resolveMediaPath(m); if (!fs.existsSync(p)) continue;
     if (!m.audioCodec || (m.type === 'video' && m.fps == null)) { const pr = await probe(p); m.audioCodec = pr.audioCodec; m.vcodec = pr.vcodec; m.fps = pr.fps; }
@@ -982,7 +1012,13 @@ function dropTrackFor(kind, rowEl, start, dur) {
   return cand.length ? cand[0].id : null;
 }
 let dropPh = null;
-function hideDropPh() { showSnap(null); if (dropPh) { dropPh.remove(); dropPh = null; } }
+function hideDropPh() { showSnap(null); if (dropPh) { dropPh.remove(); dropPh = null; } document.querySelectorAll('.clip.fx-drop').forEach(x => x.classList.remove('fx-drop')); }
+// 끄는 효과 칸이 가리키는 영상·사진 클립 (그 클립에만 걸 때)
+function fxDropClip(it, e) {
+  if (!it || !it.info || !it.info.fx || !e.target.closest) return null;
+  const el = e.target.closest('.clip'), c = el && clipById(el.dataset.id);
+  return c && (c.type === 'video' || c.type === 'image') && !isLocked(c) ? c : null;
+}
 let dragMediaItem = null;   // 미디어 칸에서 끄는 중인 파일
 // 보관함(효과음·BGM)에서 끄는 것: 미디어처럼 다루다가 놓을 때 가져옴 (library.js)
 const libDragMedia = (id) => id && id.startsWith('lib:') && dragMediaItem && dragMediaItem._lib && dragMediaItem.id === id ? dragMediaItem : null;
@@ -1057,6 +1093,9 @@ function snapDropT(t, info) {
 const dropT = (e) => Math.max(0, (e.clientX - tlRows.getBoundingClientRect().left) / pps);
 function showDropPh(e) {
   const it = dragMediaItem ? mediaDragInfo(dragMediaItem) : DRAG_ADD[dragCur]; if (!it || !it.info) return;
+  { const tc = dragMediaItem ? null : fxDropClip(it, e), el = tc && tlRows.querySelector(`.clip[data-id="${tc.id}"]`);
+    document.querySelectorAll('.clip.fx-drop').forEach(x => x !== el && x.classList.remove('fx-drop'));
+    if (el) { el.classList.add('fx-drop'); if (dropPh) { dropPh.remove(); dropPh = null; } return; } }   // 영상 클립 위 = 그 클립에만 건다는 표시
   const key = dragMediaItem ? it.key : String(dragCur);
   const t = snapDropT(dropT(e), it.info);
   const [st, du] = it.info.span(t), rowEl = e.target.closest && e.target.closest('.trow');
@@ -1615,7 +1654,7 @@ const player = {
     // 배속 구간에서 밀리고(waiting) 밀린 만큼 다시 찾느라 뚝뚝 끊겼음 (2026-12-18 「1217 하숙2」)
     const asAudio = clip.type === 'audio' || vpHandles(clip);
     const vp = asAudio ? null : previewProxy(m);
-    const ap = vp ? null : readyProxy(m);
+    const ap = vp ? null : (readyProxy(m) || (clip.type === 'audio' ? readyAudioOnly(m) : null));   // 떼어 낸 소리 = 소리만 복사한 파일
     const key = p + '|' + (vp || '') + '|' + (ap || '') + (asAudio ? '|a' : '');
     if (e && e.key !== key) { this.drop(clip.id); e = null; }
     if (!e) { const list = this.pool.get(key); if (list && list.length) { e = list.pop(); this.poolN--; e.wait = true; e.still = null; e.stillAt = null; e._pre = false; this.els.set(clip.id, e); return e; } }
@@ -1727,7 +1766,7 @@ const player = {
 const pastEnd = (c, el) => el.currentTime >= c.in + c.dur * (c.speed || 1) - 0.012;   // 재생이 컷 끝(원본 기준)까지 감 — 그 뒤는 잘라 낸 장면
 // 모든 컷 미리 열어 두기 (설정, 기본 켬). 컷이 아주 많으면 재생 위치에서 가까운 PRELOAD_MAX 개만
 const PRELOAD_MAX = 60;
-const preloadAllOn = () => localStorage.getItem('preloadAll') !== '0';
+const preloadAllOn = () => localStorage.getItem('preloadAll') !== '0' && !newPlayerOn();   // 새 재생기를 켜면 안 씀 — 영상·소리를 새 재생기가 따로 준비함 (켜 둔 채면 <audio> 를 컷마다 또 열어 둠)
 let preloadCache = { key: '', set: null };
 function preloadSet() {
   const cs = R.leafClips(project).filter(c => c.type === 'video' || c.type === 'audio');
@@ -1908,12 +1947,13 @@ function drawOverlay() {
       octx.fillStyle = '#fff'; octx.strokeStyle = '#22d3df';   // 끌 수 있는 손잡이 (모서리·변 가운데)
       for (const [hx, hy] of [[0, 0], [0.5, 0], [1, 0], [0, 0.5], [1, 0.5], [0, 1], [0.5, 1], [1, 1]]) { octx.beginPath(); octx.rect(rx + hx * rw - 4, ry + hy * rh - 4, 8, 8); octx.fill(); octx.stroke(); }
       octx.restore();
+      if (maskEditOn(c)) { const mg = maskGeom(c); if (mg) drawMaskOverlay(c, mg); continue; }   // 효과 마스크
     }
     const g = selGeom(c); if (!g) continue;
     octx.strokeStyle = '#ffffff'; octx.lineWidth = 1.2;
     octx.beginPath(); g.corners.forEach(([x, y], i) => i ? octx.lineTo(x, y) : octx.moveTo(x, y)); octx.closePath(); octx.stroke();
     if (selection.length > 1) continue;
-    if (maskEditOn(c)) { drawMaskOverlay(c, g); continue; }   // 마스크 칸이 열려 있으면 마스크 테두리·손잡이만
+    { const mt = maskTarget(c); if (maskEditOn(mt)) { drawMaskOverlay(mt, g); continue; } }   // 마스크 칸이 열려 있으면 마스크 테두리·손잡이만
     for (const [x, y] of g.corners) { octx.beginPath(); octx.arc(x, y, 5, 0, Math.PI * 2); octx.fillStyle = '#fff'; octx.fill(); octx.strokeStyle = '#555'; octx.lineWidth = 1; octx.stroke(); }
     for (const [x, y] of g.sides) {   // 좌우 손잡이: 세로 막대
       octx.save(); octx.translate(x, y); octx.rotate(g.a); octx.beginPath(); octx.roundRect(-3, -9, 6, 18, 3);
@@ -2008,7 +2048,7 @@ function hitTest(px, py) {
   return null;
 }
 // ── 미리보기에서 마스크 잡기 (마스크 칸이 열려 있을 때) ──
-const maskEditOn = (c) => !!(c && c.masks && c.masks.length && activeMask(c) && selection.length === 1 && insp.querySelector('[data-segpane="2"]:not(.hidden)'));
+const maskEditOn = (c) => !!(c && c.masks && c.masks.length && activeMask(c) && selection.length === 1 && insp.querySelector('.ipane:not(.hidden) .segpane:not(.hidden) .mk-head'));   // 마스크 칸(클립·효과)이 열려 있을 때
 function maskFrame(c, g) {   // 마스크 틀 ↔ 화면 좌표 변환 (g = selGeom)
   const m = maskNow(c, activeMask(c)), bw = g.b.w, bh = g.b.h, fx = c.flipX ? -1 : 1;
   const sc = g.sr.w / project.width, ca = g.tf.rot * Math.PI / 180, ma = (m.rot || 0) * Math.PI / 180;
@@ -2047,8 +2087,8 @@ function drawMaskOverlay(c, g) {
   octx.restore();
 }
 function maskHandleAt(e) {
-  const c = selClips()[0]; if (!maskEditOn(c)) return null;
-  const g = selGeom(c); if (!g) return null;
+  const c = maskTarget(selClips()[0]); if (!maskEditOn(c)) return null;
+  const g = maskGeom(c); if (!g) return null;
   const F = maskFrame(c, g), wr = overlay.getBoundingClientRect(), vx = e.clientX - wr.left, vy = e.clientY - wr.top;
   const near = ([x, y], r) => Math.hypot(vx - x, vy - y) <= r;
   if (near(F.pts.rot, 11)) return { c, g, F, h: 'rot' };
@@ -2364,6 +2404,38 @@ function migrateMask(c) {   // 예전 분할 마스크 하나(c.mask) → c.mask
   delete c.mask;
 }
 const maskById = (c, id) => (c.masks || []).find(m => m.id === id);
+// ── 효과 마스크 (2026-12-20 사용자): 효과 줄 클립은 c.masks = 효과가 걸릴 모양(틀 = 범위 칸), 영상에 건 효과는 c.fxs[i].masks(틀 = 클립 상자)
+// 영상에 건 효과의 마스크는 클립처럼 보이는 겉(Proxy)으로 감싸 마스크 편집 코드를 그대로 씀 — masks·maskOff 만 그 효과 것, 나머지(위치·키프레임)는 클립 것
+const mkKey = (c) => c.__mk || c.id;   // 고른 마스크 기억 칸
+const FX_SEG = 4;                     // 동영상 탭 안 「효과」 칸 번호
+const fxSel = {};                     // 클립 id → 고른 클립 효과 id
+const clipFxOf = (c) => (c.fxs || []).find(e => e.id === fxSel[c.id]) || (c.fxs || [])[0] || null;
+const fxViews = new WeakMap();
+function fxMaskView(c, e) {
+  const v = fxViews.get(e); if (v && v.c === c) return v.p;
+  const own = (k) => k === 'masks' || k === 'maskOff';
+  const p = new Proxy(c, {
+    get: (t, k) => k === '__mk' ? c.id + ':' + e.id : k === '__fx' ? e : own(k) ? e[k] : t[k],
+    set: (t, k, val) => { if (own(k)) e[k] = val; else t[k] = val; return true; },
+    deleteProperty: (t, k) => { if (own(k)) delete e[k]; else delete t[k]; return true; },
+    has: (t, k) => own(k) ? k in e : k in t
+  });
+  fxViews.set(e, { c, p }); return p;
+}
+function maskTarget(c) {   // 마스크 편집이 걸릴 대상: 「효과」 칸이 열려 있으면 고른 클립 효과
+  if (!c || (c.type !== 'video' && c.type !== 'image') || (segSel[c.type] || 0) !== FX_SEG) return c;
+  const e = clipFxOf(c); return e ? fxMaskView(c, e) : c;
+}
+function maskGeom(c) {   // 마스크 틀 (selGeom 모양) — 효과 줄 클립은 효과 범위 칸
+  if (c && c.type === 'effect') {
+    if (!R.isActive(c, T())) return null;
+    const W = project.width, H = project.height, er = R.effectRect(c, project, T(), sourceFor, W, H) || { x: 0, y: 0, w: W, h: H };
+    return { c, tf: { rot: 0 }, b: { cx: er.x + er.w / 2, cy: er.y + er.h / 2, w: er.w, h: er.h }, sr: stageRectIn() };
+  }
+  return selGeom(c);
+}
+function addClipFx(c, fx) { const e = { id: 'fx' + uid(), fx }; c.fxs = [...(c.fxs || []), e]; fxSel[c.id] = e.id; return e; }
+const cfVal = (e, k) => e.eff && e.eff[k] != null ? +e.eff[k] : ((R.EFFECTS[e.fx] || {}).def || {})[k];
 const maskG = (m, f) => `m:${m.id}:${f}`;
 const maskNow = (c, m) => R.maskAt(c, m, T());
 const MASK_FIELD = { maskX: ['pos', 'x'], maskY: ['pos', 'y'], maskW: ['size', 'w'], maskH: ['size', 'h'], maskRot: ['rot', 'v'], maskFeather: ['feather', 'v'], maskRound: ['round', 'v'] };
@@ -2678,7 +2750,7 @@ function clipEl(c) {
   const sub = clipSub(c);
   if (speedHandleOn(c)) d.classList.add('spd');
   if (c.type === 'image' && m) d.innerHTML = `<div class="thumbs" style="background-image:url('${m.thumb || fileUrl(resolveMediaPath(m))}')"></div>`;
-  d.innerHTML += `<div class="bar">${c.type === 'compound' ? icon('template', 'cmpi') : ''}<span class="nm">${escapeHtml(name)}</span>${c.type === 'text' || c.type === 'audio' ? '' : `<span class="sub">${sub}${fmt(c.dur)}</span>`}</div><div class="h l"></div><div class="h r"></div>`;
+  d.innerHTML += `<div class="bar">${c.type === 'compound' ? icon('template', 'cmpi') : ''}<span class="nm">${escapeHtml(name)}</span>${c.fxs && c.fxs.length ? `<span class="fxb" title="이 클립에 건 효과: ${escapeHtml(c.fxs.map(e => (R.EFFECTS[e.fx] || {}).name || e.fx).join(', '))}">fx</span>` : ''}${c.type === 'text' || c.type === 'audio' ? '' : `<span class="sub">${sub}${fmt(c.dur)}</span>`}</div><div class="h l"></div><div class="h r"></div>`;
   d.title = `${name}\n${fmt(c.start)} 부터 · 길이 ${fmt(c.dur)}${sub ? ' · ' + sub : ''}`;
   if (c.type === 'video' || c.type === 'audio') {
     const cv = document.createElement('canvas'); cv.className = 'lane';
@@ -3634,6 +3706,7 @@ function detachAudio(slowMode) {
     c.noAudio = true; c.muted = false;   // 소리는 떼어 낸 오디오 클립에만 남음
   }
   if (!made.length) return;
+  for (const id of new Set(cs.map(c => c.mediaId))) ensureAudioOnly(mediaById(id));
   selection = made;
   commit(before); renderTimeline(); renderInspector(); requestDraw();
   toast(slowMode ? '원래 속도 소리를 깔고 영상 소리는 껐어요' : '소리를 떼어냈어요 (영상 소리는 꺼짐)');
@@ -4479,7 +4552,8 @@ const putAdj = (c, a) => { if (a) c.adj = clone(a); else delete c.adj; };
 let adjClip;   // 복사해 둔 조정값 (undefined = 아직 안 함, null = 원본 그대로)
 function adjPaneHtml(c) {
   const ks = Object.keys(R.ADJ), gs = [...new Set(ks.map(k => R.ADJ[k].g))];
-  return gs.map((g, i) => sec('adj' + i, g, ks.filter(k => R.ADJ[k].g === g).map(k => prop(`<span class="adj-l" data-adj0="${k}" title="두 번 누르면 0으로">${R.ADJ[k].name}</span>`, 'adj_' + k, adjVal(c, k))).join(''), { reset: true })).join('') +
+  const lutRow = () => { const f = (c.adj || {}).lutFile; return `<div class="row-btns"><button id="iLutPick" title="${f ? escapeHtml(f) : ''}">${f ? escapeHtml(path.basename(f)) : 'LUT 파일 고르기 (.cube)'}</button>${f ? '<button id="iLutClear">빼기</button>' : ''}</div>`; };
+  return gs.map((g, i) => sec('adj' + i, g, (g === 'LUT' ? lutRow() : '') + ks.filter(k => R.ADJ[k].g === g).map(k => prop(`<span class="adj-l" data-adj0="${k}" title="두 번 누르면 0으로">${R.ADJ[k].name}</span>`, 'adj_' + k, adjVal(c, k))).join(''), { reset: true })).join('') +
     `<div class="row-btns"><button id="iAdjCopy">조정 복사</button><button id="iAdjPaste" ${adjClip === undefined ? 'disabled' : ''}>조정 붙여넣기</button><button id="iAdjClear">모두 초기화</button></div>
     <div class="row-btns"><button id="iAdjTrack" title="같은 줄에 있는 영상·사진 전부를 지금 값과 똑같이 맞춰요">같은 줄 전체에 적용</button></div>
     <div class="mini">이름을 두 번 누르면 그 값만 0으로 돌아가요.</div>`;
@@ -4521,11 +4595,11 @@ function fitMaskToScreen(c, m) {   // 직사각형 마스크를 화면(캔버스
   Object.assign(m, { x: fx * ux * ((l + r) / 2 - b.cx) * 2 / bw, y: -ux * ((t + bt) / 2 - b.cy) * 2 / bh, w: (r - l) / bw, h: (bt - t) / bh, rot: 0, link: false });
   if (c.kfs) for (const f of ['pos', 'size', 'rot']) delete c.kfs[maskG(m, f)];
 }
-const activeMask = (c) => maskById(c, maskSel[c.id]) || (c.masks || [])[0] || null;
+const activeMask = (c) => maskById(c, maskSel[mkKey(c)]) || (c.masks || [])[0] || null;
 function maskPaneHtml(c, KN) {
   MB = maskBaseOf(c);
   const ms = c.masks || [], am = activeMask(c);
-  if (am) maskSel[c.id] = am.id;
+  if (am) maskSel[mkKey(c)] = am.id;
   const ico = (t) => `<svg viewBox="0 0 24 24">${MASK_ICON[t]}</svg>`;
   let h = `<div class="mk-head"><label class="chkrow"><input type="checkbox" id="iMaskOn" ${ms.length && !c.maskOff ? 'checked' : ''} ${ms.length ? '' : 'disabled'}> 마스크</label></div>
     <div class="mk-chips">${ms.map((m, i) => `<button class="mk-chip ${m === am ? 'on' : ''}" data-mkid="${m.id}">마스크${i + 1} ${MASK_NAME[m.type] || ''}${m === am ? `<span class="mk-x" data-mkdel="${m.id}" title="이 마스크 지우기">×</span>` : ''}</button>`).join('')}<button class="mk-add" id="iMaskAdd" title="마스크 더하기 (여러 개면 보이는 곳을 합쳐요)">+</button></div>
@@ -4545,6 +4619,22 @@ function maskPaneHtml(c, KN) {
     ${t === 'text' ? `<div class="prow"><div class="pl">글자</div><textarea id="iMaskText" class="txt" rows="2">${escapeHtml(am.text || '')}</textarea></div>` : ''}
     <div class="mini">${t === 'split' ? '선 아래쪽이 보여요. ' : t === 'film' ? '가로 띠 안쪽이 보여요. ' : ''}미리보기의 청록 점선을 끌면 옮겨지고, 점을 끌면 크기·회전이 바뀌어요.</div>`;
   return h + sec('mask', '마스크 설정', rows, { reset: true });
+}
+// ── 영상에 건 효과 칸 (동영상 탭 「효과」) — 이 클립에만 걸림 ──
+function cfProp(u) { const k = efProp(u); P['cf_' + u.key] = P[k]; return 'cf_' + u.key; }
+function clipFxPaneHtml(c, KN) {
+  const list = c.fxs || [], cur = clipFxOf(c);
+  if (cur) fxSel[c.id] = cur.id;
+  let h = list.length ? `<div class="mk-chips">${list.map(e => { const E = R.EFFECTS[e.fx]; return `<button class="mk-chip ${e === cur ? 'on' : ''}${e.off ? ' off' : ''}" data-cfx="${e.id}">${escapeHtml((E && E.name) || e.fx)}${e === cur ? `<span class="mk-x" data-cfxdel="${e.id}" title="이 효과 빼기">×</span>` : ''}</button>`; }).join('')}</div>` : '';
+  h += sec('cfxadd', '효과 더하기', `<div class="row-btns cfx-add">${Object.entries(R.EFFECTS).map(([k, E]) => `<button data-cfxadd="${k}">${escapeHtml(E.name)}</button>`).join('')}</div>
+    <div class="mini">여기서 넣은 효과는 이 클립에만 걸려요. 효과 칸을 타임라인의 이 클립 위로 끌어다 놓아도 돼요. 여러 개면 순서대로 겹쳐 걸려요. (효과 줄에 놓으면 그 아래 줄 전부에 걸려요)</div>`);
+  if (!cur) return h;
+  const E = R.EFFECTS[cur.fx];
+  if (!E) return h + `<p class="mini">이 컴퓨터에는 「${escapeHtml(cur.fx)}」 효과가 없어서 아무것도 안 그려져요.</p>`;
+  const ui = E.ui && E.ui.length ? E.ui : [{ title: '값', props: Object.keys(E.def || {}).map(key => ({ key, label: key, min: 0, max: 1, step: 0.01, dec: 2 })) }];
+  h += ui.map((g, gi) => sec('cfx' + gi, gi ? g.title : E.name + ' — ' + g.title, g.props.map(u => prop(escapeHtml(u.label), cfProp(u), cfVal(cur, u.key))).join(''))).join('');
+  h += `<div class="row-btns"><button id="iCfxReset">기본값으로</button><button id="iCfxOff">${cur.off ? '효과 켜기' : '효과 잠깐 끄기'}</button></div>`;
+  return h + `<div class="cfx-mask">${maskPaneHtml(fxMaskView(c, cur), KN)}<div class="mini">마스크를 넣으면 「${escapeHtml(E.name)}」이 그 모양 안에만 걸려요.</div></div>`;
 }
 function segBar(items, on) { return `<div class="seg">${items.map((s, i) => `<button data-segi="${i}" class="${i === on ? 'on' : ''}">${s}</button>`).join('')}</div>`; }
 // ── 효과 범위: 메인 영상 칸(기본) · 화면 전체 · 직접 정하기 (render.js effectRect)
@@ -4782,18 +4872,18 @@ function renderInspectorInner() {
       transformSec()]);
     panes.push(['anim', '애니메이션', animPaneHtml(c)]);
   } else if (c.type === 'video' || c.type === 'image' || c.type === 'compound') {
-    const maskPane = maskPaneHtml(c, KN);
     const segIdx = segSel[c.type] || 0;
+    const maskPane = segIdx === 2 ? maskPaneHtml(c, KN) : '';   // 마스크 칸은 한 번에 하나만 (클립 마스크 · 효과 마스크 — 같은 단추 id)
     const cr = c.crop || {};
     const cropPane = c.type === 'compound' ? '<div class="mini" style="margin-top:10px">복합 클립은 자르기를 못 해요.</div>' : sec('crop', '자르기', `${prop('왼쪽', 'cropL', cr.l || 0)}${prop('오른쪽', 'cropR', cr.r || 0)}${prop('위', 'cropT', cr.t || 0)}${prop('아래', 'cropB', cr.b || 0)}
         <div class="row-btns"><button id="iCropCover">자른 화면으로 꽉 채우기</button></div><div class="mini">원본에서 잘라 낸 부분은 안 보이고, 남은 화면이 클립 크기가 돼요.</div>`, { reset: true });
-    panes.push(['video', c.type === 'image' ? '이미지' : '동영상', segBar(c.type === 'compound' ? ['기본', '자르기', '마스크'] : ['기본', '자르기', '마스크', '전환'], segIdx) +
+    panes.push(['video', c.type === 'image' ? '이미지' : '동영상', segBar(c.type === 'compound' ? ['기본', '자르기', '마스크'] : ['기본', '자르기', '마스크', '전환', '효과'], segIdx) +
       `<div class="segpane ${segIdx === 0 ? '' : 'hidden'}" data-segpane="0">` + transformSec() + blendSec() +
       (c.type !== 'compound' ? sec('bgblur', '배경 흐림 채우기', c.bgBlur ? `${prop('흐림', 'bgBlurAmt', c.bgBlur.amt == null ? 0.5 : c.bgBlur.amt)}${prop('어둡게', 'bgBlurDim', c.bgBlur.dim == null ? 0.15 : c.bgBlur.dim)}<div class="mini">같은 장면을 화면에 꽉 차게 키워 흐리게 뒤에 깔아요 — 영상을 억지로 늘리지 않고 빈칸을 채울 때. 클립 크기·위치는 그대로.</div>` : '<div class="mini">켜면 빈칸(검은 부분)을 같은 장면을 흐리게 키워 채워요.</div>', { check: !!c.bgBlur }) : '') +
       (c.type === 'compound' ? sec('cmp', '복합 클립', `<div class="row-btns"><button id="iEnter">안으로 들어가기</button><button id="iUnwrap">복합 클립 풀기</button><button id="iFitEnd">끝까지 늘리기</button></div>
         ${!scopePath.length ? `<label class="chkrow"><input type="checkbox" id="iAutoFit" ${c.autoFit ? 'checked' : ''}> 영상 길이에 자동으로 맞추기</label>` : ''}<div class="mini">안쪽 클립 ${c.clips.length}개 · 두 번 눌러도 들어가요 · 단축키 Alt+G 만들기, Alt+Shift+G 풀기</div>`) : '') +
       (c.type === 'image' ? sec('img', '이미지', `<div class="row-btns"><button id="iReplace">이미지 바꾸기</button></div><div class="mini">템플릿의 「작품 로고」 자리는 여기서 작품마다 바꿔 넣으세요.</div>`) : '') +
-      `</div><div class="segpane ${segIdx === 1 ? '' : 'hidden'}" data-segpane="1">${cropPane}</div><div class="segpane ${segIdx === 2 ? '' : 'hidden'}" data-segpane="2">${maskPane}</div>${c.type === 'compound' ? '' : `<div class="segpane ${segIdx === TRANS_SEG ? '' : 'hidden'}" data-segpane="3"><div id="transPane">${transPaneHtml()}</div></div>`}`]);
+      `</div><div class="segpane ${segIdx === 1 ? '' : 'hidden'}" data-segpane="1">${cropPane}</div><div class="segpane ${segIdx === 2 ? '' : 'hidden'}" data-segpane="2">${maskPane}</div>${c.type === 'compound' ? '' : `<div class="segpane ${segIdx === TRANS_SEG ? '' : 'hidden'}" data-segpane="3"><div id="transPane">${transPaneHtml()}</div></div><div class="segpane ${segIdx === FX_SEG ? '' : 'hidden'}" data-segpane="4">${segIdx === FX_SEG ? clipFxPaneHtml(c, KN) : ''}</div>`}`]);
   }
   if (canAdj(c)) panes.push(['adj', '조정', adjPaneHtml(c)]);
   if (c.type === 'compound') {
@@ -4832,7 +4922,9 @@ function renderInspectorInner() {
     if (!E) panes.push(['effect', '효과', seg(['기본']) + sec('efnone', fxName, `<p class="mini">이 컴퓨터에는 「${escapeHtml(c.fx || '')}」 효과가 없어서 아무것도 안 그려져요. (효과는 개인 파일 my-effects.js 에 있어요)</p>`)]);
     else {
       const ui = E.ui && E.ui.length ? E.ui : [{ title: '값', props: Object.keys(E.def || {}).map(key => ({ key, label: key, min: 0, max: 1, step: 0.01, dec: 2 })) }];
-      panes.push(['effect', '효과', seg(['기본']) + effectRangeSec(c) + ui.map((g, gi) => sec('ef' + gi, gi ? g.title : fxName + ' — ' + g.title, g.props.map(u => prop(escapeHtml(u.label), efProp(u), R.effVal(c, u.key))).join('') + (gi === ui.length - 1 ? tail : ''))).join('')]);
+      const si = segSel.effect || 0;   // 기본 · 마스크(효과가 걸릴 모양)
+      panes.push(['effect', '효과', segBar(['기본', '마스크'], si) + `<div class="segpane ${si === 0 ? '' : 'hidden'}" data-segpane="0">` + effectRangeSec(c) + ui.map((g, gi) => sec('ef' + gi, gi ? g.title : fxName + ' — ' + g.title, g.props.map(u => prop(escapeHtml(u.label), efProp(u), R.effVal(c, u.key))).join('') + (gi === ui.length - 1 ? tail : ''))).join('') +
+        `</div><div class="segpane ${si === 1 ? '' : 'hidden'}" data-segpane="1">${si === 1 ? maskPaneHtml(c, KN) + '<div class="mini">마스크를 넣으면 효과가 범위 칸 안의 그 모양에만 걸려요.</div>' : ''}</div>`]);
     }
   }
   let cur = inspTab[c.type];
@@ -4888,13 +4980,14 @@ function bindInspector(c) {
   let forced = [];
   const force = (...paths) => { if (multiCtx) forced.push(...paths); };
   const commit = (b) => { mirrorMulti(b, forced); forced = []; if (multiCtx) multiCtx.ownPos = false; commitRoot(b); };
-  const kPath = (k) => k === 'strokeW' ? ['stroke', 'w'] : SUB_K[k] ? SUB_K[k] : k.startsWith('bgBlur') ? ['bgBlur'] : k.startsWith('ef_') ? ['eff', k.slice(3)] : k.startsWith('crop') ? ['crop'] : k.startsWith('mask') ? null
+  const kPath = (k) => k.startsWith('cf_') ? null : k === 'strokeW' ? ['stroke', 'w'] : SUB_K[k] ? SUB_K[k] : k.startsWith('bgBlur') ? ['bgBlur'] : k.startsWith('ef_') ? ['eff', k.slice(3)] : k.startsWith('crop') ? ['crop'] : k.startsWith('mask') ? null
     : GROUP_OF[k] ? (kfList(c, GROUP_OF[k]).length ? null : [k]) : [k];   // 키프레임이 있는 값은 클립마다 따로
   { const mv = document.querySelector('#iMoveAll'); if (mv) mv.onclick = () => { const on = localStorage.getItem('moveAllKf') !== '1'; localStorage.setItem('moveAllKf', on ? '1' : '0'); mv.querySelector('.ksw').classList.toggle('on', on); toast(on ? '끌면 위치 키프레임이 모두 함께 옮겨져요' : '끌면 재생 위치의 키프레임만 바뀌어요'); }; }
   let before = null;
   const begin = () => { if (!before) before = snapshot(); };
   const end = () => { if (before) { commit(before); before = null; renderTimelineFast(); } };
   const q = (s) => insp.querySelector(s);
+  const mc = maskTarget(c);   // 마스크 칸이 다룰 것 (클립, 또는 「효과」 칸에서 고른 클립 효과)
   const setVal = (k, mv) => {
     if (multiCtx && (k === 'x' || k === 'y')) {   // 여러 개: 보이는 클립 값과의 차이만큼 전부 (값을 똑같이 맞추지 않음)
       const d = mv - R.transformAt(clipById(multiCtx.ref) || c, T())[k];
@@ -4909,13 +5002,14 @@ function bindInspector(c) {
     else if (k.startsWith('adj_')) { for (const o of multiCtx ? selClips().filter(o => o === c || !isLocked(o)) : [c]) setAdj(o, k.slice(4), mv); requestDraw(); return; }   // 여러 개: 바꾼 막대만 전부에
     else if (k.startsWith('bgBlur')) { c.bgBlur = c.bgBlur || { amt: 0.5, dim: 0.15 }; c.bgBlur[k === 'bgBlurAmt' ? 'amt' : 'dim'] = clamp(mv, 0, 1); }
     else if (k.startsWith('crop')) { c.crop = c.crop || { l: 0, r: 0, t: 0, b: 0 }; const f = { cropL: 'l', cropR: 'r', cropT: 't', cropB: 'b' }[k], other = { l: 'r', r: 'l', t: 'b', b: 't' }[f]; c.crop[f] = clamp(mv, 0, 0.95 - (c.crop[other] || 0)); }
+    else if (k.startsWith('cf_')) { const e = clipFxOf(c); if (e) { e.eff = e.eff || {}; e.eff[k.slice(3)] = +mv; } }
     else if (k.startsWith('mask')) {
-      const m = activeMask(c);
+      const m = activeMask(mc);
       if (m) {
         if ((k === 'maskW' || k === 'maskH') && m.link) {   // 비율 잠금: 다른 쪽도 같은 배율로
-          const cur = maskNow(c, m), r = k === 'maskW' ? mv / (cur.w || 1) : mv / (cur.h || 1);
-          setMaskVal(c, m, 'maskW', cur.w * r); setMaskVal(c, m, 'maskH', cur.h * r);
-        } else setMaskVal(c, m, k, mv);
+          const cur = maskNow(mc, m), r = k === 'maskW' ? mv / (cur.w || 1) : mv / (cur.h || 1);
+          setMaskVal(mc, m, 'maskW', cur.w * r); setMaskVal(mc, m, 'maskH', cur.h * r);
+        } else setMaskVal(mc, m, k, mv);
       }
     }
     else c[k] = mv;
@@ -4951,40 +5045,60 @@ function bindInspector(c) {
   insp.querySelectorAll('.sh .st, .sh .caret').forEach(el => el.onclick = () => { const s = el.closest('.sec'); if (s.classList.contains('off')) return; const id = s.dataset.sec; collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id); s.classList.toggle('shut'); });
   const act = (sel, fn) => insp.querySelectorAll(sel).forEach(el => el.onclick = () => { const b = snapshot(); fn(el); commit(b); renderInspector(); renderTimeline(); requestDraw(); });
   act('[data-reset="tf"]', () => { if (c.kfs) { TF_GROUPS.forEach(g => delete c.kfs[g]); if (!Object.keys(c.kfs).length) delete c.kfs; } Object.assign(c, { x: 0, y: c.type === 'text' ? c.y : 0, rot: 0, scale: c.type === 'text' ? c.scale : defaultScale(c) }); });
-  insp.querySelectorAll('[data-segi]').forEach(b => b.onclick = () => { segSel[c.type] = +b.dataset.segi; const pane = b.closest('.ipane'); pane.querySelectorAll('[data-segi]').forEach(x => x.classList.toggle('on', x === b)); pane.querySelectorAll('[data-segpane]').forEach(x => x.classList.toggle('hidden', x.dataset.segpane !== b.dataset.segi)); transBadges(); requestDraw(); });
+  insp.querySelectorAll('[data-segi]').forEach(b => b.onclick = () => { const was = segSel[c.type] || 0; segSel[c.type] = +b.dataset.segi; if (c.type === 'effect' || [2, FX_SEG].includes(was) || [2, FX_SEG].includes(+b.dataset.segi)) { renderInspector(); requestDraw(); return; } const pane = b.closest('.ipane'); pane.querySelectorAll('[data-segi]').forEach(x => x.classList.toggle('on', x === b)); pane.querySelectorAll('[data-segpane]').forEach(x => x.classList.toggle('hidden', x.dataset.segpane !== b.dataset.segi)); transBadges(); requestDraw(); });
   // 마스크
-  if (q('#iMaskOn')) q('#iMaskOn').onchange = (e) => { const b = snapshot(); if (e.target.checked) delete c.maskOff; else c.maskOff = true; commit(b); requestDraw(); };
+  if (q('#iMaskOn')) q('#iMaskOn').onchange = (e) => { const b = snapshot(); if (e.target.checked) delete mc.maskOff; else mc.maskOff = true; commit(b); requestDraw(); };
   insp.querySelectorAll('[data-mkid]').forEach(el => el.onclick = (e) => {
     if (e.target.dataset.mkdel) {
       const b = snapshot(), id = e.target.dataset.mkdel;
-      c.masks = c.masks.filter(m => m.id !== id); if (!c.masks.length) { delete c.masks; delete c.maskOff; }
-      if (c.kfs) { for (const g of Object.keys(c.kfs)) if (g.startsWith('m:' + id + ':')) delete c.kfs[g]; if (!Object.keys(c.kfs).length) delete c.kfs; }
-      delete maskSel[c.id]; commit(b); renderInspector(); renderTimeline(); requestDraw(); return;
+      mc.masks = mc.masks.filter(m => m.id !== id); if (!mc.masks.length) { delete mc.masks; delete mc.maskOff; }
+      if (mc.kfs) { for (const g of Object.keys(mc.kfs)) if (g.startsWith('m:' + id + ':')) delete mc.kfs[g]; if (!Object.keys(mc.kfs).length) delete mc.kfs; }
+      delete maskSel[mkKey(mc)]; commit(b); renderInspector(); renderTimeline(); requestDraw(); return;
     }
-    maskSel[c.id] = el.dataset.mkid; renderInspector(); requestDraw();
+    maskSel[mkKey(mc)] = el.dataset.mkid; renderInspector(); requestDraw();
   });
-  act('#iMaskAdd', () => { const m = newMask(c, 'rect'); c.masks = [...(c.masks || []), m]; maskSel[c.id] = m.id; delete c.maskOff; });
+  act('#iMaskAdd', () => { const m = newMask(mc, 'rect'); mc.masks = [...(mc.masks || []), m]; maskSel[mkKey(mc)] = m.id; delete mc.maskOff; });
   act('[data-mkshape]', (el) => {
-    const t = el.dataset.mkshape, am = activeMask(c);
-    if (!am) { const m = newMask(c, t); if (t === 'rect') fitMaskToScreen(c, m); c.masks = [m]; maskSel[c.id] = m.id; delete c.maskOff; return; }
-    if (t === 'rect') { am.type = t; am.link = false; fitMaskToScreen(c, am); return; }   // 직사각형 누르면 화면에 맞춘 직사각형
+    const t = el.dataset.mkshape, am = activeMask(mc);
+    if (!am) { const m = newMask(mc, t); if (t === 'rect') fitMaskToScreen(mc, m); mc.masks = [m]; maskSel[mkKey(mc)] = m.id; delete mc.maskOff; return; }
+    if (t === 'rect') { am.type = t; am.link = false; fitMaskToScreen(mc, am); return; }   // 직사각형 누르면 화면에 맞춘 직사각형
     if (am.type === t) return;
-    const was = am.type, d = newMask(c, t);
+    const was = am.type, d = newMask(mc, t);
     am.type = t; am.link = d.link;
-    if (was === 'split' || was === 'film' || t === 'text' || was === 'text') { am.w = d.w; am.h = d.h; if (c.kfs) delete c.kfs[maskG(am, 'size')]; }
+    if (was === 'split' || was === 'film' || t === 'text' || was === 'text') { am.w = d.w; am.h = d.h; if (mc.kfs) delete mc.kfs[maskG(am, 'size')]; }
     if (t === 'text' && !am.text) am.text = d.text;
   });
-  act('#iMaskInv', () => { const m = activeMask(c); if (m) m.invert = !m.invert; });
-  act('#iMaskLink', () => { const m = activeMask(c); if (m) m.link = !m.link; });
-  if (q('#iMaskText')) { const ta = q('#iMaskText'); let tb = null; ta.addEventListener('keydown', (e) => e.stopPropagation()); ta.addEventListener('input', () => { if (!tb) tb = snapshot(); const m = activeMask(c); if (m) m.text = ta.value; requestDraw(); }); ta.addEventListener('change', () => { if (tb) { commit(tb); tb = null; } }); }
+  act('#iMaskInv', () => { const m = activeMask(mc); if (m) m.invert = !m.invert; });
+  act('#iMaskLink', () => { const m = activeMask(mc); if (m) m.link = !m.link; });
+  if (q('#iMaskText')) { const ta = q('#iMaskText'); let tb = null; ta.addEventListener('keydown', (e) => e.stopPropagation()); ta.addEventListener('input', () => { if (!tb) tb = snapshot(); const m = activeMask(mc); if (m) m.text = ta.value; requestDraw(); }); ta.addEventListener('change', () => { if (tb) { commit(tb); tb = null; } }); }
   act('[data-reset="crop"]', () => { delete c.crop; });
   act('#iCropCover', () => { const m = mediaById(c.mediaId); if (m && m.w) setTf(c, { scale: coverScale(m, c), x: 0, y: 0 }); });
-  act('[data-reset="mask"]', () => { const m = activeMask(c); if (!m) return; const d = newMask(c, m.type); Object.assign(m, { x: 0, y: 0, rot: 0, feather: 0, round: 0, invert: false, w: d.w, h: d.h }); if (c.kfs) { for (const g of Object.keys(c.kfs)) if (g.startsWith('m:' + m.id + ':')) delete c.kfs[g]; if (!Object.keys(c.kfs).length) delete c.kfs; } });
+  act('[data-reset="mask"]', () => { const m = activeMask(mc); if (!m) return; const d = newMask(mc, m.type); Object.assign(m, { x: 0, y: 0, rot: 0, feather: 0, round: 0, invert: false, w: d.w, h: d.h }); if (mc.kfs) { for (const g of Object.keys(mc.kfs)) if (g.startsWith('m:' + m.id + ':')) delete mc.kfs[g]; if (!Object.keys(mc.kfs).length) delete mc.kfs; } });
+  // 영상에 건 효과
+  insp.querySelectorAll('[data-cfx]').forEach(el => el.onclick = (ev) => {
+    if (ev.target.dataset.cfxdel) {
+      const b = snapshot(), id = ev.target.dataset.cfxdel, x = (c.fxs || []).find(f => f.id === id);
+      c.fxs = (c.fxs || []).filter(f => f.id !== id); if (!c.fxs.length) delete c.fxs;
+      if (x && x.masks && c.kfs) { for (const m of x.masks) for (const g of Object.keys(c.kfs)) if (g.startsWith('m:' + m.id + ':')) delete c.kfs[g]; if (!Object.keys(c.kfs).length) delete c.kfs; }
+      delete fxSel[c.id]; commit(b); renderInspector(); renderTimeline(); requestDraw(); return;
+    }
+    fxSel[c.id] = el.dataset.cfx; renderInspector(); requestDraw();
+  });
+  act('[data-cfxadd]', (el) => { addClipFx(c, el.dataset.cfxadd); });
+  act('#iCfxReset', () => { const e = clipFxOf(c); if (e) delete e.eff; });
+  act('#iCfxOff', () => { const e = clipFxOf(c); if (e) { if (e.off) delete e.off; else e.off = true; } });
   // 조정
   const adjCs = () => multiCtx ? selClips().filter(o => o === c || !isLocked(o)) : [c];
   const adjAct = (cs, fn) => { const b = snapshot(); cs.forEach(fn); if (snapshot() === b) return false; commit(b); renderInspector(); renderTimelineFast(); requestDraw(); return true; };
   insp.querySelectorAll('[data-adj0]').forEach(el => el.ondblclick = () => adjAct(adjCs(), o => setAdj(o, el.dataset.adj0, 0)));
   [...new Set(Object.values(R.ADJ).map(a => a.g))].forEach((g, i) => { const el = q(`[data-reset="adj${i}"]`); if (el) el.onclick = () => adjAct(adjCs(), o => Object.keys(R.ADJ).filter(k => R.ADJ[k].g === g).forEach(k => setAdj(o, k, 0))); });
+  if (q('#iLutPick')) q('#iLutPick').onclick = async () => {
+    const [f] = await ipcRenderer.invoke('open-files', { title: 'LUT 고르기', properties: ['openFile'], filters: [{ name: '3D LUT (.cube)', extensions: ['cube'] }] }); if (!f) return;
+    R.lutCache.delete(f);
+    if (!R.lutOf(f)) { toast('이 파일은 3D LUT(.cube)로 읽을 수 없어요'); return; }
+    adjAct(adjCs(), o => { setAdj(o, 'lutFile', f); if (!adjVal(o, 'lut')) setAdj(o, 'lut', 100); });
+  };
+  if (q('#iLutClear')) q('#iLutClear').onclick = () => adjAct(adjCs(), o => { setAdj(o, 'lutFile', 0); setAdj(o, 'lut', 0); });
   if (q('#iAdjCopy')) {
     q('#iAdjCopy').onclick = () => { adjClip = c.adj ? clone(c.adj) : null; q('#iAdjPaste').disabled = false; toast('조정값 복사 — 다른 클립을 고르고 「조정 붙여넣기」', 2000); };
     q('#iAdjPaste').onclick = () => { adjAct(adjCs(), o => putAdj(o, adjClip)); };
@@ -6701,6 +6815,12 @@ $('#tlScroll').addEventListener('drop', (e) => {
   const raw = e.dataTransfer.getData('text/addfn'); if (raw === '') return;
   e.preventDefault(); e.stopPropagation();
   const it = DRAG_ADD[+raw]; if (!it || homeOpen) { hideDropPh(); return; }
+  const tc = fxDropClip(it, e);   // 효과를 영상 클립 위에 놓으면 그 클립에만 (2026-12-20 사용자)
+  if (tc) {
+    hideDropPh(); const b = snapshot(); addClipFx(tc, it.info.fx);
+    selection = [tc.id]; inspTab[tc.type] = 'video'; segSel[tc.type] = FX_SEG;
+    commit(b); renderTimeline(); renderInspector(); requestDraw(); toast(`「${(R.EFFECTS[it.info.fx] || {}).name || it.info.fx}」을 이 클립에만 걸었어요`); return;
+  }
   const t = snapDropT(dropT(e), it.info); hideDropPh();
   const tid = it.info ? dropTrackFor(it.info.kind, e.target.closest('.trow'), ...it.info.span(t)) : null;
   it.fn(t, tid);
@@ -6866,8 +6986,8 @@ function renderEffects() {
     const b = document.createElement('button'); b.className = 'tpl-btn';
     const st = E.anchor === 'start';
     b.title = `${E.name} · ${E.dur}초 · ${st ? '놓은 자리에서 시작해요' : '재생 위치를 가운데로 들어가요'}` + (E.mine ? ' — 내 전용(개인 파일 my-effects.js)' : '');
-    b.innerHTML = `<div class="fx-box">${escapeHtml(E.name)}${E.mine ? mineBadge : ''}</div><div class="tn">${escapeHtml(E.name)} · ${E.dur}s</div>`;
-    dragToTimeline(b, (t, tid) => addEffectClip(k, t, tid), { kind: 'effect', type: 'effect', label: (E && E.name) || k, span: (t) => [st ? t : Math.max(0, t - E.dur / 2), E.dur] });
+    b.innerHTML = `<div class="fx-box">${escapeHtml(E.name)}${E.mine ? mineBadge : ''}</div><div class="tn">${escapeHtml(E.name)}</div>`;
+    dragToTimeline(b, (t, tid) => addEffectClip(k, t, tid), { kind: 'effect', type: 'effect', fx: k, label: (E && E.name) || k, span: (t) => [st ? t : Math.max(0, t - E.dur / 2), E.dur] });
     box.appendChild(b);
   }
 }

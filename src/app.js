@@ -4557,17 +4557,25 @@ function bindEffectRange(c) {
 // ── 글자 애니메이션 탭 (인·아웃) — 그리는 건 render.js(TEXT_ANIMS), 개인 파일이 registerTextAnim 으로 더 넣을 수 있음(내 전용 표시)
 let animSide = 'in', animTileRaf = 0, animPrevTimer = 0;
 const ANIM_TILE = { w: 144, h: 96, sample: '이거 실화', loop: 2.6, dur: 1.2 };
+// 애니메이션마다 고정한 길이: userData/my-anim-durs.json = { 'in:키': 초, 'out:키': 초 } (저장소 밖 개인 파일). 고를 때 그 길이로 들어감 (2026-12-21 사용자)
+const animPinFile = () => path.join(PATHS.userData, 'my-anim-durs.json');
+function animPins() { try { const o = JSON.parse(fs.readFileSync(animPinFile(), 'utf8')); return Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([, v]) => typeof v === 'number' && v > 0)); } catch { return {}; } }
+function setAnimPin(k, v) { const o = animPins(); if (v == null) delete o[k]; else o[k] = v; try { fs.writeFileSync(animPinFile(), JSON.stringify(o, null, 1)); return true; } catch (e) { toast('길이를 저장하지 못했어요: ' + e.message, 5000); return false; } }
+function animPinHtml(key, len) {
+  const p = animPins()[key], off = p != null && Math.abs(p - len) > 0.004;
+  return `<label class="chkrow" title="다음부터 이 애니메이션을 고르면 이 길이로 들어가요. 이미 넣은 자막은 그대로예요"><input type="checkbox" id="iAnPin" ${p != null ? 'checked' : ''}> ${p != null ? p.toFixed(2) + '초로 고정됨' : '이 길이로 고정'}</label>${off ? `<button id="iAnPinSet">${len.toFixed(2)}초로 바꾸기</button>` : ''}`;
+}
 function animPaneHtml(c) {
   const side = animSide, a = c.anim || {}, cur = a[side] || '';
   const list = Object.entries(R.TEXT_ANIMS).filter(([, s]) => s.side === side || s.side === 'both');
   const none = '<svg class="ic" viewBox="0 0 24 24" style="width:22px;height:22px;color:#8a8a90"><circle cx="12" cy="12" r="8"/><path d="M6.4 6.4l11.2 11.2"/></svg>';
   const tiles = [['', { name: '없음' }], ...list].map(([k, s]) => `<button class="an-tile ${k === cur ? 'on' : ''}" data-an="${k}" title="${escapeHtml(s.name)}${s.mine ? ' — 내 전용(개인 파일 my-effects.js)' : ''}"><div class="an-box">${k ? '<canvas></canvas>' : none}${s.mine ? '<span class="an-mine">내 전용</span>' : ''}</div><div class="an-nm">${escapeHtml(s.name)}</div></button>`).join('');
   const spec = cur && R.TEXT_ANIMS[cur];
-  const dk = side === 'in' ? 'inDur' : 'outDur', dv = +(a[dk] == null ? R.ANIM_DEF[dk] : a[dk]);
+  const dk = side === 'in' ? 'inDur' : 'outDur', dv = R.animLen(a, side);
   const curCh = a.cursor == null ? R.ANIM_DEF.cursor : a.cursor;
   let ctl = '';
   if (spec) {
-    ctl += `<div class="prow"><div class="pl">길이</div><div class="pc"><input type="range" id="iAnDur" min="0.1" max="${Math.max(0.2, Math.min(5, c.dur)).toFixed(2)}" step="0.05" value="${dv}"><span class="an-v" id="iAnDurV">${dv.toFixed(2)}초</span></div></div>`;
+    ctl += `<div class="prow"><div class="pl">길이</div><div class="pc"><input type="range" id="iAnDur" min="0.1" max="${Math.max(0.2, Math.min(5, c.dur)).toFixed(2)}" step="0.05" value="${dv}"><span class="an-v" id="iAnDurV">${dv.toFixed(2)}초</span></div></div><div class="an-pin" id="iAnPinRow">${animPinHtml(side + ':' + cur, dv)}</div>`;
     if (spec.cursor) ctl += `<div class="prow inline"><div class="pl">커서</div><div class="pc"><select id="iAnCur"><option value="_" ${curCh === '_' ? 'selected' : ''}>_</option><option value="|" ${curCh === '|' ? 'selected' : ''}>|</option><option value="" ${curCh === '' ? 'selected' : ''}>없음</option></select><label class="chkrow" style="margin:0 0 0 12px"><input type="checkbox" id="iAnBlink" ${a.blink !== false ? 'checked' : ''}> 다 친 뒤 깜박임</label></div></div>`;
     ctl += `<div class="mini">글꼴·색·테두리는 「텍스트」 탭 값 그대로 따라가요.${spec.mine ? ' 이 애니메이션은 개인 파일에 있어서 이 컴퓨터에서만 보여요.' : ''}</div>`;
   }
@@ -4575,7 +4583,7 @@ function animPaneHtml(c) {
 }
 function animDurs(c) {
   const a = c.anim || {}, I = a.in && R.TEXT_ANIMS[a.in], O = a.out && R.TEXT_ANIMS[a.out];
-  let i = I ? (a.inDur == null ? R.ANIM_DEF.inDur : +a.inDur) : 0, o = O ? (a.outDur == null ? R.ANIM_DEF.outDur : +a.outDur) : 0;
+  let i = I ? R.animLen(a, 'in') : 0, o = O ? R.animLen(a, 'out') : 0;
   if (i + o > c.dur && c.dur > 0) { const r = c.dur / (i + o); i *= r; o *= r; }
   return { i, o };
 }
@@ -4589,23 +4597,38 @@ function previewAnim(c, side) {
   animPrevTimer = setTimeout(() => { if (player.playing) { player.pause(); seek(t1); } }, Math.max(100, (t1 - t0) * 1000));
 }
 function bindAnimPane(c) {
-  const commit = (b) => { mirrorMulti(b); commitRoot(b); };
+  const commit = (b, force) => { mirrorMulti(b, force); commitRoot(b); };
   const pane = insp.querySelector('[data-pane="anim"]'); if (!pane) return;
   pane.querySelectorAll('[data-anside]').forEach(b => b.onclick = () => { animSide = +b.dataset.anside ? 'out' : 'in'; renderInspector(); });
-  const setAnim = (fn, preview) => {
+  const setAnim = (fn, preview, force) => {
     const before = snapshot(); c.anim = Object.assign({}, c.anim || {}); fn(c.anim);
     for (const k of Object.keys(c.anim)) if (c.anim[k] == null) delete c.anim[k];
     if (!c.anim.in && !c.anim.out) delete c.anim;
-    commit(before); renderInspector(); requestDraw();
+    commit(before, force); renderInspector(); requestDraw();
     if (preview) previewAnim(c, animSide);
   };
-  pane.querySelectorAll('.an-tile').forEach(b => b.onclick = () => setAnim(a => { a[animSide] = b.dataset.an || null; }, !!b.dataset.an));
+  pane.querySelectorAll('.an-tile').forEach(b => b.onclick = () => {
+    const key = b.dataset.an || null, dk = animSide + 'Dur', pins = animPins(), pin = key ? pins[animSide + ':' + key] : null;
+    setAnim(a => {
+      const old = pins[animSide + ':' + a[animSide]];
+      a[animSide] = key;
+      if (pin != null) a[dk] = pin; else if (old != null && a[dk] === old) a[dk] = null;   // 전 애니메이션의 고정 길이가 딴 애니메이션에 남지 않게
+    }, !!key, pin != null ? [['anim', animSide], ['anim', dk]] : []);   // 여러 개 골랐을 때 길이가 저마다 달랐어도 모두 고정 길이로
+  });
   const dur = pane.querySelector('#iAnDur');
   if (dur) {
-    const dk = animSide === 'in' ? 'inDur' : 'outDur';
+    const dk = animSide === 'in' ? 'inDur' : 'outDur', pinKey = animSide + ':' + c.anim[animSide], row = pane.querySelector('#iAnPinRow');
+    const bindPin = () => {
+      const redo = () => { row.innerHTML = animPinHtml(pinKey, R.animLen(c.anim, animSide)); bindPin(); }, len = () => Math.round(R.animLen(c.anim, animSide) * 1000) / 1000;
+      const cb = row.querySelector('#iAnPin'), set = row.querySelector('#iAnPinSet');
+      cb.onchange = () => { setAnimPin(pinKey, cb.checked ? len() : null); redo(); };
+      if (set) set.onclick = () => { setAnimPin(pinKey, len()); redo(); };
+      dur.redoPin = redo;
+    };
+    bindPin();
     let before = null;
     dur.oninput = () => { if (!before) before = snapshot(); c.anim[dk] = +dur.value; pane.querySelector('#iAnDurV').textContent = (+dur.value).toFixed(2) + '초'; requestDraw(); };
-    dur.onchange = () => { if (before) { commit(before); before = null; } previewAnim(c, animSide); };
+    dur.onchange = () => { if (before) { commit(before); before = null; } dur.redoPin(); previewAnim(c, animSide); };
   }
   const cs = pane.querySelector('#iAnCur'); if (cs) cs.onchange = () => setAnim(a => { a.cursor = cs.value; });
   const bl = pane.querySelector('#iAnBlink'); if (bl) bl.onchange = () => setAnim(a => { a.blink = bl.checked ? null : false; });

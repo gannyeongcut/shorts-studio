@@ -221,6 +221,8 @@ function vfxAt(clip, lt) {
 const TEXT_ANIMS = {};
 function registerTextAnim(key, spec) { TEXT_ANIMS[key] = spec; }
 const ANIM_DEF = { inDur: 0.8, outDur: 0.5, cursor: '_', blink: true };
+// 걸리는 시간(초): 클립에 정한 값 → 그 애니메이션의 처음 길이(spec.inDur·outDur) → 공통 값
+const animLen = (a, side) => { const k = side + 'Dur', s = TEXT_ANIMS[a[side]]; return +(a[k] != null ? a[k] : s && s[k] != null ? s[k] : ANIM_DEF[k]); };
 const charEnds = (chars) => { const r = []; chars.forEach((c, i) => { if (!/\s/.test(c)) r.push(i + 1); }); return r.length ? r : [chars.length]; };
 const wordEnds = (chars) => { const r = []; chars.forEach((c, i) => { if (!/\s/.test(c) && (i === chars.length - 1 || /\s/.test(chars[i + 1]))) r.push(i + 1); }); return r.length ? r : [chars.length]; };
 const charP = (k, n, i, w) => Math.max(0, Math.min(1, (k * (n - 1 + w) - i) / w));   // 글자마다 차례로 0→1 (w = 한 글자가 걸리는 폭, 글자 수 단위)
@@ -242,7 +244,7 @@ function textAnimAt(clip, lt) {
   const I = a.in && TEXT_ANIMS[a.in], O = a.out && TEXT_ANIMS[a.out];
   if (!I && !O) return null;
   const dur = clip.dur || 0;
-  let inD = I ? Math.max(0.05, a.inDur == null ? ANIM_DEF.inDur : +a.inDur) : 0, outD = O ? Math.max(0.05, a.outDur == null ? ANIM_DEF.outDur : +a.outDur) : 0;
+  let inD = I ? Math.max(0.05, animLen(a, 'in')) : 0, outD = O ? Math.max(0.05, animLen(a, 'out')) : 0;
   if (inD + outD > dur && dur > 0) { const r = dur / (inD + outD); inD *= r; outD *= r; }
   const base = { cursor: a.cursor == null ? ANIM_DEF.cursor : String(a.cursor), blink: a.blink !== false, lt };
   if (O && lt >= dur - outD) return { ...base, spec: O, dir: 'out', k: clamp01((lt - (dur - outD)) / outD) };
@@ -1169,4 +1171,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: clip.boxW ? Math.max(mw, w) : w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { SHAPES, SHAPE_DEF, shapeSize, shapeCanvas, ADJ, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { SHAPES, SHAPE_DEF, shapeSize, shapeCanvas, ADJ, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, animLen, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

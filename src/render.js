@@ -103,8 +103,10 @@ const innerDuration = (comp) => { let e = 0; for (const c of comp.clips || []) e
 function leafClips(project) {
   const out = [];
   const walk = (scope, off, ws, we, prefix, parents, topTrack, hidden, muted) => {
+    const prs = transPairs(scope).filter(p => TRANS[p.type].mix);
     for (const c of scope.clips) {
       let v = { ...c, start: c.start + off };
+      for (const p of prs) { if (p.b === c && v.start > ws - 1e-6) v._pre = p.half; if (p.a === c && v.start + v.dur < we + 1e-6) v._post = p.half; }   // 겹치는 전환: 컷 앞뒤로 이만큼 더 그림이 필요
       if (prefix) { v.id = prefix + c.id; v.track = topTrack; v = trimToWindow(v, ws, we); if (!v) continue; }
       const tr = prefix ? (scope.tracks || []).find(t => t.id === c.track) : null;
       const h = hidden || !!(tr && tr.hidden), m = muted || !!(tr && tr.muted);
@@ -128,7 +130,7 @@ function drawCompound(ctx, clip, tf, t, getSource, opts, W, H) {
   if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
   const c2 = cv.getContext('2d');
   c2.setTransform(1, 0, 0, 1, 0, 0); c2.clearRect(0, 0, pw, ph);
-  renderFrame(c2, { width: W, height: H, tracks: clip.tracks, clips: clip.clips }, t - clip.start + (clip.in || 0), getSource, { scale: k, transparent: true, prefix: key + '/' });
+  renderFrame(c2, { width: W, height: H, fps: opts.fps, tracks: clip.tracks, clips: clip.clips }, t - clip.start + (clip.in || 0), getSource, { scale: k, transparent: true, prefix: key + '/' });
   drawVisual(ctx, cv, W, H, clip, tf, W, H);
 }
 
@@ -542,6 +544,91 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   ctx.restore();
 }
 
+// ───────── 색 조정 ─────────
+// clip.adj = { bright, contrast, exposure, high, shadow, sat, temp, tint (-100~100), sharp (0~100) } — 0 인 값은 안 적음. 없으면 아무 일도 안 함(옛 프로젝트 그대로)
+// 그래픽카드(WebGL)로 점마다 계산. 못 쓰는 컴퓨터에서는 같은 식을 adjCpu 로 (느리지만 색은 같음) — 식을 고치면 둘 다 고칠 것
+const ADJ = {
+  bright: { name: '밝기', g: '빛' }, contrast: { name: '대비', g: '빛' }, exposure: { name: '노출', g: '빛' }, high: { name: '밝은 부분', g: '빛' }, shadow: { name: '어두운 부분', g: '빛' },
+  sat: { name: '채도', g: '색' }, temp: { name: '색온도', g: '색' }, tint: { name: '색조', g: '색' },
+  sharp: { name: '선명도', g: '세부', min: 0 }
+};
+const adjOf = (clip) => { const a = clip.adj; return a && Object.keys(ADJ).some(k => +a[k]) ? a : null; };
+// 막대 값 → 식에 들어가는 수
+function adjParams(a) {
+  const v = (k) => Math.max(ADJ[k].min == null ? -1 : ADJ[k].min, Math.min(1, (+a[k] || 0) / 100));
+  let r = 1 + 0.2 * v('temp'), g = 1 - 0.15 * v('tint'), b = 1 - 0.2 * v('temp');
+  const n = Math.pow(2, v('exposure') * 0.7) / (0.2126 * r + 0.7152 * g + 0.0722 * b);   // 색만 옮기고 밝기는 그대로
+  const c = v('contrast'), s = v('sat'), h = v('high'), d = v('shadow');
+  return { gain: [r * n, g * n, b * n], gamma: Math.pow(2, -v('bright') * 0.8), con: c > 0 ? 1 + c : 1 + c * 0.7, sat: 1 + s, high: h * (h > 0 ? 0.95 : 1.6), shadow: d * (d > 0 ? 1.6 : 0.95), sharp: v('sharp') * 1.5 };
+}
+const ADJ_FS = `precision highp float;
+uniform sampler2D tex; uniform vec2 px; uniform vec3 gain; uniform float gamma, con, sat, high, shadow, sharp; varying vec2 uv;
+const vec3 W = vec3(0.2126, 0.7152, 0.0722);
+void main() {
+  vec4 s = texture2D(tex, uv); vec3 c = s.rgb;
+  if (sharp > 0.0) {
+    vec3 m = (texture2D(tex, uv + vec2(px.x, 0.0)).rgb + texture2D(tex, uv - vec2(px.x, 0.0)).rgb + texture2D(tex, uv + vec2(0.0, px.y)).rgb + texture2D(tex, uv - vec2(0.0, px.y)).rgb) * 0.25;
+    c = clamp(c + (c - m) * sharp, 0.0, 1.0);
+  }
+  c = pow(c * gain, vec3(gamma));
+  c = clamp((c - 0.5) * con + 0.5, 0.0, 1.0);
+  float l = dot(c, W);
+  c *= 1.0 + shadow * (1.0 - l) * (1.0 - l) + high * l * (1.0 - l);
+  l = dot(c, W);
+  c = clamp(l + (c - l) * sat, 0.0, 1.0);
+  gl_FragColor = vec4(c * s.a, s.a);
+}`;
+let adjGl = null;   // { cv, gl, u } · false = 못 씀
+function adjInit() {
+  const cv = document.createElement('canvas'), gl = cv.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false });
+  if (!gl) return false;
+  const sh = (type, code) => { const s = gl.createShader(type); gl.shaderSource(s, code); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, 'attribute vec2 a; varying vec2 uv; void main() { uv = vec2(a.x, 1.0 - a.y); gl_Position = vec4(a * 2.0 - 1.0, 0.0, 1.0); }'));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, ADJ_FS)); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  gl.useProgram(p);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+  const at = gl.getAttribLocation(p, 'a'); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  const u = {}; for (const k of ['px', 'gain', 'gamma', 'con', 'sat', 'high', 'shadow', 'sharp']) u[k] = gl.getUniformLocation(p, k);
+  return { cv, gl, u, max: gl.getParameter(gl.MAX_TEXTURE_SIZE) };
+}
+let adjCv = null;
+function adjCpu(src, w, h, P, px) {
+  const cv = adjCv || (adjCv = document.createElement('canvas')); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, w, h);
+  const im = g.getImageData(0, 0, w, h), d = im.data, s = P.sharp > 0 ? d.slice() : null, c = [0, 0, 0], st = Math.max(1, Math.round(px)), cl = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
+    if (!d[i + 3]) continue;
+    for (let k = 0; k < 3; k++) {
+      let v = d[i + k] / 255;
+      if (s) { const at = (X, Y) => s[(Math.max(0, Math.min(h - 1, Y)) * w + Math.max(0, Math.min(w - 1, X))) * 4 + k]; v = cl(v + (v - (at(x + st, y) + at(x - st, y) + at(x, y + st) + at(x, y - st)) / 1020) * P.sharp); }
+      c[k] = cl((Math.pow(v * P.gain[k], P.gamma) - 0.5) * P.con + 0.5);
+    }
+    const lum = () => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let l = lum(); const m = 1 + P.shadow * (1 - l) * (1 - l) + P.high * l * (1 - l);
+    c[0] *= m; c[1] *= m; c[2] *= m; l = lum();
+    for (let k = 0; k < 3; k++) d[i + k] = cl(l + (c[k] - l) * P.sat) * 255;
+  }
+  g.putImageData(im, 0, 0); return cv;
+}
+// 조정한 그림 (원본과 같은 픽셀 수). 다음에 부르면 덮어쓰므로 바로 그려야 함. px = 선명도가 비교할 이웃까지의 거리(원본 픽셀)
+function adjusted(src, w, h, a, px) {
+  const P = adjParams(a);
+  if (adjGl && adjGl.gl.isContextLost()) adjGl = null;   // 그래픽 드라이버가 다시 켜진 뒤
+  if (adjGl === null) { try { adjGl = adjInit(); } catch (e) { adjGl = false; console.warn('색 조정: 그래픽카드를 못 써서 CPU로 계산해요', e); } }
+  if (!adjGl || w > adjGl.max || h > adjGl.max) return adjCpu(src, w, h, P, px);
+  const { cv, gl, u } = adjGl;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  gl.viewport(0, 0, w, h);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  gl.uniform2f(u.px, px / w, px / h); gl.uniform3fv(u.gain, P.gain);
+  for (const k of ['gamma', 'con', 'sat', 'high', 'shadow', 'sharp']) gl.uniform1f(u[k], P[k]);
+  gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  return gl.isContextLost() ? adjCpu(src, w, h, P, px) : cv;
+}
 // 영상/이미지 그리기. src 는 drawImage 가능한 것, sw/sh 는 원본 크기
 // 화면 자르기: clip.crop = { l, r, t, b } (원본 가로·세로에 대한 비율 0~0.9)
 function cropOf(clip) { const c = clip.crop; if (!c) return null; const l = c.l || 0, r = c.r || 0, t = c.t || 0, b = c.b || 0; return (l || r || t || b) ? { l, r, t, b } : null; }
@@ -565,6 +652,8 @@ function drawVisual(ctx, src, sw, sh, clip, tf, W, H, sub) {
   if (tf.rot) ctx.rotate(tf.rot * Math.PI / 180);
   if (clip.flipX) ctx.scale(-1, 1);
   const dw = sw * s, dh = sh * s;
+  const adj = adjOf(clip);
+  if (adj) src = adjusted(src, nw, nh, adj, Math.max(1, (sub && !cr ? nw / (sub.w / sw) : sW) / dw));   // 선명도 폭 = 화면 1px (가로 1080 기준) — 원본 크기·미리보기 배율이 달라도 비슷하게
   if (tf.masks && tf.masks.length) drawMasked(ctx, blit, dw, dh, tf.masks);
   else blit(ctx, -dw / 2, -dh / 2, dw, dh);
   ctx.restore();
@@ -776,6 +865,81 @@ function drawEffect(ctx, clip, lt, rect) {
   }
 }
 
+// ── 화면 전환 ──
+// 뒤 컷에 적음: clip.trans = { type, dur, with: 앞 컷 id }. 같은 줄에서 바로 붙은 앞 컷과의 경계 한가운데에 걸림.
+// 컷 길이·자리는 안 바뀜. 겹쳐 보이는 전환(mix)은 앞 컷의 마지막 장면과 뒤 컷의 첫 장면을 잡아 두고 겹침 — 잘라 낸 원본 장면이 끼어 보이지 않게.
+// with 가 지금 앞 컷과 다르면(컷을 지우거나 옮김) 쉬고, 다시 붙이면 살아남. with 가 없으면 앞 컷이 누구든 걸림.
+const TRANS = {
+  flash: { name: '화이트 플래시', dur: 0.4 },
+  white: { name: '화이트 디졸브', dur: 1 },
+  cross: { name: '크로스 디졸브', dur: 0.6, mix: true },
+  blur: { name: '블러 디졸브', dur: 0.8, mix: true }
+};
+const transClip = (c) => c.type === 'video' || c.type === 'image';
+function prevCut(scope, b) {   // 같은 줄에서 바로 앞에 붙은 영상·사진
+  if (!transClip(b)) return null;
+  let best = null, bd = 0.034;
+  for (const a of scope.clips) {
+    if (a === b || a.track !== b.track || !transClip(a) || a.start >= b.start) continue;
+    const d = Math.abs(a.start + a.dur - b.start); if (d <= bd) { bd = d; best = a; }
+  }
+  return best;
+}
+function transPairs(scope) {
+  const out = [];
+  for (const b of scope.clips) {
+    const x = b.trans; if (!x || !TRANS[x.type]) continue;
+    const a = prevCut(scope, b); if (!a || (x.with && x.with !== a.id)) continue;
+    const half = Math.min((+x.dur > 0 ? +x.dur : TRANS[x.type].dur) / 2, a.dur / 2, b.dur / 2);   // 짧은 컷이면 컷 반까지만 — 앞뒤 전환이 서로 안 겹침
+    out.push({ a, b, type: x.type, cut: b.start, half });
+  }
+  return out;
+}
+const smooth = (u) => { u = clamp01(u); return u * u * (3 - 2 * u); };
+// u = 경계에서 -1(시작) ~ 0(경계) ~ 1(끝) → 흰색 진하기
+function whiteAmount(type, u) {
+  if (type === 'flash') return u < 0 ? clamp01((u + 0.35) / 0.35) : Math.pow(clamp01(1 - u), 1.6);   // 확 번쩍하고 천천히 빠짐
+  return smooth(1 - Math.abs(u));
+}
+const transCvs = [];
+function transLayer(i, like) {
+  const cv = transCvs[i] || (transCvs[i] = document.createElement('canvas'));
+  if (cv.width !== like.width || cv.height !== like.height) { cv.width = like.width; cv.height = like.height; }
+  const g = cv.getContext('2d');
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.clearRect(0, 0, cv.width, cv.height);
+  return [cv, g];
+}
+function drawTransition(ctx, p, t, getSource, pre, k, W, H, fps) {
+  const u = Math.max(-1, Math.min(1, (t - p.cut) / p.half)), like = ctx.canvas;
+  const layer = (i, c, at, hold) => {   // 컷 하나를 빈 판에 그림 (그림 있는 곳만 채워짐 — 마스크·자르기·회전 그대로)
+    const s = getSource({ ...c, id: pre + c.id, _hold: hold }); if (!s) return null;
+    const [cv, g] = transLayer(i, like);
+    g.save(); g.setTransform(k, 0, 0, k, 0, 0); drawVisual(g, s.src, s.w, s.h, c, transformAt(c, at), W, H, s.sub); g.restore();
+    return cv;
+  };
+  const put = (cv) => { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(cv, 0, 0); ctx.restore(); };
+  if (!TRANS[p.type].mix) {
+    const before = t < p.cut - EDGE_EPS, cv = layer(0, before ? p.a : p.b, t); if (!cv) return;
+    const g = cv.getContext('2d'); g.globalCompositeOperation = 'source-atop'; g.globalAlpha = whiteAmount(p.type, u); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+    g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    put(cv); return;
+  }
+  const aEnd = p.a.start + p.a.dur - 1 / fps;
+  const A = layer(0, p.a, Math.min(t, Math.max(p.a.start, aEnd)), true), B = layer(1, p.b, Math.max(t, p.b.start));
+  if (!A || !B) { if (A || B) put(A || B); return; }   // 한쪽이 아직 안 열렸으면 있는 쪽만
+  const m = p.type === 'blur' ? smooth((u / 0.7 + 1) / 2) : (u + 1) / 2;
+  const [mix, g] = transLayer(2, like);
+  g.globalAlpha = 1 - m; g.drawImage(A, 0, 0); g.globalCompositeOperation = 'lighter'; g.globalAlpha = m; g.drawImage(B, 0, 0);   // 더하기로 섞어야 가운데서 어두워지지 않음
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  const px = p.type === 'blur' ? 30 * k * (W / 1080) * smooth(1 - Math.abs(u)) : 0;
+  if (px < 0.3) { put(mix); return; }
+  const [bl, h] = transLayer(3, like);
+  h.filter = `blur(${px.toFixed(2)}px)`; h.drawImage(mix, 0, 0); h.filter = 'none';
+  for (let i = 0; i < 5; i++) h.drawImage(bl, 0, 0);   // 흐려지며 옅어진 가장자리를 겹쳐 채움 — 화면 끝이 어두워지지 않게
+  h.globalCompositeOperation = 'destination-in'; h.drawImage(mix, 0, 0); h.globalCompositeOperation = 'source-over';
+  put(bl);
+}
+
 function renderFrame(ctx, project, t, getSource, opts = {}) {
   const W = project.width, H = project.height;
   ctx.save();
@@ -785,23 +949,25 @@ function renderFrame(ctx, project, t, getSource, opts = {}) {
   if (!opts.transparent) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); }
   const pre = opts.prefix || '';
   // 트랙 배열 앞쪽이 위에 그려짐 → 뒤에서부터 그림
-  const tracks = project.tracks;
+  const tracks = project.tracks, fps = project.fps || opts.fps || 30;
+  const trs = transPairs(project).filter(p => t >= p.cut - p.half - EDGE_EPS && t < p.cut + p.half - EDGE_EPS);
   for (let ti = tracks.length - 1; ti >= 0; ti--) {
     const tr = tracks[ti];
     if (tr.hidden) continue;
-    const clips = project.clips.filter(c => c.track === tr.id && isActive(c, t));
+    const clips = project.clips.filter(c => c.track === tr.id && isActive(c, t) && !trs.some(p => p.a === c || p.b === c));
     clips.sort((a, b) => a.start - b.start);
     for (const clip of clips) {
       if (clip.type === 'audio') continue;
       const tf = transformAt(clip, t);
       if (clip.type === 'effect') { drawEffect(ctx, clip, t - clip.start, effectRect(clip, project, t, pre ? (c) => getSource({ ...c, id: pre + c.id }) : getSource, W, H)); continue; }   // 아래 줄들을 다 그린 뒤라 그 그림에만 걸림
       if (clip.type === 'text') drawText(ctx, clip, tf, W, H, t - clip.start);
-      else if (clip.type === 'compound') drawCompound(ctx, clip, tf, t, getSource, opts, W, H);
+      else if (clip.type === 'compound') drawCompound(ctx, clip, tf, t, getSource, { ...opts, fps }, W, H);
       else {
         const s = getSource(pre ? { ...clip, id: pre + clip.id } : clip);
         if (s) drawVisual(ctx, s.src, s.w, s.h, clip, tf, W, H, s.sub);
       }
     }
+    for (const p of trs) if (p.b.track === tr.id) drawTransition(ctx, p, t, getSource, pre, k, W, H, fps);
   }
   if (opts.selection) opts.selection(ctx);
   ctx.restore();
@@ -828,4 +994,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: clip.boxW ? Math.max(mw, w) : w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { ADJ, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

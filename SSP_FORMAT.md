@@ -66,7 +66,9 @@
   fadeIn?: 초, fadeOut?: 초,
   sfx?: true,         // audio 만: 효과음으로 취급
   crop?: { l, r, t, b },                                  // video·image: 원본 비율 0~0.9
-  mask?: { type: 'split', x, y, rot, feather, invert }    // video·image·compound: 분할 마스크 }
+  mask?: { type: 'split', x, y, rot, feather, invert },   // video·image·compound: 분할 마스크
+  adj?: { bright, contrast, exposure, high, shadow, sat, temp, tint, sharp },   // video·image·compound: 색 조정(밝기·대비·노출·밝은 부분·어두운 부분·채도·색온도·색조·선명도). 값은 −100~100 정수(sharp 만 0~100), 0 인 값은 안 적음, 없으면 원본 그대로. temp + = 따뜻하게(노랑), tint + = 자홍·− = 초록. 식은 render.js 의 adjParams. 강냉컷 전용(CapCut 내보내기는 무시)
+  trans?: { type: 'flash'|'white'|'cross'|'blur', dur: 초, with?: '앞 컷 id' }   // video·image: 같은 줄에서 바로 앞에 붙은 컷과의 화면 전환(경계 한가운데, 컷 길이는 그대로). 뒤 컷에 적음. with 가 지금 앞 컷과 다르면 안 걸림, 없으면 앞 컷이 누구든 걸림. 강냉컷 전용(CapCut 내보내기는 무시) }
 ```
 
 ## text
@@ -111,6 +113,7 @@ ShortsStudio.exe --new="이름"                  새 프로젝트 (--new "이름
 ShortsStudio.exe --export "x.ssp" "y.mp4" [--encoder auto|cpu] [--no-loudnorm] [--fps 30|auto] [--res 1|0.6667] [--crf 18]
                                                창 없이 내보내기만. 끝 코드 0=성공 1=실패, 결과는 "y.mp4.result.json"
 ```
+- 조정(`adj`)을 하나라도 쓴 프로젝트는 원본 색 규칙을 미리보기와 똑같이 읽고 결과 mp4 에 bt709 표시를 적는다. 안 쓴 프로젝트는 전과 똑같이 나온다.
 - 내보내기는 소리를 유튜브 기준(−14 LUFS, 최고 −1 dBTP)에 맞춘다(`--no-loudnorm`으로 끔).
 - 창 없이 내보내기는 따로 설정 폴더를 써서 켜져 있는 앱과 부딪치지 않는다.
 

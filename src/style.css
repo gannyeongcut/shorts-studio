@@ -799,3 +799,27 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 #tlAddTrack button { display: none !important; }   /* 「+ 줄 추가」 버튼 없앰 — 줄은 끌어 놓을 때 알아서 생김 (2026-12-19 사용자) */
 #tlAddTrack { background: transparent; }   /* 버튼 없앤 자리의 까만 띠도 없앰 (2026-12-19 사용자) */
 
+/* 템플릿 폴더 카드 (2026-12-20) */
+.tpl-folder .tpl-box .ic { width: 34px; height: 34px; color: #9a9aa0; }
+.tpl-btn.drop .tpl-box { border-color: #4f8cff; background: #2f3a4f; }
+.tts-it .t[data-ttsopen] { cursor: pointer; }
+.tts-it .t[data-ttsopen]:hover { color: #fff; text-decoration: underline; }
+.tts-it.on .t { color: #5fd3dd; }
+/* 템플릿 카드 규격 통일 (2026-12-20 사용자): 폴더·새 폴더 카드도 템플릿 카드와 같은 9:16 */
+#templateList .tpl-box { aspect-ratio: 9/16; overflow: hidden; }
+#templateList .tpl-box canvas { height: 100%; width: 100%; object-fit: contain; }
+/* 템플릿 순서 옮기기 표시 */
+.tpl-btn.drop-l .tpl-box { box-shadow: -4px 0 0 #4f8cff; }
+.tpl-btn.drop-r .tpl-box { box-shadow: 4px 0 0 #4f8cff; }
+.fx-box { position: relative; }
+
+/* 보관함 음량 (2026-12-20): 위 미리 듣기 막대 · 줄마다 작은 막대 */
+.lib-vol { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px; font-size: 12px; color: #a8aab0; }
+.lib-vol input { flex: 1; min-width: 60px; }
+.lib-vol span { width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
+.lib-row .lib-db { flex: none; display: flex; align-items: center; border: 1px solid #34363c; border-radius: 5px; background: #17181b; height: 22px; }
+.lib-row .lib-db:focus-within { border-color: var(--accent); }
+.lib-row .lib-ivol { width: 38px; border: 0; background: none; color: #dcdce0; font-size: 11px; text-align: right; padding: 0 1px; outline: none; font-variant-numeric: tabular-nums; cursor: text; }
+.lib-row .lib-db span { font-size: 10px; color: #8a8c93; padding: 0 5px 0 2px; }
+.lib-row .lib-add { flex: none; width: 22px; height: 22px; padding: 0; font-size: 15px; line-height: 1; color: #cfcfd3; }
+.lib-row .lib-add:hover { color: var(--accent); }

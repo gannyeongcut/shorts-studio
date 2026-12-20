@@ -141,6 +141,19 @@ function setRange(c, r) {
   else if (typeof r === 'object') c.range = { x: +r.x || 0, y: +r.y || 0, w: Math.max(0.02, Math.min(1, r.w == null ? 1 : +r.w)), h: Math.max(0.02, Math.min(1, r.h == null ? 1 : +r.h)) };
   else throw new Error('range 는 "main"·"full"·{x,y,w,h} 중 하나');
 }
+// 효과 칸 키프레임: [{at(타임라인 초), x?, y?, w?, h?}] — 빠진 값은 그 시각의 지금 칸 값. null·[] = 키프레임 빼기(지금 칸 그대로)
+function setRangeKfs(c, list) {
+  if (!list || !list.length) { if (c.kfs) { delete c.kfs.range; if (!Object.keys(c.kfs).length) delete c.kfs; } return; }
+  if (!c.range || typeof c.range !== 'object') throw new Error('range_kfs 는 range 가 {x,y,w,h} 칸일 때만 (range 도 같이 주세요)');
+  const base = { x: +c.range.x || 0, y: +c.range.y || 0, w: c.range.w == null ? 1 : +c.range.w, h: c.range.h == null ? 1 : +c.range.h };
+  const ks = list.map(k => {
+    const at = k.at != null ? +k.at : NaN; if (!isFinite(at)) throw new Error('range_kfs 항목에 at(타임라인 초)이 있어야 해요');
+    const v = { t: +Math.max(0, Math.min(c.dur, at - c.start)).toFixed(4) };
+    for (const n of ['x', 'y', 'w', 'h']) v[n] = k[n] != null ? +k[n] : base[n];
+    v.w = Math.max(0.02, Math.min(1, v.w)); v.h = Math.max(0.02, Math.min(1, v.h)); return v;
+  }).sort((a, b) => a.t - b.t);
+  c.kfs = c.kfs || {}; c.kfs.range = ks;
+}
 function clipSummary(c) {
   const tr = trackById(c.track) || {}, m = mediaById(c.mediaId);
   const o = { id: c.id, type: c.type, track: tr.name || c.track, main: !!tr.main, start: r3(c.start), end: r3(c.start + c.dur), dur: r3(c.dur) };
@@ -151,7 +164,7 @@ function clipSummary(c) {
   if (c.type === 'text' && c.anim) o.anim = c.anim;
   if (R.adjOf(c)) o.adj = c.adj;   // 색 조정
   if (transOf(c)) o.trans = { type: c.trans.type, dur: r3(c.trans.dur) };   // 앞 컷과의 화면 전환
-  if (c.type === 'effect') { o.fx = c.fx; o.name = (R.EFFECTS[c.fx] || {}).name; o.range = c.range || 'main'; if (c.eff && Object.keys(c.eff).length) o.eff = c.eff; }
+  if (c.type === 'effect') { o.fx = c.fx; o.name = (R.EFFECTS[c.fx] || {}).name; o.range = c.range || 'main'; if (c.kfs && c.kfs.range && c.kfs.range.length) o.range_kfs = c.kfs.range.map(k => ({ at: r3(c.start + k.t), x: r3(k.x), y: r3(k.y), w: r3(k.w), h: r3(k.h) })); if (c.eff && Object.keys(c.eff).length) o.eff = c.eff; }
   if (c.type === 'compound') { o.clips = (c.clips || []).length; o.inner = allClipsDeep(c.clips || []).filter(x => x.type === 'text').map(x => ({ id: x.id, text: x.text })); }   // 안쪽 글자는 set 으로 고칠 수 있음
   const k = Object.keys(c.kfs || {}).filter(g => (c.kfs[g] || []).length); if (k.length) o.keyframes = k;
   return o;
@@ -241,7 +254,12 @@ function applyOp(op, out) {
         c.x = (c.x || 0) + dx; c.y = (c.y || 0) + dy;
       }
       if (op.scale != null) { const s = +op.scale, base = c.scale == null ? 1 : c.scale; if (c.kfs && c.kfs.scale && c.kfs.scale.length && base) c.kfs.scale = c.kfs.scale.map(k => ({ ...k, v: k.v * s / base })); c.scale = s; }
+      if (op.range_kfs !== undefined && c.type === 'effect') setRangeKfs(c, op.range_kfs);
       out.push(inner ? inner.parent.id : c.id); break;
+    }
+    case 'global_speed': {   // 전체 배속 바꾸기(앱 「메뉴 → 전체 배속 바꾸기」와 같음): {op, to} — 컷편집 배속은 그대로, 모든 클립(템플릿 안쪽 포함) 한 번에
+      if (scopePath.length) throw new Error('global_speed: 복합 클립 안이 아니라 맨 바깥에서');
+      const r = applyGlobalSpeed(+op.to); op._gs = r; break;
     }
     case 'shift': { for (const id of op.ids) { const c = get(id); c.start = Math.max(0, c.start + (+op.by)); out.push(id); } break; }
     case 'split': {
@@ -261,14 +279,15 @@ function applyOp(op, out) {
       project.clips.push(c); ensureFont(c.font); out.push(c.id); break;
     }
     case 'add_effect': {   // 효과 클립: {op, fx?(효과 이름, 없으면 첫 효과 — state 의 effects 에 목록), at(가운데 시각) 또는 start, dur?, track?, eff?(그 효과의 값들)} — 효과 줄보다 아래 줄에만 걸림. 효과는 개인 파일 userData/my-effects.js 에 있음
-      const fx = op.fx || Object.keys(R.EFFECTS)[0], E = R.EFFECTS[fx]; if (!E) throw new Error('없는 효과: ' + fx + ' (있는 것: ' + Object.keys(R.EFFECTS).join(', ') + ')');
-      const dur = +(op.dur || E.dur), center = op.at != null ? +op.at : op.start != null ? +op.start + dur / 2 : NaN;
+      const fx = op.fx || Object.keys(R.EFFECTS).find(k => !R.EFFECTS[k].builtin) || Object.keys(R.EFFECTS)[0], E = R.EFFECTS[fx]; if (!E) throw new Error('없는 효과: ' + fx + ' (있는 것: ' + Object.keys(R.EFFECTS).join(', ') + ')');
+      const dur = +(op.dur || E.dur), center = op.at != null ? +op.at : op.start != null ? +op.start + (E.anchor === 'start' ? 0 : dur / 2) : NaN;   // anchor 'start' 효과(모자이크 등)는 at = 시작 시각
       if (!isFinite(center)) throw new Error('add_effect 에는 at(가운데 시각) 이나 start 가 있어야 해요');
       let tr = null; if (op.track != null) { tr = findTrack(op.track); if (!tr) throw new Error('없는 트랙: ' + op.track); }
       const c = placeEffectClip(fx, center, dur, tr);
       if (tr && overlaps(c, tr.id)) { project.clips = project.clips.filter(x => x !== c); throw new Error(`트랙 ${tr.name} 의 그 시각에 다른 클립이 있어요`); }
       if (op.eff && typeof op.eff === 'object') { c.eff = {}; for (const k of Object.keys(E.def)) if (op.eff[k] != null) c.eff[k] = +op.eff[k]; }
       if (op.range !== undefined) setRange(c, op.range);
+      if (op.range_kfs !== undefined) setRangeKfs(c, op.range_kfs);
       out.push(c.id); break;
     }
     case 'text_fx': {   // 자막 등장 효과(앱 「등장 효과」 버튼과 같음): {op, ids, pop?(기본 true), bang?(기본 true, 「!」 떨림), remove?(true 면 효과 빼기)}
@@ -316,7 +335,7 @@ async function rpc(method, p) {
       const notes = (root.notes || []);
       const effects = Object.keys(R.EFFECTS).length ? Object.entries(R.EFFECTS).map(([fx, E]) => ({ fx, name: E.name, dur: E.dur, def: E.def })) : undefined;
       const text_anims = Object.entries(R.TEXT_ANIMS).map(([key, A]) => ({ key, name: A.name, side: A.side, ...(A.cursor ? { cursor: true } : {}), ...(A.mine ? { mine: true } : {}) }));
-      return { open: true, effects, text_anims, name: root.name, folder: projFolder, scope: scopePath.length ? 'compound' : 'root', time: r3(time), duration: r3(R.projectDuration(project)), playing: player.playing, fps: fps(), size: [project.width, project.height], selection, tracks: project.tracks.map(t => ({ id: t.id, name: t.name, type: t.type, main: !!t.main, clips: project.clips.filter(c => c.track === t.id).length })), notes: { open: notes.filter(n => !n.done).length, done: notes.filter(n => n.done).length } };
+      return { open: true, effects, text_anims, name: root.name, speedup: globalSpeedNow(), folder: projFolder, scope: scopePath.length ? 'compound' : 'root', time: r3(time), duration: r3(R.projectDuration(project)), playing: player.playing, fps: fps(), size: [project.width, project.height], selection, tracks: project.tracks.map(t => ({ id: t.id, name: t.name, type: t.type, main: !!t.main, clips: project.clips.filter(c => c.track === t.id).length })), notes: { open: notes.filter(n => !n.done).length, done: notes.filter(n => n.done).length } };
     }
     case 'clips': {
       needOpen();
@@ -364,7 +383,8 @@ async function rpc(method, p) {
       selection = [...new Set(touched)].filter(id => project.clips.some(c => c.id === id));
       renderTimeline(); renderInspector(); requestDraw();
       if (p.label) toast('Claude: ' + p.label, 3000);
-      return { ok: true, touched: selection, clips: selection.map(id => clipSummary(project.clips.find(c => c.id === id))) };
+      const gs = p.ops.map(op => op._gs).filter(Boolean).pop();
+      return { ok: true, ...(gs ? { global_speed: { from: gs.from, to: gs.to, duration: r3(R.projectDuration(root)) } } : {}), touched: selection, clips: selection.map(id => clipSummary(project.clips.find(c => c.id === id))) };
     }
     case 'undo': { needOpen(); ctlSource = 'claude'; try { undo(); } finally { ctlSource = null; } return { ok: true }; }
     case 'redo': { needOpen(); ctlSource = 'claude'; try { redo(); } finally { ctlSource = null; } return { ok: true }; }

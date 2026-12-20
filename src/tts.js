@@ -207,7 +207,7 @@ function ttsBlockHtml(target) {
         : `<button class="accent" id="ttsPut">재생선 자리에 넣기</button><button disabled title="나레이션 클립을 고르면 오디오 칸 아래 「나레이션 고치기」에서 바꿔 넣을 수 있어요">고른 나레이션 바꿔 넣기</button>`}</div>
     </div>` : ''}
     ${rec.length ? `<div class="tts-rh"><b>최근 뽑은 것</b> <span class="tts-cnt">— 다시 넣어도 크레딧 안 듦</span></div>
-      <div class="tts-recent">${rec.slice(0, 8).map((x, i) => `<div class="tts-it"><button class="tts-ib" data-ttsplay="${i}">▶</button><span class="t" title="${escapeHtml(x.text)}">${escapeHtml(ttsSpoken(x.text))}</span><button class="tts-ib" data-ttsput="${i}">${target ? '바꿔 넣기' : '넣기'}</button></div>`).join('')}</div>` : ''}
+      <div class="tts-recent">${rec.slice(0, 8).map((x, i) => `<div class="tts-it${r && r.file === x.file ? ' on' : ''}"><button class="tts-ib" data-ttsplay="${i}">▶</button><span class="t" data-ttsopen="${i}" title="${escapeHtml(x.text)} — 눌러서 위 칸에 열기(배속·자막 조각 고치기)">${escapeHtml(ttsSpoken(x.text))}</span><button class="tts-ib" data-ttsput="${i}">${target ? '바꿔 넣기' : '넣기'}</button></div>`).join('')}</div>` : ''}
   </div>`;
 }
 // 파형: 뽑은 소리를 읽어 막대로 (파일마다 한 번만 계산)
@@ -257,6 +257,8 @@ function ttsBind(target) {
   if (q('#ttsRep')) q('#ttsRep').onclick = () => ttsInsert(TTS.res, target);
   const rec = ttsRecent();
   insp.querySelectorAll('[data-ttsplay]').forEach(b => b.onclick = () => ttsPlay(rec[+b.dataset.ttsplay].file));
+  // 최근 뽑은 것 글자를 누르면 위 결과 칸에 다시 열기 — 다시 뽑지 않음(크레딧 안 듦) (2026-12-20 사용자)
+  insp.querySelectorAll('[data-ttsopen]').forEach(el => el.onclick = () => { const r = rec[+el.dataset.ttsopen]; TTS.res = { ...r }; TTS.text = r.text; TTS.pieces = ttsSplit(r.text); ttsRerender(); });
   insp.querySelectorAll('[data-ttsput]').forEach(b => b.onclick = () => { const r = rec[+b.dataset.ttsput]; TTS.pieces = null; ttsInsert(r, target); });
 }
 function ttsRerender() { if (insp.querySelector('.tts')) renderInspector(); }

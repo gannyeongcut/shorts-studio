@@ -11,7 +11,7 @@ function lerp(a, b, t) { return a + (b - a) * t; }
 
 // 키프레임: 값마다 따로 (캡컷과 같음). t 는 클립 시작 기준 초.
 // clip.kfs = { scale:[{t,v}], pos:[{t,x,y}], rot:[{t,v}], opacity:[{t,v}], volume:[{t,v}] }
-const KF_KEYS = { scale: ['v'], pos: ['x', 'y'], rot: ['v'], opacity: ['v'], volume: ['v'] };
+const KF_KEYS = { scale: ['v'], pos: ['x', 'y'], rot: ['v'], opacity: ['v'], volume: ['v'], range: ['x', 'y', 'w', 'h'] };   // range = 효과 칸(직접 정한 칸) 위치·크기
 // 마스크 키프레임은 같은 kfs 안에 'm:<마스크id>:<값>' 이름으로 (자르기·합치기·키프레임 끌기가 그대로 따라감)
 const MASK_KF = { pos: ['x', 'y'], size: ['w', 'h'], rot: ['v'], feather: ['v'], round: ['v'] };
 const kfKeys = (g) => KF_KEYS[g] || (g.startsWith('m:') ? MASK_KF[g.split(':')[2]] : null) || ['v'];
@@ -28,6 +28,11 @@ function kfInterp(list, lt, keys) {
   return pick(last);
 }
 // 예전 형식(kf: [{t,x,y,scale,rot}])을 새 형식으로
+// 예전 「글자 뒤 상자」(clip.box = { color, alpha, padX, padY }, 2026-12-19 뺌) → 배경 줄마다 모드. 상자 높이 = 글자 크기 + 위아래 여백이라 줄 높이 차만큼 padY 를 줄임
+function boxToBg(box, clip) {
+  const padY = (box.padY == null ? 0.12 : box.padY) - (clip.lineSpacing || 0) / 2;
+  return { color: box.color || '#000000', alpha: box.alpha == null ? 1 : box.alpha, padX: box.padX == null ? 0.22 : box.padX, padY, radius: 0, ox: 0, oy: 0, mode: 'lines' };
+}
 function migrateKf(clip) {
   if (Array.isArray(clip.kf)) {
     if (clip.kf.length && !clip.kfs) {
@@ -435,7 +440,7 @@ function drawTextOnce(ctx, clip, tf, W, H) {
       ctx.restore();
     }
   }
-  const bg = clip.bg;
+  const bg = clip.bg || (clip.box ? boxToBg(clip.box, clip) : null);   // 예전 「글자 뒤 상자」(clip.box)는 배경(줄마다)으로 그림
   if (bg && lines.length) {
     const padX = (bg.padX == null ? 0.14 : bg.padX) * px, padY = (bg.padY == null ? 0.14 : bg.padY) * px;
     const ox = (bg.ox || 0) * px, oy = -(bg.oy || 0) * px;   // Y 는 위가 +
@@ -544,6 +549,35 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   ctx.restore();
 }
 
+// 배경 흐림 채우기: clip.bgBlur = { amt: 흐림 0~1, dim: 어둡게 0~1 }
+// 같은 장면을 화면이 꽉 차게 키워 흐리게 깔고(검은 빈칸 대신), 그 위에 원래 클립을 그림. 클립의 위치·크기와 상관없이 화면 전체.
+// 빠르게: 작은 캔버스에 줄여 그린 뒤 흐리고 다시 키움(큰 화면에 바로 blur를 걸면 프레임마다 무거움)
+let bgCv = null, bgCv2 = null;
+function drawBgBlur(ctx, src, sx, sy, sW, sH, bb, alpha, W, H) {
+  if (typeof document === 'undefined') return;
+  const amt = bb.amt == null ? 0.5 : bb.amt, dim = bb.dim == null ? 0.15 : bb.dim;
+  const k = 8, w = Math.max(2, Math.round(W / k)), h = Math.max(2, Math.round(H / k));
+  if (!bgCv) { bgCv = document.createElement('canvas'); bgCv2 = document.createElement('canvas'); }
+  for (const c of [bgCv, bgCv2]) if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = bgCv.getContext('2d'), g2 = bgCv2.getContext('2d');
+  const cov = Math.max(w / sW, h / sH), dw = sW * cov, dh = sH * cov;   // 꽉 채우기(cover)
+  g.setTransform(1, 0, 0, 1, 0, 0); g.filter = 'none'; g.globalAlpha = 1; g.globalCompositeOperation = 'copy';
+  g.drawImage(src, sx, sy, sW, sH, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  const r = amt * Math.min(w, h) * 0.06;   // 흐림 100% = 짧은 변의 6%
+  g2.setTransform(1, 0, 0, 1, 0, 0); g2.globalAlpha = 1; g2.globalCompositeOperation = 'copy';
+  g2.filter = r > 0.05 ? `blur(${r.toFixed(2)}px)` : 'none';
+  // 가장자리가 투명하게 빠지지 않게 조금 크게 그려 흐림
+  const pad = Math.ceil(r * 2);
+  g2.drawImage(bgCv, -pad, -pad, w + pad * 2, h + pad * 2);
+  g2.filter = 'none';
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bgCv2, 0, 0, W, H);
+  if (dim > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(1, dim)})`; ctx.fillRect(0, 0, W, H); }
+  ctx.restore();
+}
+
 // ───────── 색 조정 ─────────
 // clip.adj = { bright, contrast, exposure, high, shadow, sat, temp, tint (-100~100), sharp (0~100) } — 0 인 값은 안 적음. 없으면 아무 일도 안 함(옛 프로젝트 그대로)
 // 그래픽카드(WebGL)로 점마다 계산. 못 쓰는 컴퓨터에서는 같은 식을 adjCpu 로 (느리지만 색은 같음) — 식을 고치면 둘 다 고칠 것
@@ -643,7 +677,10 @@ function drawVisual(ctx, src, sw, sh, clip, tf, W, H, sub) {
     ? (g, x, y, w, h) => g.drawImage(src, 0, 0, nw, nh, x + sub.x / sw * w, y + sub.y / sh * h, sub.w / sw * w, sub.h / sh * h)
     : (g, x, y, w, h) => g.drawImage(src, sx, sy, sW, sH, x, y, w, h);
   const fit = Math.min(W / sw, H / sh);
-  const s = fit * tf.scale;
+  const s = fit * tf.scale, dw = sw * s, dh = sh * s;
+  const adj = adjOf(clip);
+  if (adj) src = adjusted(src, nw, nh, adj, Math.max(1, (sub && !cr ? nw / (sub.w / sw) : sW) / dw));   // 선명도 폭 = 화면 1px (가로 1080 기준) — 원본 크기·미리보기 배율이 달라도 비슷하게   // 배경 흐림도 조정한 색으로
+  if (clip.bgBlur && !sub) drawBgBlur(ctx, src, sx, sy, sW, sH, clip.bgBlur, tf.opacity, W, H);
   const [cx, cy] = clipCenter(W, H, tf);
   ctx.save();
   ctx.globalAlpha *= tf.opacity;
@@ -651,9 +688,6 @@ function drawVisual(ctx, src, sw, sh, clip, tf, W, H, sub) {
   ctx.translate(cx, cy);
   if (tf.rot) ctx.rotate(tf.rot * Math.PI / 180);
   if (clip.flipX) ctx.scale(-1, 1);
-  const dw = sw * s, dh = sh * s;
-  const adj = adjOf(clip);
-  if (adj) src = adjusted(src, nw, nh, adj, Math.max(1, (sub && !cr ? nw / (sub.w / sw) : sW) / dw));   // 선명도 폭 = 화면 1px (가로 1080 기준) — 원본 크기·미리보기 배율이 달라도 비슷하게
   if (tf.masks && tf.masks.length) drawMasked(ctx, blit, dw, dh, tf.masks);
   else blit(ctx, -dw / 2, -dh / 2, dw, dh);
   ctx.restore();
@@ -780,12 +814,38 @@ function pictureRect(src, w, h) {
   return { x: Math.floor(x0 * kx), y: Math.floor(y0 * ky), w: Math.ceil((x1 - x0 + 1) * kx), h: Math.ceil((y1 - y0 + 1) * ky) };
 }
 const FX = { fxCv, effVal, seeded, strHash, pictureRect };
+// ── 기본 효과(저장소에 들어 있음, 2026-12-20): 모자이크·흐림 — 정한 칸(range) 안만 가림. 칸은 키프레임(range)으로 움직일 수 있음
+// 칸(캔버스 픽셀) = fxRange, 화면 전체면 캔버스 전체. 블록·흐림 크기는 1080 폭 기준 px → 지금 캔버스 배율로
+function fxArea(ctx) { const cv = ctx.canvas; return fxRange ? { ...fxRange } : { x: 0, y: 0, w: cv.width, h: cv.height }; }
+function drawMosaic(ctx, clip) {
+  const A = fxArea(ctx), k = ctx.getTransform().a || 1, b = Math.max(2, effVal(clip, 'block') * k);
+  const sw = Math.max(1, Math.round(A.w / b)), sh = Math.max(1, Math.round(A.h / b)), [c, g] = fxCv(5, sw, sh);
+  g.imageSmoothingEnabled = true; g.drawImage(ctx.canvas, A.x, A.y, A.w, A.h, 0, 0, sw, sh);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(c, 0, 0, sw, sh, A.x, A.y, A.w, A.h); ctx.restore();
+}
+function drawBlurBox(ctx, clip) {
+  const A = fxArea(ctx), cv = ctx.canvas, k = ctx.getTransform().a || 1, r = Math.max(0.5, effVal(clip, 'blur') * k), m = Math.ceil(r * 2);
+  const x0 = Math.max(0, Math.floor(A.x - m)), y0 = Math.max(0, Math.floor(A.y - m)), x1 = Math.min(cv.width, Math.ceil(A.x + A.w + m)), y1 = Math.min(cv.height, Math.ceil(A.y + A.h + m));
+  const w = x1 - x0, h = y1 - y0; if (w < 2 || h < 2) return;
+  const [c, g] = fxCv(6, w, h); g.filter = `blur(${r}px)`; g.drawImage(cv, x0, y0, w, h, 0, 0, w, h); g.filter = 'none';
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
+  ctx.beginPath(); ctx.rect(A.x, A.y, A.w, A.h); ctx.clip();
+  for (let i = 0; i < 2; i++) ctx.drawImage(c, x0, y0);   // 두 번 = 가장자리 투명한 번짐까지 채움
+  ctx.restore();
+}
+const BOX_NOTE = '미리보기 점선 칸을 끌어 가릴 곳에 맞추세요. 움직이는 것을 따라가려면 「범위」의 ◇로 칸 키프레임을 넣어요.';
+registerEffect('mosaic', { name: '모자이크', dur: 2, anchor: 'start', builtin: true, range: { x: 0, y: 0, w: 0.3, h: 0.18 }, draw: drawMosaic,
+  def: { block: 28 }, ui: [{ title: '모자이크', props: [{ key: 'block', label: '블록 크기', min: 4, max: 120, unit: 'px', int: true }] }], note: BOX_NOTE });
+registerEffect('blurBox', { name: '흐림 가리기', dur: 2, anchor: 'start', builtin: true, range: { x: 0, y: 0, w: 0.3, h: 0.18 }, draw: drawBlurBox,
+  def: { blur: 24 }, ui: [{ title: '흐림', props: [{ key: 'blur', label: '흐림 세기', min: 2, max: 100, unit: 'px', int: true }] }], note: BOX_NOTE });
 // 효과 범위 (clip.range): 없음·'main' = 메인 영상이 화면에 차지하는 칸(템플릿 테두리·제목 칸은 그대로), 'full' = 화면 전체,
 //   { x, y, w, h } = 직접 정한 칸 (가운데 x,y 는 -1~1·y 위가 +, w,h 는 화면 대비 0~1). 결과 = 프로젝트 px 칸, 화면 전체면 null
 function effectRect(clip, project, t, getSource, W, H) {
-  const r = clip.range;
+  let r = clip.range;
   if (r === 'full') return null;
   if (r && typeof r === 'object') {
+    const kr = clip.kfs && clip.kfs.range && clip.kfs.range.length ? kfInterp(clip.kfs.range, t - clip.start, KF_KEYS.range) : null; if (kr) r = { ...r, ...kr };   // 칸 키프레임
     const w = clamp01(r.w == null ? 1 : +r.w) * W, h = clamp01(r.h == null ? 1 : +r.h) * H, cx = W / 2 + (+r.x || 0) * W / 2, cy = H / 2 - (+r.y || 0) * H / 2;
     return { x: cx - w / 2, y: cy - h / 2, w, h };
   }
@@ -994,4 +1054,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: clip.boxW ? Math.max(mw, w) : w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { ADJ, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { ADJ, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

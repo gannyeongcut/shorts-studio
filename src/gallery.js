@@ -63,3 +63,18 @@ async function pushToGallery(file, onStep) {
   await adbRun([...S, 'shell', `am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file://${q}'`]);
   return { remote, model: dev.model };
 }
+
+// 스크린카피 켜기 (2026-12-20 사용자 「매번 부탁하기 귀찮아서」): adb 옆 scrcpy.exe 를 작업 표시줄 바로가기와 같은 옵션으로
+//   --tcpip(USB면 무선으로 바꿈, 이미 무선이면 그대로) · --no-audio(소리 때문에 끊김 피함) · -S(폰 화면만 끔) · --screen-off-timeout=7200
+const SCRCPY_ARGS = ['--tcpip', '--no-audio', '-S', '--screen-off-timeout=7200'];
+function findScrcpy() {
+  const adb = findAdb(); if (!adb || !path.isAbsolute(adb)) return null;
+  const p = path.join(path.dirname(adb), process.platform === 'win32' ? 'scrcpy.exe' : 'scrcpy');
+  try { return fs.statSync(p).isFile() ? p : null; } catch { return null; }
+}
+function startScrcpy() {
+  const exe = findScrcpy(); if (!exe) return false;
+  const { spawn } = require('child_process');
+  const ch = spawn(exe, SCRCPY_ARGS, { cwd: path.dirname(exe), detached: true, stdio: 'ignore', windowsHide: false });
+  ch.on('error', () => { }); ch.unref(); return true;
+}

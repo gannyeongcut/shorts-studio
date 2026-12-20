@@ -2016,10 +2016,11 @@ function effectRangeHit(e) {
   if (!edge && (px < er.x || px > er.x + er.w || py < er.y || py > er.y + er.h)) return null;
   return { c, er, ed: edge ? ed : null, px, py };
 }
-const rangeCursor = (h) => !h ? '' : !h.ed ? 'move' : (h.ed.l && h.ed.t) || (h.ed.r && h.ed.b) ? 'nwse-resize' : (h.ed.r && h.ed.t) || (h.ed.l && h.ed.b) ? 'nesw-resize' : h.ed.l || h.ed.r ? 'ew-resize' : 'ns-resize';
+const rangeCursor = (h) => !h ? '' : !h.ed ? 'default' : (h.ed.l && h.ed.t) || (h.ed.r && h.ed.b) ? 'nwse-resize' : (h.ed.r && h.ed.t) || (h.ed.l && h.ed.b) ? 'nesw-resize' : h.ed.l || h.ed.r ? 'ew-resize' : 'ns-resize';
 overlay.addEventListener('mousemove', (e) => { if (e.buttons) return; const h = effectRangeHit(e); if (h || overlay.dataset.rgcur) { overlay.style.cursor = rangeCursor(h); overlay.dataset.rgcur = h ? '1' : ''; } });
 function dragEffectRange(h, e) {
   const { c, er } = h, W = project.width, H = project.height, MIN = 40, before = snapshot();
+  const k0 = c.kfs && c.kfs.range && c.kfs.range.length ? clone(c.kfs.range) : null, b0 = c.range && typeof c.range === 'object' ? { ...c.range } : null;
   let moved = false;
   const mm = (ev) => {
     const [qx, qy] = stagePoint(ev), dx = qx - h.px, dy = qy - h.py;
@@ -2030,7 +2031,13 @@ function dragEffectRange(h, e) {
       if (h.ed.t) y0 = clamp(y0 + dy, 0, y1 - MIN); if (h.ed.b) y1 = clamp(y1 + dy, y0 + MIN, H);
     }
     const nv = { x: +(((x0 + x1) / 2 - W / 2) / (W / 2)).toFixed(4), y: +((H / 2 - (y0 + y1) / 2) / (H / 2)).toFixed(4), w: +((x1 - x0) / W).toFixed(4), h: +((y1 - y0) / H).toFixed(4) };
-    if (!c.range || typeof c.range !== 'object') c.range = nv; else setRangeVal(c, nv);   // 칸 키프레임이 있으면 재생 위치 키프레임으로
+    const all = k0 && (ev.altKey !== (localStorage.getItem('moveAllKf') === '1'));   // Alt+끌기 = 칸 키프레임 전부 함께(옮기기·크기 같은 비율)
+    if (all) {
+      const o = { x: ((er.x + er.w / 2) - W / 2) / (W / 2), y: (H / 2 - (er.y + er.h / 2)) / (H / 2), w: er.w / W, h: er.h / H };
+      const dx = nv.x - o.x, dy = nv.y - o.y, rw = nv.w / o.w, rh = nv.h / o.h, f = (q) => ({ ...q, x: +(q.x + dx).toFixed(4), y: +(q.y + dy).toFixed(4), w: +Math.min(1, q.w * rw).toFixed(4), h: +Math.min(1, q.h * rh).toFixed(4) });
+      c.kfs.range = k0.map(f); if (b0) c.range = f({ x: +b0.x || 0, y: +b0.y || 0, w: b0.w == null ? 1 : +b0.w, h: b0.h == null ? 1 : +b0.h });
+    } else if (k0) { c.kfs.range = clone(k0); setRangeVal(c, nv); }
+    else if (!c.range || typeof c.range !== 'object') c.range = nv; else setRangeVal(c, nv);   // 칸 키프레임이 있으면 재생 위치 키프레임으로
     moved = true; requestDraw();
   };
   const up = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', up); if (moved) { commit(before); renderInspector(); } };
@@ -2049,6 +2056,7 @@ overlay.addEventListener('mousedown', (e) => {
   const before = snapshot();
   const tf0 = R.transformAt(c, T()), b0 = clipBox(c, tf0);
   const pos0 = c.kfs && c.kfs.pos ? clone(c.kfs.pos) : null, base0 = { x: c.x || 0, y: c.y || 0 };
+  const sc0 = c.kfs && c.kfs.scale && c.kfs.scale.length ? clone(c.kfs.scale) : null, scBase0 = c.scale == null ? 1 : c.scale;
   let moved = false, axis = null;   // Shift 누른 채 끌면 처음 움직인 축(x/y)으로만
   const mB0 = (() => { try { const m = activeMask(c); if (!m || !m.type || m.type === 'none') return null; const g0 = selGeom(c); return g0 ? maskBoxProj(c, g0) : null; } catch { return null; } })();   // 마스크 화면 상자 (끌기 시작 때)
   const mm = (ev) => {
@@ -2067,7 +2075,11 @@ overlay.addEventListener('mousedown', (e) => {
       c.maxWidth = +(Math.max(lx * 2, minW) / Wp).toFixed(4); c.boxW = true; requestDraw();
     } else if (hd) {
       const d0 = Math.hypot(px - b0.cx, py - b0.cy), d1 = Math.hypot(qx - b0.cx, qy - b0.cy);
-      if (d0 > 1) setTf(c, { scale: clamp(tf0.scale * d1 / d0, 0.02, 30) });
+      if (d0 > 1) {
+        const r = clamp(tf0.scale * d1 / d0, 0.02, 30) / tf0.scale;
+        if (sc0 && (ev.altKey !== (localStorage.getItem('moveAllKf') === '1'))) { c.kfs.scale = sc0.map(k => ({ ...k, v: +(k.v * r).toFixed(4) })); c.scale = +(scBase0 * r).toFixed(4); }   // Alt+모서리 = 확대 키프레임 전부 같은 비율로
+        else { if (sc0) c.kfs.scale = clone(sc0); setTf(c, { scale: tf0.scale * r }); }
+      }
     } else {
       if (!ev.shiftKey) axis = null;
       else if (!axis && Math.hypot(qx - px, qy - py) > 6) axis = Math.abs(qx - px) >= Math.abs(qy - py) ? 'x' : 'y';

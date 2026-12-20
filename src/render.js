@@ -459,6 +459,91 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   ctx.restore();
 }
 
+// ───────── 색 조정 ─────────
+// clip.adj = { bright, contrast, exposure, high, shadow, sat, temp, tint (-100~100), sharp (0~100) } — 0 인 값은 안 적음. 없으면 아무 일도 안 함(옛 프로젝트 그대로)
+// 그래픽카드(WebGL)로 점마다 계산. 못 쓰는 컴퓨터에서는 같은 식을 adjCpu 로 (느리지만 색은 같음) — 식을 고치면 둘 다 고칠 것
+const ADJ = {
+  bright: { name: '밝기', g: '빛' }, contrast: { name: '대비', g: '빛' }, exposure: { name: '노출', g: '빛' }, high: { name: '밝은 부분', g: '빛' }, shadow: { name: '어두운 부분', g: '빛' },
+  sat: { name: '채도', g: '색' }, temp: { name: '색온도', g: '색' }, tint: { name: '색조', g: '색' },
+  sharp: { name: '선명도', g: '세부', min: 0 }
+};
+const adjOf = (clip) => { const a = clip.adj; return a && Object.keys(ADJ).some(k => +a[k]) ? a : null; };
+// 막대 값 → 식에 들어가는 수
+function adjParams(a) {
+  const v = (k) => Math.max(ADJ[k].min == null ? -1 : ADJ[k].min, Math.min(1, (+a[k] || 0) / 100));
+  let r = 1 + 0.2 * v('temp'), g = 1 - 0.15 * v('tint'), b = 1 - 0.2 * v('temp');
+  const n = Math.pow(2, v('exposure') * 0.7) / (0.2126 * r + 0.7152 * g + 0.0722 * b);   // 색만 옮기고 밝기는 그대로
+  const c = v('contrast'), s = v('sat'), h = v('high'), d = v('shadow');
+  return { gain: [r * n, g * n, b * n], gamma: Math.pow(2, -v('bright') * 0.8), con: c > 0 ? 1 + c : 1 + c * 0.7, sat: 1 + s, high: h * (h > 0 ? 0.95 : 1.6), shadow: d * (d > 0 ? 1.6 : 0.95), sharp: v('sharp') * 1.5 };
+}
+const ADJ_FS = `precision highp float;
+uniform sampler2D tex; uniform vec2 px; uniform vec3 gain; uniform float gamma, con, sat, high, shadow, sharp; varying vec2 uv;
+const vec3 W = vec3(0.2126, 0.7152, 0.0722);
+void main() {
+  vec4 s = texture2D(tex, uv); vec3 c = s.rgb;
+  if (sharp > 0.0) {
+    vec3 m = (texture2D(tex, uv + vec2(px.x, 0.0)).rgb + texture2D(tex, uv - vec2(px.x, 0.0)).rgb + texture2D(tex, uv + vec2(0.0, px.y)).rgb + texture2D(tex, uv - vec2(0.0, px.y)).rgb) * 0.25;
+    c = clamp(c + (c - m) * sharp, 0.0, 1.0);
+  }
+  c = pow(c * gain, vec3(gamma));
+  c = clamp((c - 0.5) * con + 0.5, 0.0, 1.0);
+  float l = dot(c, W);
+  c *= 1.0 + shadow * (1.0 - l) * (1.0 - l) + high * l * (1.0 - l);
+  l = dot(c, W);
+  c = clamp(l + (c - l) * sat, 0.0, 1.0);
+  gl_FragColor = vec4(c * s.a, s.a);
+}`;
+let adjGl = null;   // { cv, gl, u } · false = 못 씀
+function adjInit() {
+  const cv = document.createElement('canvas'), gl = cv.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false });
+  if (!gl) return false;
+  const sh = (type, code) => { const s = gl.createShader(type); gl.shaderSource(s, code); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, 'attribute vec2 a; varying vec2 uv; void main() { uv = vec2(a.x, 1.0 - a.y); gl_Position = vec4(a * 2.0 - 1.0, 0.0, 1.0); }'));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, ADJ_FS)); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  gl.useProgram(p);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+  const at = gl.getAttribLocation(p, 'a'); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  const u = {}; for (const k of ['px', 'gain', 'gamma', 'con', 'sat', 'high', 'shadow', 'sharp']) u[k] = gl.getUniformLocation(p, k);
+  return { cv, gl, u, max: gl.getParameter(gl.MAX_TEXTURE_SIZE) };
+}
+let adjCv = null;
+function adjCpu(src, w, h, P, px) {
+  const cv = adjCv || (adjCv = document.createElement('canvas')); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, w, h);
+  const im = g.getImageData(0, 0, w, h), d = im.data, s = P.sharp > 0 ? d.slice() : null, c = [0, 0, 0], st = Math.max(1, Math.round(px)), cl = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
+    if (!d[i + 3]) continue;
+    for (let k = 0; k < 3; k++) {
+      let v = d[i + k] / 255;
+      if (s) { const at = (X, Y) => s[(Math.max(0, Math.min(h - 1, Y)) * w + Math.max(0, Math.min(w - 1, X))) * 4 + k]; v = cl(v + (v - (at(x + st, y) + at(x - st, y) + at(x, y + st) + at(x, y - st)) / 1020) * P.sharp); }
+      c[k] = cl((Math.pow(v * P.gain[k], P.gamma) - 0.5) * P.con + 0.5);
+    }
+    const lum = () => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let l = lum(); const m = 1 + P.shadow * (1 - l) * (1 - l) + P.high * l * (1 - l);
+    c[0] *= m; c[1] *= m; c[2] *= m; l = lum();
+    for (let k = 0; k < 3; k++) d[i + k] = cl(l + (c[k] - l) * P.sat) * 255;
+  }
+  g.putImageData(im, 0, 0); return cv;
+}
+// 조정한 그림 (원본과 같은 픽셀 수). 다음에 부르면 덮어쓰므로 바로 그려야 함. px = 선명도가 비교할 이웃까지의 거리(원본 픽셀)
+function adjusted(src, w, h, a, px) {
+  const P = adjParams(a);
+  if (adjGl && adjGl.gl.isContextLost()) adjGl = null;   // 그래픽 드라이버가 다시 켜진 뒤
+  if (adjGl === null) { try { adjGl = adjInit(); } catch (e) { adjGl = false; console.warn('색 조정: 그래픽카드를 못 써서 CPU로 계산해요', e); } }
+  if (!adjGl || w > adjGl.max || h > adjGl.max) return adjCpu(src, w, h, P, px);
+  const { cv, gl, u } = adjGl;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  gl.viewport(0, 0, w, h);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  gl.uniform2f(u.px, px / w, px / h); gl.uniform3fv(u.gain, P.gain);
+  for (const k of ['gamma', 'con', 'sat', 'high', 'shadow', 'sharp']) gl.uniform1f(u[k], P[k]);
+  gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  return gl.isContextLost() ? adjCpu(src, w, h, P, px) : cv;
+}
 // 영상/이미지 그리기. src 는 drawImage 가능한 것, sw/sh 는 원본 크기
 // 화면 자르기: clip.crop = { l, r, t, b } (원본 가로·세로에 대한 비율 0~0.9)
 function cropOf(clip) { const c = clip.crop; if (!c) return null; const l = c.l || 0, r = c.r || 0, t = c.t || 0, b = c.b || 0; return (l || r || t || b) ? { l, r, t, b } : null; }
@@ -481,6 +566,8 @@ function drawVisual(ctx, src, sw, sh, clip, tf, W, H, sub) {
   if (tf.rot) ctx.rotate(tf.rot * Math.PI / 180);
   if (clip.flipX) ctx.scale(-1, 1);
   const dw = sw * s, dh = sh * s;
+  const adj = adjOf(clip);
+  if (adj) src = adjusted(src, nw, nh, adj, Math.max(1, (sub && !cr ? nw / (sub.w / sw) : sW) / dw));   // 선명도 폭 = 화면 1px (가로 1080 기준) — 원본 크기·미리보기 배율이 달라도 비슷하게
   if (tf.masks && tf.masks.length) drawMasked(ctx, blit, dw, dh, tf.masks);
   else blit(ctx, -dw / 2, -dh / 2, dw, dh);
   ctx.restore();
@@ -819,4 +906,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { ADJ, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

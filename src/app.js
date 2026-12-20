@@ -174,7 +174,7 @@ function snapshot() { return JSON.stringify(root); }
 // (글자 내용·시간·자리·키프레임은 클립마다 그대로. 되돌리기는 한 번에 전부)
 let multiCtx = null;   // { pid, ids }
 function commitRoot(b) { commit(b); }   // 그때그때의 commit (control.js 가 손봄 기록으로 감쌈) — 미리 잡아 두면 기록이 빠짐
-const MULTI_SKIP = new Set(['id', 'type', 'text', 'spans', 'start', 'dur', 'in', 'track', 'mediaId', 'name', 'linkId', 'kfs', 'fx', 'autoFit', 'trans']);
+const MULTI_SKIP = new Set(['id', 'type', 'text', 'spans', 'start', 'dur', 'in', 'track', 'mediaId', 'name', 'linkId', 'kfs', 'fx', 'autoFit', 'trans', 'adj']);
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 const sameV = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function findDeep(clips, id) { for (const c of clips || []) { if (c.id === id) return c; const r = c.clips && findDeep(c.clips, id); if (r) return r; } return null; }
@@ -228,6 +228,7 @@ function multiVal(c, k) {
   if (GROUP_OF[k]) return R.transformAt(c, T())[k];
   if (k === 'strokeW') return c.stroke ? c.stroke.w : undefined;
   if (k.startsWith('ef_')) return (c.eff || {})[k.slice(3)];
+  if (k.startsWith('adj_')) return adjVal(c, k.slice(4));
   return c[k];
 }
 // 여러 개 고른 때의 위치 칸: 「지금 보고 있는」 클립(재생 위치에 있는 것, 없으면 처음 고른 것)의 값. 고치면 그 차이만큼 전부 움직임
@@ -3059,6 +3060,7 @@ const ATTR_GROUPS = [
   { id: 'pos', name: '위치·크기·회전·뒤집기', keys: ['x', 'y', 'scale', 'scaleY', 'rot', 'flipX'], types: ['video', 'image', 'text', 'compound'] },
   { id: 'opacity', name: '투명도', keys: ['opacity'], types: ['video', 'image', 'text', 'compound'] },
   { id: 'mask', name: '마스크', keys: ['masks', 'mask', 'maskOff'], types: ['video', 'image', 'compound'] },
+  { id: 'adj', name: '조정 (밝기·색)', keys: ['adj'], types: ['video', 'image', 'compound'] },
   { id: 'crop', name: '자르기', keys: ['crop'], types: ['video', 'image'] },
   { id: 'text', name: '글자 모양 (글꼴·색·테두리·그림자·간격·정렬)', keys: ['font', 'size', 'color', 'italic', 'bold', 'underline', 'letterSpacing', 'lineSpacing', 'maxWidth', 'align', 'stroke', 'shadow', 'tone2', 'special', 'fitWidth', 'noFit'], types: ['text'] },
   { id: 'anim', name: '애니메이션·글자 효과', keys: ['anim', 'fx', 'vfx'], types: ['text'] },
@@ -3066,7 +3068,7 @@ const ATTR_GROUPS = [
   { id: 'audio', name: '음량·음소거·페이드', keys: ['volume', 'muted', 'fadeIn', 'fadeOut'], types: ['video', 'audio', 'compound'] }
 ];
 let attrClip = null;
-const attrPick = () => { const d = { pos: true, opacity: true, mask: true, crop: true, text: true, anim: true, kfs: false, audio: true }; try { return { ...d, ...JSON.parse(localStorage.getItem('attrPick') || '{}') }; } catch { return d; } };
+const attrPick = () => { const d = { pos: true, opacity: true, mask: true, adj: true, crop: true, text: true, anim: true, kfs: false, audio: true }; try { return { ...d, ...JSON.parse(localStorage.getItem('attrPick') || '{}') }; } catch { return d; } };
 function copyAttrs() {
   const cs = selClips(); if (cs.length !== 1) { toast('특성 복사는 클립 하나를 골라야 해요'); return; }
   attrClip = clone(cs[0]); toast('특성 복사 — 다른 클립을 고르고 Ctrl+Alt+V', 2000);
@@ -3475,6 +3477,7 @@ const P = {
   maskFeather: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
   maskRound: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 }
 };
+for (const [k, a] of Object.entries(R.ADJ)) P['adj_' + k] = { min: a.min ?? -100, max: 100, step: 1, dec: 0, v: m => m, m: v => clamp(Math.round(v), a.min ?? -100, 100) };
 const fmtV = (k, m) => (+P[k].v(m)).toFixed(P[k].dec);
 // 효과 클립 값 막대: 효과(개인 파일 my-effects.js)가 ui 로 알려 준 값마다 P['ef_<key>'] 를 그때그때 만듦
 function efProp(u) {
@@ -3512,6 +3515,19 @@ function sec(id, title, body, opts = {}) {
   return `<div class="sec ${shut ? 'shut' : ''}" data-sec="${id}"><div class="sh">${opts.check != null ? `<label class="ck"><input type="checkbox" data-check="${id}" ${opts.check ? 'checked' : ''}></label>` : ''}<span class="st">${title}</span><svg class="ic sm caret"><use href="#i-down"/></svg><span class="spacer"></span>${opts.reset ? `<button class="rst" data-reset="${id}" title="초기화">↺</button>` : ''}${opts.kf || ''}</div><div class="sb">${body}</div></div>`;
 }
 const segSel = {};
+// ── 조정 칸 (그리기는 render.js 의 ADJ). 0 인 값은 안 적고, 전부 0 이면 adj 자체가 없음 ──
+const adjVal = (c, k) => +((c.adj || {})[k]) || 0;
+const canAdj = (c) => c.type === 'video' || c.type === 'image' || c.type === 'compound';
+function setAdj(c, k, v) { const a = { ...(c.adj || {}) }; if (v) a[k] = v; else delete a[k]; if (Object.keys(a).length) c.adj = a; else delete c.adj; }
+const putAdj = (c, a) => { if (a) c.adj = clone(a); else delete c.adj; };
+let adjClip;   // 복사해 둔 조정값 (undefined = 아직 안 함, null = 원본 그대로)
+function adjPaneHtml(c) {
+  const ks = Object.keys(R.ADJ), gs = [...new Set(ks.map(k => R.ADJ[k].g))];
+  return gs.map((g, i) => sec('adj' + i, g, ks.filter(k => R.ADJ[k].g === g).map(k => prop(`<span class="adj-l" data-adj0="${k}" title="두 번 누르면 0으로">${R.ADJ[k].name}</span>`, 'adj_' + k, adjVal(c, k))).join(''), { reset: true })).join('') +
+    `<div class="row-btns"><button id="iAdjCopy">조정 복사</button><button id="iAdjPaste" ${adjClip === undefined ? 'disabled' : ''}>조정 붙여넣기</button><button id="iAdjClear">모두 초기화</button></div>
+    <div class="row-btns"><button id="iAdjTrack" title="같은 줄에 있는 영상·사진 전부를 지금 값과 똑같이 맞춰요">같은 줄 전체에 적용</button></div>
+    <div class="mini">이름을 두 번 누르면 그 값만 0으로 돌아가요.</div>`;
+}
 // ── 마스크 칸 ──
 let MB = { w: 1080, h: 1920 };   // 마스크 값을 px 로 보일 때 기준 (원본 크기)
 const maskSel = {};               // 클립 id → 고른 마스크 id
@@ -3791,6 +3807,7 @@ function renderInspector() {
       (c.type === 'image' ? sec('img', '이미지', `<div class="row-btns"><button id="iReplace">이미지 바꾸기</button></div><div class="mini">템플릿의 「작품 로고」 자리는 여기서 작품마다 바꿔 넣으세요.</div>`) : '') +
       `</div><div class="segpane ${segIdx === 1 ? '' : 'hidden'}" data-segpane="1">${cropPane}</div><div class="segpane ${segIdx === 2 ? '' : 'hidden'}" data-segpane="2">${maskPane}</div>${c.type === 'compound' ? '' : `<div class="segpane ${segIdx === TRANS_SEG ? '' : 'hidden'}" data-segpane="3"><div id="transPane">${transPaneHtml()}</div></div>`}`]);
   }
+  if (canAdj(c)) panes.push(['adj', '조정', adjPaneHtml(c)]);
   if (c.type === 'compound') {
     panes.push(['audio', '오디오', seg(['기본']) + sec('aud', '기본', prop('볼륨', 'volume', R.volumeAt(c, T()), KN('volume')), { reset: true, kf: KN('volume') }) +
       sec('audact', '작업', `<div class="row-btns"><button id="iMute">${c.muted ? '소리 켜기' : '소리 끄기'}</button></div>`)]);
@@ -3900,6 +3917,7 @@ function bindInspector(c) {
     if (GROUP_OF[k]) setProp(c, { [k]: mv });
     else if (k === 'strokeW') { if (c.stroke) c.stroke.w = mv; }
     else if (k.startsWith('ef_')) { c.eff = c.eff || {}; c.eff[k.slice(3)] = +mv; }
+    else if (k.startsWith('adj_')) { for (const o of multiCtx ? selClips().filter(o => o === c || !isLocked(o)) : [c]) setAdj(o, k.slice(4), mv); requestDraw(); return; }   // 여러 개: 바꾼 막대만 전부에
     else if (k.startsWith('crop')) { c.crop = c.crop || { l: 0, r: 0, t: 0, b: 0 }; const f = { cropL: 'l', cropR: 'r', cropT: 't', cropB: 'b' }[k], other = { l: 'r', r: 'l', t: 'b', b: 't' }[f]; c.crop[f] = clamp(mv, 0, 0.95 - (c.crop[other] || 0)); }
     else if (k.startsWith('mask')) {
       const m = activeMask(c);
@@ -3971,6 +3989,21 @@ function bindInspector(c) {
   act('[data-reset="crop"]', () => { delete c.crop; });
   act('#iCropCover', () => { const m = mediaById(c.mediaId); if (m && m.w) setTf(c, { scale: coverScale(m, c), x: 0, y: 0 }); });
   act('[data-reset="mask"]', () => { const m = activeMask(c); if (!m) return; const d = newMask(c, m.type); Object.assign(m, { x: 0, y: 0, rot: 0, feather: 0, round: 0, invert: false, w: d.w, h: d.h }); if (c.kfs) { for (const g of Object.keys(c.kfs)) if (g.startsWith('m:' + m.id + ':')) delete c.kfs[g]; if (!Object.keys(c.kfs).length) delete c.kfs; } });
+  // 조정
+  const adjCs = () => multiCtx ? selClips().filter(o => o === c || !isLocked(o)) : [c];
+  const adjAct = (cs, fn) => { const b = snapshot(); cs.forEach(fn); if (snapshot() === b) return false; commit(b); renderInspector(); renderTimelineFast(); requestDraw(); return true; };
+  insp.querySelectorAll('[data-adj0]').forEach(el => el.ondblclick = () => adjAct(adjCs(), o => setAdj(o, el.dataset.adj0, 0)));
+  [...new Set(Object.values(R.ADJ).map(a => a.g))].forEach((g, i) => { const el = q(`[data-reset="adj${i}"]`); if (el) el.onclick = () => adjAct(adjCs(), o => Object.keys(R.ADJ).filter(k => R.ADJ[k].g === g).forEach(k => setAdj(o, k, 0))); });
+  if (q('#iAdjCopy')) {
+    q('#iAdjCopy').onclick = () => { adjClip = c.adj ? clone(c.adj) : null; q('#iAdjPaste').disabled = false; toast('조정값 복사 — 다른 클립을 고르고 「조정 붙여넣기」', 2000); };
+    q('#iAdjPaste').onclick = () => { adjAct(adjCs(), o => putAdj(o, adjClip)); };
+    q('#iAdjClear').onclick = () => { adjAct(adjCs(), o => putAdj(o, null)); };
+    q('#iAdjTrack').onclick = () => {
+      const cs = clipsOn(c.track).filter(o => o.type === 'video' || o.type === 'image');
+      if (!cs.length) { toast('같은 줄에 영상이나 사진이 없어요'); return; }
+      const a = c.adj; toast(adjAct(cs, o => putAdj(o, a)) ? `같은 줄 클립 ${cs.length}개를 같은 조정값으로 맞췄어요` : '이미 모두 같은 값이에요');
+    };
+  }
   act('[data-reset="blend"]', () => { if (c.kfs) delete c.kfs.opacity; c.opacity = 1; });
   act('[data-reset="aud"]', () => { if (c.kfs) delete c.kfs.volume; c.volume = 1; c.fadeIn = 0; c.fadeOut = 0; });
   insp.querySelectorAll('[data-check]').forEach(cb => cb.onchange = () => {
@@ -5303,8 +5336,17 @@ function visibleRegion(c, m, W, H) {
 }
 let EXPORT_HWDEC = localStorage.getItem('exHwDec') === '1';   // 그래픽카드로 원본 읽기 — 실측(1080p H.264)에서 CPU보다 느려서 기본 끔
 const PREFETCH_SEC = 2;           // 다음 컷 디코더를 이만큼 미리 열어 둠 (컷마다 기다리던 시간을 없앰)
+// 조정(adj)을 쓴 프로젝트는 원본을 미리보기(브라우저)와 같은 색 규칙으로 읽고, 결과도 bt709 로 만들어 표시까지 적음 — 안 그러면 내보낸 색이 조금 달라짐.
+// 전에는 늘 ffmpeg 기본(bt601)으로 만들고 표시도 없어서, bt709 표시가 있는 HD 원본은 색이 최대 21/255 틀어짐(2026-12-20 잼). 조정을 안 쓴 프로젝트는 전과 똑같이 나오게 그대로 둠
+const usesAdj = (clips) => clips.some(c => R.adjOf(c) || (c.clips && usesAdj(c.clips)));
+// 색 규칙 표시가 없는 영상: 브라우저는 세로 720 이상이면 bt709, 작으면 bt601 로 봄
+async function guessMatrix(file) {
+  const l = ((await run(['-hide_banner', '-i', file])).stderr.match(/Video:.*/) || [''])[0], tag = (l.match(/yuv\w*\(([^)]*)\)/) || ['', ''])[1], sz = l.match(/ (\d{2,5})x(\d{2,5})/);
+  if (/(^|, )(bt\d|smpte|fcc|ycgco|gbr)/.test(tag)) return '';
+  return sz && +sz[2] < 720 ? 'bt601' : 'bt709';
+}
 class ClipDecoder {
-  constructor(clip, media, fpsOut, region, outScale = 1) {
+  constructor(clip, media, fpsOut, region, outScale = 1, matrix = '') {
     this.clip = clip; this.fps = fpsOut;
     // region = 화면에 실제로 보이는 원본 부분(원본 px). 있으면 그 부분만 잘라 받아 옮기는 양을 줄임
     this.region = region || null;
@@ -5322,7 +5364,7 @@ class ClipDecoder {
     const pre = Math.min(clip.in, 0.5);                 // 첫 프레임 직전 장면까지 받으려고 조금 앞에서부터
     const srcLen = clip.dur * sp + 1 + pre;
     const args = ['-hide_banner', '-nostats', '-loglevel', 'info', ...(EXPORT_HWDEC ? ['-hwaccel', 'auto'] : []), '-ss', (clip.in - pre).toFixed(4), '-t', srcLen.toFixed(4), '-copyts', '-start_at_zero', '-i', resolveMediaPath(media), '-an', '-sn', '-dn',
-      '-vf', `${region ? `crop=${region.w}:${region.h}:${region.x}:${region.y},` : ''}scale=${this.w}:${this.h}:flags=bicubic,format=rgba,showinfo=checksum=0`, '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'];
+      '-vf', `${region ? `crop=${region.w}:${region.h}:${region.x}:${region.y},` : ''}scale=${this.w}:${this.h}:flags=bicubic${matrix ? ':in_color_matrix=' + matrix : ''},format=rgba,showinfo=checksum=0`, '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'];
     this.p = spawn(FFMPEG, args, { windowsHide: true });
     this.pts = []; this.errBuf = ''; this.cur = null; this.next = null;
     // 한 프레임(fsize)씩 통째로 꺼냄 — 작은 조각을 매번 이어 붙이던 방식이 내보내기 시간의 40%를 먹었음
@@ -5480,6 +5522,8 @@ async function exportVideo(out, opt, setP) {
   // 2) 화면 그리기 → ffmpeg 로 바로 인코딩
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const ctx = cv.getContext('2d', { willReadFrequently: true });
+  const trueColor = usesAdj(project.clips), matrix = {};
+  if (trueColor) for (const c of R.leafClips(project)) { const m = c.type === 'video' && mediaById(c.mediaId); if (m && matrix[m.id] == null && fs.existsSync(resolveMediaPath(m))) matrix[m.id] = await guessMatrix(resolveMediaPath(m)); }
   const useHw = opt.encoder === 'auto' ? (await hwEncoder()) : (opt.encoder === 'cpu' ? null : opt.encoder);
   const vcodec = useHw === 'h264_nvenc' ? ['-c:v', 'h264_nvenc', '-preset', 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', String(opt.crf + 1), '-b:v', '0', '-spatial-aq', '1']
     : useHw === 'h264_qsv' ? ['-c:v', 'h264_qsv', '-preset', 'medium', '-global_quality', String(opt.crf + 2)]
@@ -5488,7 +5532,7 @@ async function exportVideo(out, opt, setP) {
     : ['-c:v', 'libx264', '-preset', 'medium', '-crf', String(opt.crf)];
   if (process.env.SHORTS_TEST) console.log('ENCODER ' + (useHw || 'libx264'));
   const enc = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', RATE, '-i', 'pipe:0', '-i', audioFile,
-    ...vcodec, '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-r', RATE,
+    ...(trueColor ? ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709'] : []), ...vcodec, '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-r', RATE,
     '-c:a', 'aac', '-b:a', '384k', '-ar', '48000', '-ac', '2', '-shortest', '-movflags', '+faststart', out], { windowsHide: true });
   procs.add(enc);
   let encErr = ''; enc.stderr.on('data', d => encErr += d);
@@ -5512,12 +5556,12 @@ async function exportVideo(out, opt, setP) {
         if (t >= c.start - (c._pre || 0) - 1e-3 && t < clipEnd(c) + (c._post || 0) - 1e-3) {   // 겹치는 전환 동안은 앞 컷의 마지막·뒤 컷의 첫 장면을 잡아 둠
           let d = decoders.get(c.id);
           const m = mediaById(c.mediaId);
-          if (!d && m && m.w && fs.existsSync(resolveMediaPath(m))) { d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height), opt.scale); decoders.set(c.id, d); procs.add(d.p); }
+          if (!d && m && m.w && fs.existsSync(resolveMediaPath(m))) { d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height), opt.scale, matrix[m.id]); decoders.set(c.id, d); procs.add(d.p); }
           if (d) sources.set(c.id, await Promise.race([d.frameAt(c._post && t >= clipEnd(c) - 1e-3 ? c.dur - frame() : t - c.start), cancelP.then(() => null)]));
         } else if (decoders.has(c.id) && t >= clipEnd(c) + (c._post || 0) - 1e-3) { decoders.get(c.id).kill(); decoders.delete(c.id); }
         else if (!decoders.has(c.id) && c.start > t && c.start - t < PREFETCH_SEC) {   // 곧 시작할 컷은 미리 열어 앞부분을 읽어 둠
           const m = mediaById(c.mediaId);
-          if (m && m.w && fs.existsSync(resolveMediaPath(m))) { const d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height), opt.scale); decoders.set(c.id, d); procs.add(d.p); }
+          if (m && m.w && fs.existsSync(resolveMediaPath(m))) { const d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height), opt.scale, matrix[m.id]); decoders.set(c.id, d); procs.add(d.p); }
         }
       }
       let q1 = pnow(); prof.decode += q1 - q0;

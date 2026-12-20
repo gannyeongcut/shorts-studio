@@ -222,7 +222,13 @@ const TEXT_ANIMS = {};
 function registerTextAnim(key, spec) { TEXT_ANIMS[key] = spec; }
 const ANIM_DEF = { inDur: 0.8, outDur: 0.5, cursor: '_', blink: true };
 // 걸리는 시간(초): 클립에 정한 값 → 그 애니메이션의 처음 길이(spec.inDur·outDur) → 공통 값
-const animLen = (a, side) => { const k = side + 'Dur', s = TEXT_ANIMS[a[side]]; return +(a[k] != null ? a[k] : s && s[k] != null ? s[k] : ANIM_DEF[k]); };
+//   60초 이상이면 「끝까지」: dur 를 주면 클립 길이에서 반대쪽(인·아웃) 길이를 뺀 만큼
+const ANIM_FULL = 60;
+const animLen = (a, side, dur) => {
+  const k = side + 'Dur', s = TEXT_ANIMS[a[side]], v = +(a[k] != null ? a[k] : s && s[k] != null ? s[k] : ANIM_DEF[k]), o = side === 'in' ? 'out' : 'in';
+  if (dur == null || v < ANIM_FULL) return v;
+  const other = TEXT_ANIMS[a[o]] ? animLen(a, o) : 0; return Math.max(0.05, dur - (other < ANIM_FULL ? other : dur / 2));
+};
 const charEnds = (chars) => { const r = []; chars.forEach((c, i) => { if (!/\s/.test(c)) r.push(i + 1); }); return r.length ? r : [chars.length]; };
 const wordEnds = (chars) => { const r = []; chars.forEach((c, i) => { if (!/\s/.test(c) && (i === chars.length - 1 || /\s/.test(chars[i + 1]))) r.push(i + 1); }); return r.length ? r : [chars.length]; };
 const charP = (k, n, i, w) => Math.max(0, Math.min(1, (k * (n - 1 + w) - i) / w));   // 글자마다 차례로 0→1 (w = 한 글자가 걸리는 폭, 글자 수 단위)
@@ -244,7 +250,7 @@ function textAnimAt(clip, lt) {
   const I = a.in && TEXT_ANIMS[a.in], O = a.out && TEXT_ANIMS[a.out];
   if (!I && !O) return null;
   const dur = clip.dur || 0;
-  let inD = I ? Math.max(0.05, animLen(a, 'in')) : 0, outD = O ? Math.max(0.05, animLen(a, 'out')) : 0;
+  let inD = I ? Math.max(0.05, animLen(a, 'in', dur)) : 0, outD = O ? Math.max(0.05, animLen(a, 'out', dur)) : 0;
   if (inD + outD > dur && dur > 0) { const r = dur / (inD + outD); inD *= r; outD *= r; }
   const base = { cursor: a.cursor == null ? ANIM_DEF.cursor : String(a.cursor), blink: a.blink !== false, lt };
   if (O && lt >= dur - outD) return { ...base, spec: O, dir: 'out', k: clamp01((lt - (dur - outD)) / outD) };
@@ -282,7 +288,7 @@ function drawText(ctx, clip, tf, W, H, lt) {
       const rect = { x: x0, y: y0, w: Math.min(cw, Math.ceil(px + hw)) - x0, h: Math.min(chh, Math.ceil(py + hh)) - y0, fontPx: fontPxOf(clip, W) * tf.scale * sc };
       const frame = Math.floor(lt * 30);
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-      try { an.spec.raster(ctx, cv, amt, { rect, dir: an.dir, k: an.k, frame, rnd: seeded((strHash(String(clip.id || '')) ^ (frame * 2654435761)) >>> 0), clip }); }
+      try { an.spec.raster(ctx, cv, amt, { rect, dir: an.dir, k: an.k, lt, frame, rnd: seeded((strHash(String(clip.id || '')) ^ (frame * 2654435761)) >>> 0), clip }); }
       catch (e) { console.warn('글자 애니메이션 그리기 실패', clip.anim, e); ctx.drawImage(cv, 0, 0); }
       ctx.restore();
       toneCanvases.push(cv);
@@ -1171,4 +1177,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: clip.boxW ? Math.max(mw, w) : w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { SHAPES, SHAPE_DEF, shapeSize, shapeCanvas, ADJ, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, animLen, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { SHAPES, SHAPE_DEF, shapeSize, shapeCanvas, ADJ, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, ANIM_FULL, animLen, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

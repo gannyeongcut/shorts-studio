@@ -2,11 +2,13 @@
 // 기본 재생기는 컷마다 <video> 를 열고 currentTime 으로 옮겨서, 짧은 컷이 많으면 같은 원본을 동시에 여러 번 풀며 멈췄음.
 // 여기서는 mediabunny(파일 뜯기 + WebCodecs 하드웨어 풀기, MPL-2.0, src/lib)로 컷마다 「칸」 하나를 만들고,
 // 칸은 재생 중이면 앞으로 나올 장면을 몇 장 미리 풀어 두고(queue), 멈춰 있으면 그 시각 장면 한 장만 꺼냄.
-// 줄(트랙)마다 지금 컷 + 다음 컷 2개까지만 칸을 둠. 소리는 기본 재생기가 그대로 맡음(영상 파일도 <audio> 로만 엶).
+// 줄(트랙)마다 지금 컷 + 다음 컷 2개까지만 칸을 둠. 소리는 src/vaudio.js(준비 전인 컷만 기본 재생기가 <audio> 로 대신).
 // 못 여는 파일은 failed 로 표시 → 그 컷만 기본 재생기가 맡음.
-// 끌기(2026-12-20 사용자 「응 만들어」, OpenReel 의 링 버퍼 생각): ① 풀린 장면을 작게(긴 변 640) 원본별로 모아 둠(최근 CACHE_N 장) —
-// 재생선을 끌면 모아 둔 장면을 바로 보여 주고 ② 큰 장면은 뒤이어 풂. 앞으로 끌 때는 풀던 자리에서 이어서 풀고(키프레임부터 다시 안 풂),
-// 뒤로 가거나 멀리 뛸 때만 그 자리에서 새로 풂.
+// 끌기(2026-12-20 사용자, OpenReel 링 버퍼 + FreeCut 끌기 저장소 생각): 풀린 장면을 원본 화질 그대로 원본별로 모아 둠
+// (한도 = 컴퓨터 메모리의 6.25%, 256MB~2GB — 32GB 컴퓨터면 2GB ≈ 1080p 240장 ≈ 10초). 처음엔 640px 로 줄였는데, 9:16 꽉 채우기면
+// 원본 1px 이 미리보기에서 1.19px 로 커져서 줄인 장면은 흐렸음(2026-12-20 사용자 「우리 것만 열화할 이유 있나?」).
+// 재생선을 끌면 모아 둔 장면을 바로 보여 줌(그대로 최종 화질). 없으면 앞으로 끌 때는 풀던 자리에서 이어서 풀고 끄는 쪽으로 몇 장 더 풀어 둠,
+// 뒤로 끌 때는 1초 앞에서부터 풀어 그 사이를 다 모아 둠(다음 뒤로 끌기는 바로 나옴). 멀리 뛸 때만 그 자리에서 새로 풂.
 'use strict';
 const MB = require('./lib/mediabunny.cjs');
 
@@ -16,8 +18,9 @@ const MAXQ = 5;          // 칸마다 미리 풀어 둘 장면 수 (1080p 한 �
 const AHEAD = 2.5;       // 몇 초 앞 컷부터 칸을 만들어 둘지
 const NEXT_PER_TRACK = 2;  // 줄마다 미리 준비할 다음 컷 수
 const BEHIND = 0.5;      // 재생 중 풀기가 이만큼(초) 뒤처지면 지금 자리로 건너뜀
-const CACHE_N = 180;     // 끌기용으로 모아 둘 작은 장면 수 (640×360 한 장 ≈ 0.9MB → 약 160MB)
-const CACHE_W = 640;     // 모아 둘 장면 긴 변
+const CACHE_BYTES = Math.max(256e6, Math.min(2e9, require('os').totalmem() * 0.0625));   // 끌기용 장면 모음 한도
+const AHEAD_N = 4;       // 앞으로 끌 때 더 풀어 둘 장면 수 (FreeCut 은 끄는 쪽 3장)
+const BACK_FILL = 1.0;   // 뒤로 끌다 모아 둔 게 없으면 이만큼(초) 앞에서부터 풀어 모아 둠
 const SCRUB_JUMP = 1.5;  // 멈춰서 앞으로 이만큼(초) 안이면 풀던 자리에서 이어서 풂
 
 function createVPlayer(dep) {
@@ -28,24 +31,31 @@ function createVPlayer(dep) {
   const stat = { opened: 0, restarts: 0, stills: 0, failed: 0, hits: 0, cached: 0 };
   // ── 끌기용 장면 모음 (원본마다 시각 순 정렬, 전체에서 오래 넣은 것부터 버림) ──
   const ring = [];             // 넣은 순서 [{ f, e }]
+  let ringBytes = 0;
+  const inUse = (cv) => { for (const s of slots.values()) if (s.img === cv) return true; for (const v of lastShown.values()) if (v.img === cv) return true; return false; };
   function findC(f, t) {        // t 를 덮는 장면 (ts ≤ t < ts+dur)
     const a = f.cache; let lo = 0, hi = a.length - 1, k = -1;
     while (lo <= hi) { const m = (lo + hi) >> 1; if (a[m].ts <= t + 1e-4) { k = m; lo = m + 1; } else hi = m - 1; }
     if (k < 0) return null;
-    const e = a[k]; return t < e.ts + Math.max(e.dur, 0.001) + 1e-4 ? e : null;
+    // 장면 끝 = 길이가 있으면 그만큼, 없으면(mkv 는 0 으로 옴) 바로 다음 장면 시각(0.1초 안일 때), 그것도 없으면 0.045초
+    const e = a[k], nx = a[k + 1];
+    const end = e.dur > 0 ? e.ts + e.dur : (nx && nx.ts - e.ts < 0.1 ? nx.ts : e.ts + 0.045);
+    return t < end - 1e-6 ? e : null;
   }
   function addC(f, it) {
     if (!f.cache || findC(f, it.ts)) return;
     let cv = null;
-    if (ring.length >= CACHE_N) {
-      const old = ring.shift(); const a = old.f.cache, i = a ? a.indexOf(old.e) : -1; if (i >= 0) a.splice(i, 1); cv = old.e.cv;
+    const need = it.w * it.h * 4;
+    while (ring.length && ringBytes + need > CACHE_BYTES) {   // 한도를 넘으면 오래 넣은 것부터 버림 (지금 화면에 보이는 그림판은 다시 안 씀)
+      const old = ring.shift(); const a = old.f.cache, i = a ? a.indexOf(old.e) : -1; if (i >= 0) a.splice(i, 1);
+      ringBytes -= old.e.cv.width * old.e.cv.height * 4; if (!cv && !inUse(old.e.cv)) cv = old.e.cv;
     }
-    const k = Math.min(1, CACHE_W / Math.max(it.w, it.h)), cw = Math.max(1, Math.round(it.w * k)), ch = Math.max(1, Math.round(it.h * k));
+    const cw = it.w, ch = it.h;
     if (!cv || cv.width !== cw || cv.height !== ch) { cv = document.createElement('canvas'); cv.width = cw; cv.height = ch; }
     try { cv.getContext('2d', { alpha: false }).drawImage(it.cv, 0, 0, cw, ch); } catch { return; }
     const e = { cv, ts: it.ts, dur: it.dur, w: it.w, h: it.h, cached: true };
     const a = f.cache; let i = a.length; while (i > 0 && a[i - 1].ts > e.ts) i--; a.splice(i, 0, e);
-    ring.push({ f, e }); stat.cached++;
+    ring.push({ f, e }); ringBytes += cw * ch * 4; stat.cached++;
   }
 
   function file(p) {
@@ -121,33 +131,48 @@ function createVPlayer(dep) {
     if (s.cur && s.cur !== s.shown) give(s, s.cur); s.cur = null;
     if (it) { try { await it.return(); } catch { } }
   }
-  // 멈춤: 그 시각 장면. 모아 둔 작은 장면이 있으면 먼저 바로 보여 주고, 큰 장면은 이어서 풂
+  // 멈춤: 그 시각 장면. 모아 둔 장면이 있으면 바로 보여 주고(원본 화질), 없으면 풂
   async function still(s, t) {
+    if (s.stillWant != null && Math.abs(t - s.stillWant) > 1e-6) s.dir = t > s.stillWant ? 1 : -1;
     s.stillWant = t;
     const hit = s.f.ok && findC(s.f, t);
-    if (hit && (!s.shown || s.shown.ts !== hit.ts)) { show(s, hit); stat.hits++; dep.requestDraw(); }
+    if (hit) { if (s.shown !== hit) { show(s, hit); stat.hits++; dep.requestDraw(); } s.shownFor = t; }
     if (s.stillBusy) return;
     s.stillBusy = true;
     try {
       await s.f.ready;
-      while (!s.dead && s.f.ok && s.stillWant != null && s.shownFor !== s.stillWant && s.mode !== 'play') {
-        const want = s.stillWant; stat.stills++;
-        // 뒤로 갔거나 멀리 뛰었으면 그 자리에서 새로 풂, 아니면 풀던 자리에서 이어서
-        const ref = s.cur || s.peek;
-        if (!s.sit || !ref || (s.cur && want < s.cur.ts - 1e-4) || want - ref.ts > SCRUB_JUMP) {
-          await closeSit(s); s.sit = sinkOf(s).samples(Math.max(0, want));
+      for (;;) {
+        while (!s.dead && s.f.ok && s.stillWant != null && s.shownFor !== s.stillWant && s.mode !== 'play') {
+          const want = s.stillWant; stat.stills++;
+          const h = findC(s.f, want);
+          if (h) { if (s.shown !== h) { show(s, h); stat.hits++; dep.requestDraw(); } s.shownFor = want; continue; }
+          // 뒤로 갔거나 멀리 뛰었으면 새로 풂(뒤로 끄는 중이면 1초 앞에서부터), 아니면 풀던 자리에서 이어서
+          const ref = s.cur || s.peek;
+          if (!s.sit || !ref || (s.cur && want < s.cur.ts - 1e-4) || want - ref.ts > SCRUB_JUMP) {
+            await closeSit(s); s.sit = sinkOf(s).samples(Math.max(0, s.dir < 0 ? want - BACK_FILL : want));
+          }
+          while (!s.dead && s.mode !== 'play') {
+            if (s.cur && s.cur.ts + Math.max(s.cur.dur, 0.001) > s.stillWant + 1e-4 && s.cur.ts <= s.stillWant + 1e-4) break;   // 이미 그 장면
+            let it = s.peek; s.peek = null;
+            if (!it) { const r = await s.sit.next(); if (s.dead || s.mode === 'play') { r.value && closeS(r.value); break; } if (r.done) break; it = grab(s, r.value); addC(s.f, it); }
+            if (it.ts <= s.stillWant + 1e-4) { if (s.cur && s.cur !== s.shown) give(s, s.cur); s.cur = it; }
+            else { s.peek = it; break; }
+            if (s.stillWant < s.cur.ts - 1e-4 || s.stillWant - s.cur.ts > SCRUB_JUMP) break;   // 끄는 사이 뒤로 갔거나 멀리 뜀 → 바깥에서 새로
+          }
+          if (s.dead || s.mode === 'play') break;
+          if (s.cur && s.cur.ts <= want + 1e-4 && !findC(s.f, s.stillWant)) { show(s, s.cur); dep.requestDraw(); }
+          else { const h2 = findC(s.f, want); if (h2 && s.shown !== h2) { show(s, h2); dep.requestDraw(); } }
+          if (s.stillWant === want) s.shownFor = want;
         }
-        while (!s.dead && s.mode !== 'play') {
-          if (s.cur && s.cur.ts + Math.max(s.cur.dur, 0.001) > s.stillWant + 1e-4 && s.cur.ts <= s.stillWant + 1e-4) break;   // 이미 그 장면
+        // 앞으로 끄는 중이면 끄는 쪽으로 몇 장 더 풀어 모아 둠 (새 요청이 오면 바로 그만)
+        if (s.dead || s.mode === 'play' || s.dir <= 0 || !s.sit || !s.f.ok) break;
+        let n = 0;
+        while (n < AHEAD_N && s.shownFor === s.stillWant && !s.dead && s.mode !== 'play') {
           let it = s.peek; s.peek = null;
           if (!it) { const r = await s.sit.next(); if (s.dead || s.mode === 'play') { r.value && closeS(r.value); break; } if (r.done) break; it = grab(s, r.value); addC(s.f, it); }
-          if (it.ts <= s.stillWant + 1e-4) { if (s.cur && s.cur !== s.shown) give(s, s.cur); s.cur = it; }
-          else { s.peek = it; break; }
-          if (s.stillWant < s.cur.ts - 1e-4 || s.stillWant - s.cur.ts > SCRUB_JUMP) break;   // 끄는 사이 뒤로 갔거나 멀리 뜀 → 바깥에서 새로
+          if (s.cur && s.cur !== s.shown) give(s, s.cur); s.cur = it; n++;
         }
-        if (s.dead || s.mode === 'play') break;
-        if (s.cur && s.cur.ts <= want + 1e-4) { show(s, s.cur); dep.requestDraw(); }
-        if (s.stillWant === want) s.shownFor = want;
+        if (s.shownFor === s.stillWant || s.dead || s.mode === 'play') break;   // 그새 새 요청이 왔으면 한 번 더
       }
     } catch (e) { if (!s.f.disposed) console.warn('[새 재생기] 장면 꺼내기 오류', e); }
     s.stillBusy = false;
@@ -220,7 +245,7 @@ function createVPlayer(dep) {
   function busy(clip) { const s = slots.get(clip.id); return !s || s.stillBusy || (!s.img); }
   function resetAll() {
     for (const s of [...slots.values()]) kill(s, false);
-    lastShown.clear(); ring.length = 0;
+    lastShown.clear(); ring.length = 0; ringBytes = 0;
     for (const f of files.values()) { f.disposed = true; try { f.input && f.input.dispose && f.input.dispose(); } catch { } }
     files.clear();
   }

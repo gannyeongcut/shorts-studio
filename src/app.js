@@ -1518,10 +1518,16 @@ const sctx = stage.getContext('2d');
 let needDraw = true;
 function requestDraw() { needDraw = true; }
 
-// 새 재생기(시험): 설정 「새 재생기」를 켜면 영상 장면은 vplayer 가 풀고, 소리는 아래 player 가 그대로 맡음
+// 새 재생기(시험): 설정 「새 재생기」를 켜면 영상 장면은 vplayer, 소리는 vaudio 가 맡음 (소리가 준비 전인 컷만 아래 player 가 <audio> 로 대신)
 const newPlayerOn = () => localStorage.getItem('newPlayer') === '1';
+const vpPathMemo = new Map();
 const VP = require('./vplayer.js').createVPlayer({
-  pathOf: (c) => { const m = mediaById(c.mediaId); return m && m.type === 'video' ? (readyVideoProxy(m) || resolveMediaPath(m)) : null; },
+  pathOf: (c) => {   // 매 화면 컷마다 불려서 2초 기억 — readyVideoProxy 는 사본이 없으면 매번 디스크를 봄 (잘게 자른 프로젝트에서 화면 갱신이 초당 9번까지 떨어졌음)
+    const m = mediaById(c.mediaId); if (!m || m.type !== 'video') return null;
+    const now = performance.now(), k = m.id + '|' + m.path, hit = vpPathMemo.get(k);
+    if (hit && now - hit.t < 2000) return hit.p;
+    const p = readyVideoProxy(m) || resolveMediaPath(m); vpPathMemo.set(k, { p, t: now }); return p;
+  },
   srcTime: (c, t) => {   // 기본 재생기 sync 와 같은 식 — 겹치는 전환이 끝날 때까지 마지막 장면, 컷 끝 너머(잘라 낸 장면)는 안 보임
     const lt0 = c._post && t >= clipEnd(c) - 1e-3 ? Math.max(0, c.dur - frame()) : t - c.start;
     return Math.min(c.in + lt0 * (c.speed || 1), c.in + c.dur * (c.speed || 1) - 0.02);
@@ -1529,6 +1535,35 @@ const VP = require('./vplayer.js').createVPlayer({
   requestDraw: () => requestDraw()
 });
 const vpHandles = (c) => newPlayerOn() && VP.handles(c);
+// 새 재생기의 소리: 컷마다 ffmpeg(atempo, 내보내기와 같은 식)로 미리 풀어 Web Audio 로 예약 재생. 시계도 소리 시계 (src/vaudio.js)
+const clipSilent = (c) => c.muted || c.noAudio || c._muted || (trackById(c.track) || {}).muted;
+const vaSrc = (c) => {   // 새 재생기가 소리를 맡을 컷이면 원본 경로 (화면을 기본 재생기가 맡는 영상 컷은 소리도 거기서)
+  if (c.type !== 'audio' && !(c.type === 'video' && vpHandles(c))) return null;
+  if (clipSilent(c)) return null;
+  const m = mediaById(c.mediaId); if (!m || !m.hasAudio) return null;
+  return resolveMediaPath(m);
+};
+const vaStartMemo = new Map();
+const VA = require('./vaudio.js').createVAudio({
+  ctx: () => player.ctx(), ffmpeg: () => FFMPEG, spawn,
+  startOf: (p) => {   // 파일 시작 시각 (ffmpeg 「start:」) — 한 번만 재고 기억
+    if (!vaStartMemo.has(p)) vaStartMemo.set(p, run(['-hide_banner', '-i', p]).then(r => { const m = r.stderr.match(/start: (-?[\d.]+)/); return m ? +m[1] : 0; }));
+    return vaStartMemo.get(p);
+  },
+  srcOf: vaSrc,
+  gainOf: (c, t) => {   // 기본 재생기 sync 와 같은 식
+    const tr = trackById(c.track) || {};
+    let g = clipSilent(c) ? 0 : R.volumeAt(c, t) * (tr.volume ?? 1);
+    const lt = t - c.start;
+    if (c.fadeIn && lt < c.fadeIn) g *= Math.max(0, lt / c.fadeIn);
+    if (c.fadeOut && c.dur - lt < c.fadeOut) g *= Math.max(0, (c.dur - lt) / c.fadeOut);
+    return g;
+  },
+  requestDraw: () => requestDraw()
+});
+// 소리 장치를 미리 깨워 둠 — 처음 AudioContext 를 만들 때 50~160ms 멈칫하는 걸 재생 전에 치름 (OpenReel 의 warm-up 생각)
+setTimeout(() => { if (newPlayerOn()) try { player.ctx(); } catch { } }, 500);
+const vaTakes = (c) => newPlayerOn() && (c.type === 'audio' || vpHandles(c)) && (!vaSrc(c) || VA.ready(c, player.rate));   // 기본 재생기가 이 컷을 안 열어도 됨
 const player = {
   playing: false, t0: 0, time0: 0, rate: 1, els: new Map(), actx: null,
   ctx() { if (!this.actx) this.actx = new AudioContext(); return this.actx; },
@@ -1590,11 +1625,12 @@ const player = {
     if (time >= R.projectDuration(project) - frame() * 1.5) time = 0;   // 끝(마지막 칸)에서 누르면 처음부터
     this.ctx().resume();
     this.playing = true; this.t0 = performance.now(); this.time0 = time;
+    if (newPlayerOn()) VA.play(time, this.rate);
     this.follow = true; autoSL = tlScroll.scrollLeft;   // 재생을 누를 때마다 화면 따라가기 다시 켬
     $('#btnPlay').innerHTML = icon('pause');
   },
   pause() {
-    this.playing = false;
+    this.playing = false; VA.stop();
     for (const e of this.els.values()) { e.el.pause(); if (e.aud) e.aud.el.pause(); }
     $('#btnPlay').innerHTML = icon('play');
     requestDraw(); refreshTransPane();
@@ -1608,7 +1644,7 @@ const player = {
     const left = R.projectDuration(project) - time, wrapTo = left < 2.5 ? 2.5 - left : -1;
     for (const c of R.leafClips(project)) {
       if (c.type !== 'video' && c.type !== 'audio') continue;
-      if (vpHandles(c) && (c.muted || c.noAudio || (trackById(c.track) || {}).muted)) continue;   // 새 재생기가 화면을 맡고 소리도 꺼져 있으면 열 것 없음
+      if (vaTakes(c)) continue;   // 새 재생기가 화면·소리를 다 맡음 (소리가 아직 준비 전이면 그 컷만 여기서 <audio> 로 대신 틂)
       const near = time >= c.start - 2.5 && time < clipEnd(c) + Math.max(0.5, c._post || 0);   // 2.5초 앞부터 미리 열어 둠
       const wrap = !near && c.start <= wrapTo;
       if (!near && !wrap) continue;
@@ -1646,7 +1682,11 @@ const player = {
       }
     }
     for (const id of [...this.els.keys()]) if (!keep.has(id)) this.park(id);
-    if (newPlayerOn()) VP.sync(R.leafClips(project), T(), this.playing, force);
+    if (newPlayerOn()) {
+      const leaf = R.leafClips(project);
+      VP.sync(leaf, T(), this.playing, force);
+      VA.prepare(leaf, time, this.rate); VA.sync(leaf, this.playing);
+    }
   }
 };
 
@@ -1694,13 +1734,16 @@ function clipBox(c, tf) {
   return { cx, cy, w: mw * s, h: mh * s };
 }
 
-let lastUiTime = -1;
+let lastUiTime = -1, lastPlayFi = -1;
 function loop() {
   if (player.playing) {
-    time = player.time0 + (performance.now() - player.t0) / 1000 * player.rate;
+    time = newPlayerOn() && VA.on ? VA.now() : player.time0 + (performance.now() - player.t0) / 1000 * player.rate;   // 새 재생기는 소리 시계
     const end = R.projectDuration(project);
     if (time >= end) { time = Math.max(0, Math.round(end * fps()) / fps() - frame()); player.pause(); }   // 끝나면 처음으로 안 돌아가고 마지막 프레임에서 멈춤
-    needDraw = true;
+    // 새 재생기: 프로젝트 화면 번호가 바뀔 때만 그림 — 모니터 주사율(70~144번/초)로 1080p 장면을 다 그리면 그래픽카드가 꽉 차서
+    // 영상 풀기가 밀렸음(잘게 자른 프로젝트 25초에 화면 멈춤 0 → 16번). 30fps 프로젝트는 초당 30번이면 똑같이 보임
+    const fi = Math.floor(time * fps() + 1e-6);
+    if (!newPlayerOn() || fi !== lastPlayFi || !player.playing) { needDraw = true; lastPlayFi = fi; }
   }
   if (needDraw) {
     needDraw = false;
@@ -1713,7 +1756,7 @@ function loop() {
 }
 function seek(t) {
   time = clamp(t, 0, Math.max(R.projectDuration(project), 0));
-  if (player.playing) { player.t0 = performance.now(); player.time0 = time; for (const e of player.els.values()) { e.el.pause(); if (e.aud) e.aud.el.pause(); } }
+  if (player.playing) { player.t0 = performance.now(); player.time0 = time; for (const e of player.els.values()) { e.el.pause(); if (e.aud) e.aud.el.pause(); } if (newPlayerOn()) VA.play(time, player.rate); }
   player.sync(true);
   requestDraw(); updatePlayheadUI(); refreshInspectorKf();
 }
@@ -6520,6 +6563,7 @@ $('#btnPlay').onclick = () => player.toggle();
 function setPlayRate(r) {
   if (player.playing) { player.t0 = performance.now(); player.time0 = time; }
   player.rate = r;
+  if (player.playing && newPlayerOn()) VA.play(time, r);
   const b = $('#btnRate'); b.textContent = (r === 1 ? '1' : String(r)) + '×'; b.classList.toggle('on', r !== 1);
   player.sync(true);
 }
@@ -6888,7 +6932,7 @@ function showSettings() {
   wireKeymapSection(m);
   m.querySelectorAll('[data-set]').forEach(r => { paintRange(r); r.oninput = () => { localStorage.setItem('set.' + r.dataset.set, r.value); m.querySelector(`[data-v="${r.dataset.set}"]`).textContent = r.value + SETTINGS_DEF[r.dataset.set].unit; paintRange(r); }; });
   m.querySelectorAll('[data-def]').forEach(b => b.onclick = () => { const k = b.dataset.def, r = m.querySelector(`[data-set="${k}"]`); r.value = SETTINGS_DEF[k].def; r.oninput(); });
-  m.querySelectorAll('[data-tog]').forEach(cb => cb.onchange = () => { localStorage.setItem(cb.dataset.tog, cb.checked ? '1' : '0'); if (cb.dataset.tog === 'linkage') updateLinkBtn(); if (cb.dataset.tog === 'newPlayer') { player.resetAll(); player.sync(true); requestDraw(); } if (!homeOpen) renderInspector(); });
+  m.querySelectorAll('[data-tog]').forEach(cb => cb.onchange = () => { localStorage.setItem(cb.dataset.tog, cb.checked ? '1' : '0'); if (cb.dataset.tog === 'linkage') updateLinkBtn(); if (cb.dataset.tog === 'newPlayer') { player.pause(); VA.clear(); player.resetAll(); player.sync(true); requestDraw(); } if (!homeOpen) renderInspector(); });
   m.querySelector('.c').onclick = () => m.remove();
   m.addEventListener('mousedown', (e) => { if (e.target === m) m.remove(); });
 }

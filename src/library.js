@@ -81,7 +81,7 @@ function renderLib(kind) {
   $('#libEmpty-' + kind).classList.toggle('hidden', loadLib()[kind].length > 0);
   for (const it of items) {
     const row = document.createElement('div'); row.className = 'lib-row'; row.draggable = true;
-    row.title = '끌어서 타임라인에 놓기 · ▶ 미리 듣기 · 이름 두 번 누르면 바꾸기';
+    row.title = '끌어서 타임라인에 놓기 · ▶ 미리 듣기 · 이름 더블클릭(또는 우클릭)으로 이름 바꾸기 — 파일 이름은 그대로';
     row.innerHTML = `<button class="lib-play" title="미리 듣기">${icon('play')}</button><span class="lib-name">${escapeHtml(it.name)}</span><span class="lib-dur">${fmt(it.dur || 0, false)}</span><span class="lib-db" title="이 소리 음량(−30~+30dB) — 미리 듣기와 타임라인에 넣을 때. 휠 = 1dB(Shift 0.1dB) · 두 번 누르면 0dB"><input class="lib-ivol" draggable="false" value="${fmtDb(volToDb(libItemVol(it)))}"><span>dB</span></span><button class="lib-add" title="재생 위치에 넣기">＋</button><button class="lib-fav${it.fav ? ' on' : ''}" title="${it.fav ? '즐겨찾기 빼기' : '즐겨찾기 추가'}"><svg viewBox="0 0 24 24"><path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3L2.9 9.5l6.3-.9z"/></svg></button>`;
     { const iv = row.querySelector('.lib-ivol');
       const setDb = (d, save) => {
@@ -99,10 +99,15 @@ function renderLib(kind) {
       iv.ondblclick = () => setDb(0, true);
       row.querySelector('.lib-add').onclick = (e) => { e.stopPropagation(); libToTimeline(kind, it, null, typeof time === 'number' ? time : undefined); }; }
     row.querySelector('.lib-play').onclick = (e) => { e.stopPropagation(); toggleLibPreview(kind, it, row); };
-    row.querySelector('.lib-name').ondblclick = async () => { const n = await prompt2('이름 바꾸기', it.name); if (!n) return; const d = loadLib(); const x = d[kind].find(y => y.file === it.file); if (x) { x.name = n; saveLib(d); renderLib(kind); } };
+    // 이름 바꾸기: 보관함에 보이는 이름만 바뀌고 실제 파일 이름은 그대로 (2026-12-20 사용자)
+    const rename = async () => { const n = await prompt2('이름 바꾸기 (강냉컷 안에서만 — 파일 이름은 그대로)', it.name); if (!n || n === it.name) return; const d = loadLib(); const x = d[kind].find(y => y.file === it.file); if (x) { x.name = n; saveLib(d); renderLib(kind); } };
+    row.querySelector('.lib-name').addEventListener('click', (e) => { if (e.detail === 2) { e.stopPropagation(); rename(); } });   // 끌기 되는 줄이라 dblclick 대신 두 번째 클릭
     row.querySelector('.lib-fav').onclick = (e) => { e.stopPropagation(); const d = loadLib(), x = d[kind].find(y => y.file === it.file); if (!x) return; x.fav = !x.fav; if (!x.fav) delete x.fav; saveLib(d); renderLib(kind); };
-    row.addEventListener('contextmenu', async (e) => {   // 「빼기」 버튼 없앰 (2026-12-19 사용자) → 오른쪽 클릭으로 빼기
+    row.addEventListener('contextmenu', (e) => {   // 오른쪽 클릭: 이름 바꾸기 · 보관함에서 빼기
       e.preventDefault(); e.stopPropagation();
+      popMenu([['이름 바꾸기', '', true, rename], ['보관함에서 빼기…', '', true, remove]], e.clientX, e.clientY);
+    });
+    const remove = async () => {
       const r = await ipcRenderer.invoke('confirm', { type: 'question', buttons: ['빼기', '취소'], defaultId: 1, cancelId: 1, message: `「${it.name}」을(를) 보관함에서 뺄까요?`, detail: '이미 타임라인에 넣은 소리는 그대로 남아요.' });
       if (r !== 0) return;
       stopLibPreview();
@@ -111,7 +116,7 @@ function renderLib(kind) {
       const usedSomewhere = root && root.media.some(m => m.path === libPath(kind, it));
       if (!usedSomewhere) { try { await ipcRenderer.invoke('trash', libPath(kind, it)); } catch { } }
       renderLib(kind);
-    });
+    };
     // 끌어 놓기는 미디어 칸과 똑같이 (흐린 자리 표시·자석·맞는 줄 찾기) — 놓을 때 프로젝트 미디어로 가져옴 (2026-12-19 사용자)
     row.addEventListener('dragstart', (e) => {
       e.dataTransfer.setData('text/media', 'lib:' + kind + ':' + it.file); e.dataTransfer.effectAllowed = 'copy';

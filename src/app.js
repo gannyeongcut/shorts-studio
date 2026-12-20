@@ -2029,7 +2029,8 @@ function dragEffectRange(h, e) {
       if (h.ed.l) x0 = clamp(x0 + dx, 0, x1 - MIN); if (h.ed.r) x1 = clamp(x1 + dx, x0 + MIN, W);
       if (h.ed.t) y0 = clamp(y0 + dy, 0, y1 - MIN); if (h.ed.b) y1 = clamp(y1 + dy, y0 + MIN, H);
     }
-    c.range = { x: +(((x0 + x1) / 2 - W / 2) / (W / 2)).toFixed(4), y: +((H / 2 - (y0 + y1) / 2) / (H / 2)).toFixed(4), w: +((x1 - x0) / W).toFixed(4), h: +((y1 - y0) / H).toFixed(4) };
+    const nv = { x: +(((x0 + x1) / 2 - W / 2) / (W / 2)).toFixed(4), y: +((H / 2 - (y0 + y1) / 2) / (H / 2)).toFixed(4), w: +((x1 - x0) / W).toFixed(4), h: +((y1 - y0) / H).toFixed(4) };
+    if (!c.range || typeof c.range !== 'object') c.range = nv; else setRangeVal(c, nv);   // 칸 키프레임이 있으면 재생 위치 키프레임으로
     moved = true; requestDraw();
   };
   const up = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', up); if (moved) { commit(before); renderInspector(); } };
@@ -2172,7 +2173,8 @@ function setGroupBase(c, g, val) {   // 키프레임을 다 지웠을 때 남길
   if (g.startsWith('m:')) {
     const [, id, f] = g.split(':'), m = maskById(c, id); if (!m) return;
     if (f === 'pos') Object.assign(m, { x: val.x, y: val.y }); else if (f === 'size') Object.assign(m, { w: val.w, h: val.h }); else m[f] = val.v;
-  } else if (g === 'pos') Object.assign(c, { x: val.x, y: val.y }); else c[BASE_OF[g]] = val.v;
+  } else if (g === 'range') c.range = { ...(c.range && typeof c.range === 'object' ? c.range : {}), x: val.x, y: val.y, w: val.w, h: val.h };
+  else if (g === 'pos') Object.assign(c, { x: val.x, y: val.y }); else c[BASE_OF[g]] = val.v;
 }
 function curGroupVal(c, g) {
   if (g.startsWith('m:')) {
@@ -2180,6 +2182,7 @@ function curGroupVal(c, g) {
     return f === 'pos' ? { x: v.x, y: v.y } : f === 'size' ? { w: v.w, h: v.h } : { v: v[f] };
   }
   if (g === 'volume') return { v: R.volumeAt(c, T()) };
+  if (g === 'range') return rangeNow(c);
   const tf = R.transformAt(c, T());
   return g === 'pos' ? { x: tf.x, y: tf.y } : { v: tf[BASE_OF[g]] };
 }
@@ -2230,6 +2233,17 @@ function setProp(c, props) {
   }
 }
 const setTf = setProp;
+// 효과 칸(직접 정한 칸) — 키프레임(kfs.range)이 있으면 재생 위치 값, 값 바꾸기는 그 자리 키프레임을 만들거나 고침
+function rangeNow(c) {
+  const r = c.range && typeof c.range === 'object' ? c.range : {}, base = { x: +r.x || 0, y: +r.y || 0, w: r.w == null ? 1 : +r.w, h: r.h == null ? 1 : +r.h };
+  const k = c.kfs && c.kfs.range; return k && k.length ? { ...base, ...R.kfInterp(k, T() - c.start, ['x', 'y', 'w', 'h']) } : base;
+}
+function setRangeVal(c, v) {
+  const list = kfList(c, 'range');
+  if (!list.length) { c.range = { ...(c.range && typeof c.range === 'object' ? c.range : {}), ...v }; return; }
+  const lt = T() - c.start, cur = { ...rangeNow(c), ...v }, k = atKey(list, lt);
+  if (k) Object.assign(k, cur); else { list.push({ t: lt, ...cur }); list.sort((a, b) => a.t - b.t); }
+}
 function toggleGroupKf(c, g, on) {
   const lt = T() - c.start;
   c.kfs = c.kfs || {};
@@ -3150,6 +3164,7 @@ function mergeClips() {
 function curValOf(c, g) {   // 키프레임 없는 값의 기본값 (합칠 때 채우기용)
   if (g.startsWith('m:')) { const [, id, f] = g.split(':'), m = { ...R.MASK_DEF, ...(maskById(c, id) || {}) }; return f === 'pos' ? { x: m.x, y: m.y } : f === 'size' ? { w: m.w, h: m.h } : { v: m[f] }; }
   if (g === 'pos') return { x: c.x || 0, y: c.y || 0 };
+  if (g === 'range') { const r = c.range && typeof c.range === 'object' ? c.range : {}; return { x: +r.x || 0, y: +r.y || 0, w: r.w == null ? 1 : +r.w, h: r.h == null ? 1 : +r.h }; }
   if (g === 'volume') return { v: c.volume == null ? 1 : c.volume };
   return { v: g === 'scale' ? (c.scale == null ? 1 : c.scale) : g === 'rot' ? (c.rot || 0) : (c.opacity == null ? 1 : c.opacity) };
 }
@@ -4214,10 +4229,12 @@ function effectRangeSec(c) {
   const o = (v, l) => `<option value="${v}" ${mode === v ? 'selected' : ''}>${l}</option>`;
   let body = `<div class="prow inline"><div class="pl">걸리는 곳</div><div class="pc"><select id="iRange">${o('main', '메인 영상 칸')}${o('full', '화면 전체')}${o('custom', '직접 정하기')}</select></div></div>`;
   if (mode === 'custom') {
+    const v0 = rangeNow(c);
     const sl = (k, l, mn, mx, v) => `<div class="prow"><div class="pl">${l}</div><div class="pc"><input type="range" data-rg="${k}" min="${mn}" max="${mx}" step="0.005" value="${v}"><span class="an-v" data-rgv="${k}">${Math.round(v * 100)}%</span></div></div>`;
-    body += sl('x', '가로 위치', -1, 1, +r.x || 0) + sl('y', '세로 위치', -1, 1, +r.y || 0) + sl('w', '폭', 0.05, 1, r.w == null ? 1 : +r.w) + sl('h', '높이', 0.05, 1, r.h == null ? 1 : +r.h);
+    body += `<div class="prow inline"><div class="pl">키프레임</div><div class="pc">${kfNav(c, 'range')}</div></div>`;
+    body += sl('x', '가로 위치', -1, 1, v0.x) + sl('y', '세로 위치', -1, 1, v0.y) + sl('w', '폭', 0.05, 1, v0.w) + sl('h', '높이', 0.05, 1, v0.h);
   }
-  body += `<div class="mini">${mode === 'main' ? '메인 영상 칸에만 걸려요. 템플릿(영상 창 틀)이 있으면 그 창 안으로만 — 템플릿 테두리·제목은 그대로예요.' : mode === 'full' ? '효과 줄보다 아래 줄 화면 전체에 걸려요.' : '정한 칸 안에만 걸려요.'} 미리보기 점선 칸을 끌면 옮겨지고, 가장자리·모서리를 끌면 크기가 바뀌어요(끌면 「직접 정하기」로).</div>`;
+  body += `<div class="mini">${mode === 'main' ? '메인 영상 칸에만 걸려요. 템플릿(영상 창 틀)이 있으면 그 창 안으로만 — 템플릿 테두리·제목은 그대로예요.' : mode === 'full' ? '효과 줄보다 아래 줄 화면 전체에 걸려요.' : '정한 칸 안에만 걸려요. ◇로 재생 위치에 칸 키프레임을 넣으면 칸이 시간에 따라 움직여요(손에 든 물건 따라가기).'} 미리보기 점선 칸을 끌면 옮겨지고, 가장자리·모서리를 끌면 크기가 바뀌어요(끌면 「직접 정하기」로).</div>`;
   return sec('efrange', '범위', body);
 }
 function bindEffectRange(c) {
@@ -4231,7 +4248,7 @@ function bindEffectRange(c) {
   };
   let before = null;
   insp.querySelectorAll('[data-rg]').forEach(inp => {
-    inp.oninput = () => { if (!before) before = snapshot(); c.range = { ...c.range, [inp.dataset.rg]: +inp.value }; insp.querySelector(`[data-rgv="${inp.dataset.rg}"]`).textContent = Math.round(inp.value * 100) + '%'; requestDraw(); };
+    inp.oninput = () => { if (!before) before = snapshot(); setRangeVal(c, { [inp.dataset.rg]: +inp.value }); insp.querySelector(`[data-rgv="${inp.dataset.rg}"]`).textContent = Math.round(inp.value * 100) + '%'; requestDraw(); };
     inp.onchange = () => { if (before) { commit(before); before = null; } };
   });
 }
@@ -6434,6 +6451,7 @@ function placeEffectClip(fx, center, dur, track) {
   dur = Math.max(1 / fps(), +(dur || E.dur));
   const start = Math.max(0, +((E.anchor === 'start' ? center : center - dur / 2)).toFixed(4));   // anchor 'start' = 그 시각에서 시작(컷 순간 효과), 아니면 가운데
   const c = { id: 'c' + uid(), type: 'effect', fx, start, dur, in: 0, speed: 1 };
+  if (E.range) c.range = clone(E.range);   // 모자이크·흐림 = 처음부터 가운데 작은 칸
   let tr = track || project.tracks.find(t => isEffectTrack(t) && !t.locked && !overlaps({}, t.id, start, dur));
   if (!tr) { tr = { id: 'tr' + uid(), name: '효과', effect: true }; project.tracks.splice(effectTrackAt(), 0, tr); }
   c.track = tr.id;
@@ -6462,7 +6480,7 @@ function renderEffects() {
   const tabBtn = document.querySelector('.tabs [data-tab="effect"]');
   if (tabBtn) tabBtn.classList.toggle('hidden', !hasEffects());   // 효과가 없는 컴퓨터에서는 「효과」 탭을 숨김
   const box = $('#effectList'); if (!box) return; box.innerHTML = '';
-  for (const [k, E] of Object.entries(R.EFFECTS)) {
+  for (const [k, E] of Object.entries(R.EFFECTS).sort((a, b) => !!a[1].builtin - !!b[1].builtin)) {   // 내 효과 먼저, 기본(모자이크·흐림) 뒤
     const b = document.createElement('button'); b.className = 'tpl-btn';
     const st = E.anchor === 'start';
     b.title = `${E.name} · ${E.dur}초 · ${st ? '놓은 자리에서 시작해요' : '재생 위치를 가운데로 들어가요'}` + (E.mine ? ' — 내 전용(개인 파일 my-effects.js)' : '');

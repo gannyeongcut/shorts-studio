@@ -11,7 +11,7 @@ function lerp(a, b, t) { return a + (b - a) * t; }
 
 // 키프레임: 값마다 따로 (캡컷과 같음). t 는 클립 시작 기준 초.
 // clip.kfs = { scale:[{t,v}], pos:[{t,x,y}], rot:[{t,v}], opacity:[{t,v}], volume:[{t,v}] }
-const KF_KEYS = { scale: ['v'], pos: ['x', 'y'], rot: ['v'], opacity: ['v'], volume: ['v'] };
+const KF_KEYS = { scale: ['v'], pos: ['x', 'y'], rot: ['v'], opacity: ['v'], volume: ['v'], range: ['x', 'y', 'w', 'h'] };   // range = 효과 칸(직접 정한 칸) 위치·크기
 // 마스크 키프레임은 같은 kfs 안에 'm:<마스크id>:<값>' 이름으로 (자르기·합치기·키프레임 끌기가 그대로 따라감)
 const MASK_KF = { pos: ['x', 'y'], size: ['w', 'h'], rot: ['v'], feather: ['v'], round: ['v'] };
 const kfKeys = (g) => KF_KEYS[g] || (g.startsWith('m:') ? MASK_KF[g.split(':')[2]] : null) || ['v'];
@@ -726,12 +726,38 @@ function pictureRect(src, w, h) {
   return { x: Math.floor(x0 * kx), y: Math.floor(y0 * ky), w: Math.ceil((x1 - x0 + 1) * kx), h: Math.ceil((y1 - y0 + 1) * ky) };
 }
 const FX = { fxCv, effVal, seeded, strHash, pictureRect };
+// ── 기본 효과(저장소에 들어 있음, 2026-12-20): 모자이크·흐림 — 정한 칸(range) 안만 가림. 칸은 키프레임(range)으로 움직일 수 있음
+// 칸(캔버스 픽셀) = fxRange, 화면 전체면 캔버스 전체. 블록·흐림 크기는 1080 폭 기준 px → 지금 캔버스 배율로
+function fxArea(ctx) { const cv = ctx.canvas; return fxRange ? { ...fxRange } : { x: 0, y: 0, w: cv.width, h: cv.height }; }
+function drawMosaic(ctx, clip) {
+  const A = fxArea(ctx), k = ctx.getTransform().a || 1, b = Math.max(2, effVal(clip, 'block') * k);
+  const sw = Math.max(1, Math.round(A.w / b)), sh = Math.max(1, Math.round(A.h / b)), [c, g] = fxCv(5, sw, sh);
+  g.imageSmoothingEnabled = true; g.drawImage(ctx.canvas, A.x, A.y, A.w, A.h, 0, 0, sw, sh);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(c, 0, 0, sw, sh, A.x, A.y, A.w, A.h); ctx.restore();
+}
+function drawBlurBox(ctx, clip) {
+  const A = fxArea(ctx), cv = ctx.canvas, k = ctx.getTransform().a || 1, r = Math.max(0.5, effVal(clip, 'blur') * k), m = Math.ceil(r * 2);
+  const x0 = Math.max(0, Math.floor(A.x - m)), y0 = Math.max(0, Math.floor(A.y - m)), x1 = Math.min(cv.width, Math.ceil(A.x + A.w + m)), y1 = Math.min(cv.height, Math.ceil(A.y + A.h + m));
+  const w = x1 - x0, h = y1 - y0; if (w < 2 || h < 2) return;
+  const [c, g] = fxCv(6, w, h); g.filter = `blur(${r}px)`; g.drawImage(cv, x0, y0, w, h, 0, 0, w, h); g.filter = 'none';
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
+  ctx.beginPath(); ctx.rect(A.x, A.y, A.w, A.h); ctx.clip();
+  for (let i = 0; i < 2; i++) ctx.drawImage(c, x0, y0);   // 두 번 = 가장자리 투명한 번짐까지 채움
+  ctx.restore();
+}
+const BOX_NOTE = '미리보기 점선 칸을 끌어 가릴 곳에 맞추세요. 움직이는 것을 따라가려면 「범위」의 ◇로 칸 키프레임을 넣어요.';
+registerEffect('mosaic', { name: '모자이크', dur: 2, anchor: 'start', builtin: true, range: { x: 0, y: 0, w: 0.3, h: 0.18 }, draw: drawMosaic,
+  def: { block: 28 }, ui: [{ title: '모자이크', props: [{ key: 'block', label: '블록 크기', min: 4, max: 120, unit: 'px', int: true }] }], note: BOX_NOTE });
+registerEffect('blurBox', { name: '흐림 가리기', dur: 2, anchor: 'start', builtin: true, range: { x: 0, y: 0, w: 0.3, h: 0.18 }, draw: drawBlurBox,
+  def: { blur: 24 }, ui: [{ title: '흐림', props: [{ key: 'blur', label: '흐림 세기', min: 2, max: 100, unit: 'px', int: true }] }], note: BOX_NOTE });
 // 효과 범위 (clip.range): 없음·'main' = 메인 영상이 화면에 차지하는 칸(템플릿 테두리·제목 칸은 그대로), 'full' = 화면 전체,
 //   { x, y, w, h } = 직접 정한 칸 (가운데 x,y 는 -1~1·y 위가 +, w,h 는 화면 대비 0~1). 결과 = 프로젝트 px 칸, 화면 전체면 null
 function effectRect(clip, project, t, getSource, W, H) {
-  const r = clip.range;
+  let r = clip.range;
   if (r === 'full') return null;
   if (r && typeof r === 'object') {
+    const kr = clip.kfs && clip.kfs.range && clip.kfs.range.length ? kfInterp(clip.kfs.range, t - clip.start, KF_KEYS.range) : null; if (kr) r = { ...r, ...kr };   // 칸 키프레임
     const w = clamp01(r.w == null ? 1 : +r.w) * W, h = clamp01(r.h == null ? 1 : +r.h) * H, cx = W / 2 + (+r.x || 0) * W / 2, cy = H / 2 - (+r.y || 0) * H / 2;
     return { x: cx - w / 2, y: cy - h / 2, w, h };
   }

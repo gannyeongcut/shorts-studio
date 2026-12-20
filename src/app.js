@@ -1379,6 +1379,15 @@ function textSlots(comp) {
 // 옛 템플릿 글자 → 새 템플릿. 칸마다 역할(제목 윗줄·아랫줄·두 줄 한 칸·작품명)을 찾아 옮김
 // 역할 찾기: ① 줄 이름(「제목 윗줄」「제목 아랫줄」「제목 2줄」「출처 줄」) ② 없으면(캡컷에서 가져온 템플릿처럼 줄 이름이 글자 내용일 때)
 //   「#」으로 시작하거나 줄 이름에 출처·작품이 있는 칸 = 작품명, 나머지 글자 칸을 위에서부터 제목 윗줄·아랫줄로 봄 (빈 칸은 뺌)
+// 내보내기 이름 = 템플릿 제목 (윗줄 + 아랫줄을 한 칸 띄워 이음, 제목 2줄 한 칸이면 줄바꿈을 띄어쓰기로). 없으면 ''
+function templateTitleName() {
+  try {
+    const t = currentTemplateClip(); if (!t) return '';
+    const r = templateRoles(t), tx = (s) => s ? String(s.clip.text || '').replace(/\s*\n\s*/g, ' ').trim() : '';
+    const name = r.two ? tx(r.two) : [tx(r.top), tx(r.bottom)].filter(Boolean).join(' ');
+    return safeName(name) || '';
+  } catch { return ''; }
+}
 function templateRoles(comp) {
   const slots = textSlots(comp).filter(s => (s.clip.text || '').trim());
   const R2 = {}, used = new Set();
@@ -5838,14 +5847,23 @@ $('#btnExport').onclick = () => {
   $('#exRes').value = localStorage.getItem('exRes') || '1'; if (!$('#exRes').value) $('#exRes').value = '1';   // 지난번 내보낸 해상도
   $('#exLoud').checked = localStorage.getItem('exLoud') !== '0';
   $('#exFps').value = localStorage.getItem('exFps') || 'auto'; if (!$('#exFps').value) $('#exFps').value = 'auto'; fillFpsAuto();
-  $('#exName').value = root.exportName || safeName(root.name) || '쇼츠'; fillExportPlace();
+  $('#exName').value = templateTitleName() || root.exportName || safeName(root.name) || '쇼츠'; fillExportPlace();   // 템플릿 제목이 있으면 그걸로 (2026-12-20 사용자)
   $('#exportModal').classList.remove('hidden');
   // 휴대폰 갤러리로도 보내기 (gallery.js): 스크린카피로 폰이 연결돼 있을 때만 켤 수 있음
-  $('#exPhone').disabled = true; $('#exPhone').checked = false; $('#exPhoneInfo').textContent = '(휴대폰 찾는 중…)';
-  phoneDevice().then(d => {
+  $('#exPhone').disabled = true; $('#exPhone').checked = false; $('#exPhoneInfo').textContent = '(휴대폰 찾는 중…)'; $('#exScrcpyRow').classList.add('hidden');
+  const showPhone = (d) => {
     $('#exPhone').disabled = !d; $('#exPhone').checked = !!d && localStorage.getItem('exPhone') === '1';
-    $('#exPhoneInfo').textContent = d ? `(${d.model} · DCIM/강냉컷)` : findAdb() ? '(연결된 휴대폰 없음 — 스크린카피로 연결해 주세요)' : '(스크린카피가 없어요)';
-  });
+    $('#exPhoneInfo').textContent = d ? `(${d.model} · DCIM/강냉컷)` : findAdb() ? '(연결된 휴대폰 없음)' : '(스크린카피가 없어요)';
+    $('#exScrcpyRow').classList.toggle('hidden', !!d || !findScrcpy());   // 폰이 없을 때만 「스크린카피 켜기」
+  };
+  phoneDevice().then(showPhone);
+  $('#exScrcpy').onclick = async () => {   // 켜고 폰이 잡힐 때까지 2초마다 확인 (최대 40초)
+    if (!startScrcpy()) { toast('스크린카피를 못 찾았어요'); return; }
+    const b = $('#exScrcpy'); b.disabled = true; b.textContent = '연결 기다리는 중…';
+    let d = null; for (let i = 0; i < 20 && !d && !$('#exportModal').classList.contains('hidden'); i++) { await new Promise(r => setTimeout(r, 2000)); d = await phoneDevice(); }
+    b.disabled = false; b.textContent = '스크린카피 켜기'; showPhone(d);
+    if (d) { $('#exPhone').checked = true; toast(`${d.model} 연결됐어요`); } else toast('아직 폰이 안 잡혀요 — 폰에서 USB 디버깅 허용 창이 떴는지 봐 주세요', 4000);
+  };
   hwEncoder().then(e => { $('#exEncInfo').textContent = e ? `이 PC: ${({ h264_nvenc: 'NVIDIA', h264_qsv: '인텔', h264_amf: 'AMD', h264_videotoolbox: '맥(VideoToolbox)' })[e]} 그래픽카드 인코더 사용 가능` : '그래픽카드 인코더 없음 — CPU로 만들어요'; });
 };
 // 내보내기 배속: 1~3배. 목록·직접 입력·원하는 길이(초) 셋 중 무엇을 바꿔도 나머지가 따라옴

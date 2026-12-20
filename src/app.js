@@ -192,7 +192,7 @@ function mergeChange(pv, nv, ov) {
   }
   return clone(nv);
 }
-let multiPrev = { key: null, clip: null };
+let multiPrev = { key: null, pid: null, clip: null };
 // 고른 클립 전부에 cur 의 그 값(경로)을 그대로 — 처음 고른 클립이 이미 그 값이어도 들어가게
 function copyPath(cur, o, path) {
   let a = cur, b = o;
@@ -207,7 +207,9 @@ function copyPath(cur, o, path) {
 }
 function mirrorMulti(beforeJson, force = []) {
   if (!multiCtx || !beforeJson) return;
-  if (multiPrev.key !== beforeJson) { let r; try { r = JSON.parse(beforeJson); } catch { return; } multiPrev = { key: beforeJson, clip: findDeep(r.clips, multiCtx.pid) }; }
+  if (multiCtx.ownAll) return;   // 이미 클립마다 따로 고침
+  // pid 도 같이 봐야 함: 다른 묶음을 고르고 값을 안 바꾼 채 칸만 지나가면 프로젝트 내용이 같아서, 전 묶음의 첫 클립과 견줘 위치·색까지 덮었음 (2026-12-20)
+  if (multiPrev.key !== beforeJson || multiPrev.pid !== multiCtx.pid) { let r; try { r = JSON.parse(beforeJson); } catch { return; } multiPrev = { key: beforeJson, pid: multiCtx.pid, clip: findDeep(r.clips, multiCtx.pid) }; }
   const prev = multiPrev.clip, cur = clipById(multiCtx.pid); if (!prev || !cur) return;
   const others = multiCtx.ids.filter(id => id !== multiCtx.pid).map(clipById).filter(o => o && o.type === cur.type && !isLocked(o));
   for (const k of new Set([...Object.keys(prev), ...Object.keys(cur)])) {
@@ -4817,7 +4819,7 @@ function bindInspector(c) {
   // 여러 개 고른 경우: 바뀐 칸 + 직접 고른 칸(force)을 나머지에도. 직접 고른 칸은 처음 고른 클립이 이미 그 값이어도 들어감
   let forced = [];
   const force = (...paths) => { if (multiCtx) forced.push(...paths); };
-  const commit = (b) => { mirrorMulti(b, forced); forced = []; if (multiCtx) multiCtx.ownPos = false; commitRoot(b); };
+  const commit = (b) => { mirrorMulti(b, forced); forced = []; if (multiCtx) multiCtx.ownPos = multiCtx.ownAll = false; commitRoot(b); };
   const kPath = (k) => k === 'strokeW' ? ['stroke', 'w'] : SUB_K[k] ? SUB_K[k] : k.startsWith('bgBlur') ? ['bgBlur'] : k.startsWith('ef_') ? ['eff', k.slice(3)] : k.startsWith('crop') ? ['crop'] : k.startsWith('mask') ? null
     : GROUP_OF[k] ? (kfList(c, GROUP_OF[k]).length ? null : [k]) : [k];   // 키프레임이 있는 값은 클립마다 따로
   { const mv = document.querySelector('#iMoveAll'); if (mv) mv.onclick = () => { const on = localStorage.getItem('moveAllKf') !== '1'; localStorage.setItem('moveAllKf', on ? '1' : '0'); mv.querySelector('.ksw').classList.toggle('on', on); toast(on ? '끌면 위치 키프레임이 모두 함께 옮겨져요' : '끌면 재생 위치의 키프레임만 바뀌어요'); }; }
@@ -4880,7 +4882,8 @@ function bindInspector(c) {
   // 접기 · 체크 · 초기화
   insp.querySelectorAll('.sh .st, .sh .caret').forEach(el => el.onclick = () => { const s = el.closest('.sec'); if (s.classList.contains('off')) return; const id = s.dataset.sec; collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id); s.classList.toggle('shut'); });
   const act = (sel, fn) => insp.querySelectorAll(sel).forEach(el => el.onclick = () => { const b = snapshot(); fn(el); commit(b); renderInspector(); renderTimeline(); requestDraw(); });
-  act('[data-reset="tf"]', () => { if (c.kfs) { TF_GROUPS.forEach(g => delete c.kfs[g]); if (!Object.keys(c.kfs).length) delete c.kfs; } Object.assign(c, { x: 0, y: c.type === 'text' ? c.y : 0, rot: 0, scale: c.type === 'text' ? c.scale : defaultScale(c) }); });
+  const eachSel = (fn) => { if (!multiCtx) return fn(c); multiCtx.ownAll = true; selClips().filter(o => !isLocked(o)).forEach(fn); };   // 여러 개: 저마다 자기 값으로
+  act('[data-reset="tf"]', () => eachSel((c) => { if (c.kfs) { TF_GROUPS.forEach(g => delete c.kfs[g]); if (!Object.keys(c.kfs).length) delete c.kfs; } Object.assign(c, { x: 0, y: c.type === 'text' ? c.y : 0, rot: 0, scale: c.type === 'text' ? c.scale : defaultScale(c) }); }));
   insp.querySelectorAll('[data-segi]').forEach(b => b.onclick = () => { segSel[c.type] = +b.dataset.segi; const pane = b.closest('.ipane'); pane.querySelectorAll('[data-segi]').forEach(x => x.classList.toggle('on', x === b)); pane.querySelectorAll('[data-segpane]').forEach(x => x.classList.toggle('hidden', x.dataset.segpane !== b.dataset.segi)); transBadges(); requestDraw(); });
   // 마스크
   if (q('#iMaskOn')) q('#iMaskOn').onchange = (e) => { const b = snapshot(); if (e.target.checked) delete c.maskOff; else c.maskOff = true; commit(b); requestDraw(); };
@@ -4951,7 +4954,7 @@ function bindInspector(c) {
       if (b.classList.contains('kfx')) nav(gs, 1);
     });
   });
-  act('#iKfClear', () => clearKf(c, TF_GROUPS));
+  act('#iKfClear', () => eachSel((o) => clearKf(o, TF_GROUPS)));
   act('[data-al2]', (el) => { if (multiCtx) { multiCtx.ownPos = true; selClips().forEach(o => alignClip(o, el.dataset.al2, true)); } else alignClip(c, el.dataset.al2); });   // 여러 개: 저마다 자기 크기로 맞춤
   if (q('#iRipple')) q('#iRipple').onchange = (e) => localStorage.setItem('ripple', e.target.checked ? '1' : '0');
   if (q('#iStretch')) q('#iStretch').onchange = (e) => localStorage.setItem('stretchSubs', e.target.checked ? '1' : '0');

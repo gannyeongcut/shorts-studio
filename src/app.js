@@ -5846,6 +5846,7 @@ $('#btnExport').onclick = () => {
   $('#exEnc').value = localStorage.getItem('exEnc') || 'auto';
   $('#exRes').value = localStorage.getItem('exRes') || '1'; if (!$('#exRes').value) $('#exRes').value = '1';   // 지난번 내보낸 해상도
   $('#exLoud').checked = localStorage.getItem('exLoud') !== '0';
+  $('#exRenameProj').checked = localStorage.getItem('exRenameProj') !== '0';   // 기본 켬 (2026-12-20 사용자)
   $('#exFps').value = localStorage.getItem('exFps') || 'auto'; if (!$('#exFps').value) $('#exFps').value = 'auto'; fillFpsAuto();
   $('#exName').value = templateTitleName() || root.exportName || safeName(root.name) || '쇼츠'; fillExportPlace();   // 템플릿 제목이 있으면 그걸로 (2026-12-20 사용자)
   $('#exportModal').classList.remove('hidden');
@@ -5927,7 +5928,14 @@ $('#exGo').onclick = async () => {
     if (r === 2) return;
     if (r === 0) for (let i = 2; fs.existsSync(out); i++) out = path.join(dir, `${name} (${i}).mp4`);
   }
+  localStorage.setItem('exRenameProj', $('#exRenameProj').checked ? '1' : '0');
+  if ($('#exRenameProj').checked && name && safeName(root.name) !== name && !new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' \\(\\d+\\)$').test(root.name)) {   // 프로젝트 이름 = 내보낸 제목 (다른 프로젝트와 같으면 (2) (3)…)
+    const taken = new Set(listProjects().filter(p => !sameFolder(p.folder, projFolder)).map(p => p.name));
+    let n = name; for (let i = 2; taken.has(n); i++) n = `${name} (${i})`;
+    root.name = n; setDirty();
+  }
   if (name !== safeName(root.name)) { root.exportName = name; writeProjectFiles(); } else if (root.exportName) { delete root.exportName; writeProjectFiles(); }
+  else writeProjectFiles();
   localStorage.setItem('lastExportDir', dir);
   const outN = path.resolve(out).toLowerCase();
   if (R.leafClips(root).some(c => { const m = mediaById(c.mediaId); return m && path.resolve(resolveMediaPath(m)).toLowerCase() === outN; })) { toast('그 파일은 이 프로젝트에 쓰고 있는 원본이에요 — 다른 이름으로 저장해 주세요', 5000); return; }

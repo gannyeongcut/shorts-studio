@@ -933,8 +933,12 @@ const TRANS = {
   flash: { name: '화이트 플래시', dur: 0.4 },
   white: { name: '화이트 디졸브', dur: 1 },
   cross: { name: '크로스 디졸브', dur: 0.6, mix: true },
-  blur: { name: '블러 디졸브', dur: 0.8, mix: true }
+  blur: { name: '블러 디졸브', dur: 0.8, mix: true },
+  slide: { name: '슬라이드', dur: 0.3, mix: true, dir: true },   // 휙 넘기기 3가지. dir = 화면이 움직이는 쪽(left·right·up·down, 없으면 left)
+  whip: { name: '휩 팬', dur: 0.3, mix: true, dir: true },
+  zoom: { name: '줌 인', dur: 0.3, mix: true }
 };
+const TRANS_DIR = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
 const transClip = (c) => c.type === 'video' || c.type === 'image';
 function prevCut(scope, b) {   // 같은 줄에서 바로 앞에 붙은 영상·사진
   if (!transClip(b)) return null;
@@ -951,7 +955,7 @@ function transPairs(scope) {
     const x = b.trans; if (!x || !TRANS[x.type]) continue;
     const a = prevCut(scope, b); if (!a || (x.with && x.with !== a.id)) continue;
     const half = Math.min((+x.dur > 0 ? +x.dur : TRANS[x.type].dur) / 2, a.dur / 2, b.dur / 2);   // 짧은 컷이면 컷 반까지만 — 앞뒤 전환이 서로 안 겹침
-    out.push({ a, b, type: x.type, cut: b.start, half });
+    out.push({ a, b, type: x.type, cut: b.start, half, dir: TRANS_DIR[x.dir] ? x.dir : 'left' });
   }
   return out;
 }
@@ -961,6 +965,7 @@ function whiteAmount(type, u) {
   if (type === 'flash') return u < 0 ? clamp01((u + 0.35) / 0.35) : Math.pow(clamp01(1 - u), 1.6);   // 확 번쩍하고 천천히 빠짐
   return smooth(1 - Math.abs(u));
 }
+const easeIO = (u) => { u = clamp01(u); return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(2 - 2 * u, 3) / 2; };   // 천천히 → 휙 → 천천히
 const transCvs = [];
 function transLayer(i, like) {
   const cv = transCvs[i] || (transCvs[i] = document.createElement('canvas'));
@@ -969,14 +974,82 @@ function transLayer(i, like) {
   g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.clearRect(0, 0, cv.width, cv.height);
   return [cv, g];
 }
+// 컷 그림이 차지하는 칸(화면 안쪽, 정수 px) — 위아래가 검은 가로 영상이면 그 띠 안에서만 넘어가게
+function transBox(list, k, W, H, cw, ch) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [c, tf, s] of list) {
+    if (c.bgBlur) return { x: 0, y: 0, w: cw, h: ch };   // 배경 흐림은 화면을 꽉 채움
+    const cr = cropOf(c), sw = s.w * (cr ? 1 - cr.l - cr.r : 1), sh = s.h * (cr ? 1 - cr.t - cr.b : 1);
+    const f = Math.min(W / sw, H / sh) * tf.scale, r = (tf.rot || 0) * Math.PI / 180, C = Math.abs(Math.cos(r)), S = Math.abs(Math.sin(r));
+    const bw = (sw * C + sh * S) * f, bh = (sw * S + sh * C) * f, [cx, cy] = clipCenter(W, H, tf);
+    x0 = Math.min(x0, cx - bw / 2); x1 = Math.max(x1, cx + bw / 2); y0 = Math.min(y0, cy - bh / 2); y1 = Math.max(y1, cy + bh / 2);
+  }
+  const x = Math.max(0, Math.floor(x0 * k + 0.01)), y = Math.max(0, Math.floor(y0 * k + 0.01)), w = Math.min(cw, Math.ceil(x1 * k - 0.01)) - x, h = Math.min(ch, Math.ceil(y1 * k - 0.01)) - y;
+  return w > 1 && h > 1 ? { x, y, w, h } : { x: 0, y: 0, w: cw, h: ch };
+}
+// 그림을 여러 장 겹쳐 평균 — 번짐. step(g, 세기) 이 판을 조금 옮기거나 키움. 반씩 줄여 가며 5번 = 32장을 겹친 것과 같음
+function transSmear(cv, size, step) {
+  let from = cv;
+  for (let i = 0, f = 0.5; i < 5; i++, f /= 2) {
+    const [to, g] = transLayer(5 + i % 2, size);
+    g.globalAlpha = 0.5;
+    g.save(); step(g, -f / 2); g.drawImage(from, 0, 0); g.restore();
+    g.globalCompositeOperation = 'lighter';
+    g.save(); step(g, f / 2); g.drawImage(from, 0, 0); g.restore();
+    from = to;
+  }
+  return from;
+}
+// 휙 넘기기: A·B = 앞뒤 컷을 그린 판, b = 넘어가는 칸
+function drawSwipe(ctx, A, B, p, u, b) {
+  const q = easeIO((u + 1) / 2), bell = smooth(1 - Math.abs(u));
+  const cut = (g, cv, x, y) => g.drawImage(cv, b.x, b.y, b.w, b.h, x, y, b.w, b.h);
+  // 칸 밖은 거울처럼 뒤집어 이어 붙임 — 번지거나 작아져도 빈 곳이 안 보임
+  const tile = (g, cv, x, y, i, j) => { g.save(); g.translate(x + (i % 2 ? b.w : 0), y + (j % 2 ? b.h : 0)); g.scale(i % 2 ? -1 : 1, j % 2 ? -1 : 1); cut(g, cv, 0, 0); g.restore(); };
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
+  ctx.beginPath(); ctx.rect(b.x, b.y, b.w, b.h); ctx.clip();
+  if (p.type === 'zoom') {
+    // 앞 컷은 1 → 4배 쪽으로, 뒤 컷은 1/4 → 1배 쪽으로 같은 빠르기로 커지고, 가장 빠른 가운데서 바뀜
+    const Z = Math.log(4), m = smooth((u / 0.2 + 1) / 2), size = { width: b.w, height: b.h }, cx = b.w / 2, cy = b.h / 2;
+    const [cv, g] = transLayer(4, size);
+    const put = (src, s, al) => {
+      g.globalAlpha = al; g.setTransform(s, 0, 0, s, cx - cx * s, cy - cy * s);
+      const n = Math.max(0, Math.ceil((1 / s - 1) / 2)); for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) tile(g, src, i * b.w, j * b.h, i, j);
+    };
+    const e = 0.5 * bell, mid = 0.484 * e;   // 번짐이 키우는 쪽으로만 가므로 그 평균만큼 미리 작게 — 움직임이 되돌아가지 않게
+    if (m < 1) put(A, Math.exp(q * Z - mid), 1 - m);
+    g.globalCompositeOperation = 'lighter';
+    if (m > 0) put(B, Math.exp((q - 1) * Z - mid), m);
+    const out = e > 0.004 ? transSmear(cv, size, (h, f) => { const s = Math.exp(e * (f + Math.abs(f))); h.translate(cx - cx * s, cy - cy * s); h.scale(s, s); }) : cv;   // 키우는 쪽으로만 번짐 — 가장자리가 비지 않게
+    ctx.drawImage(out, b.x, b.y); ctx.restore(); return;
+  }
+  const [dx, dy] = TRANS_DIR[p.dir], len = dx ? b.w : b.h;
+  if (p.type === 'slide') {
+    const o = Math.round(q * len);
+    if (o < len) cut(ctx, A, b.x + dx * o, b.y + dy * o);
+    if (o > 0) cut(ctx, B, b.x + dx * (o - len), b.y + dy * (o - len));
+    ctx.restore(); return;
+  }
+  // 휩 팬: 빠를수록 움직이는 쪽으로 길게 번짐
+  const L = 0.6 * len * bell, o = q * len, mg = Math.ceil(0.3 * len) + 2, mx = dx ? mg : 0, my = dy ? mg : 0;
+  const size = { width: b.w + mx * 2, height: b.h + my * 2 }, [cv, g] = transLayer(4, size);
+  for (const [src, i] of [[A, -1], [A, 0], [B, 1], [B, 2]]) {   // 앞 컷(거울) · 앞 컷 · 뒤 컷 · 뒤 컷(거울)
+    const at = o - i * len; if (Math.abs(at) >= len + mg) continue;
+    const odd = i === -1 || i === 2;
+    tile(g, src, mx + dx * at, my + dy * at, odd && dx ? 1 : 0, odd && dy ? 1 : 0);
+  }
+  const out = L > 0.5 ? transSmear(cv, size, (h, f) => h.translate(dx * f * L, dy * f * L)) : cv;
+  ctx.drawImage(out, b.x - mx, b.y - my); ctx.restore();
+}
 function drawTransition(ctx, p, t, getSource, pre, k, W, H, fps) {
   const u = Math.max(-1, Math.min(1, (t - p.cut) / p.half)), like = ctx.canvas;
   const layer = (i, c, at, hold) => {   // 컷 하나를 빈 판에 그림 (그림 있는 곳만 채워짐 — 마스크·자르기·회전 그대로)
-    const s = getSource({ ...c, id: pre + c.id, _hold: hold }); if (!s) return null;
+    const s = getSource({ ...c, id: pre + c.id, _hold: hold, _tr: true }); if (!s) return null;
     const [cv, g] = transLayer(i, like);
     g.save(); g.setTransform(k, 0, 0, k, 0, 0); drawVisual(g, s.src, s.w, s.h, c, transformAt(c, at), W, H, s.sub); g.restore();
     return cv;
   };
+  const boxOf = (c, at) => { const s = getSource({ ...c, id: pre + c.id, _hold: c === p.a, _tr: true }); return s && [c, transformAt(c, at), s]; };
   const put = (cv) => { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(cv, 0, 0); ctx.restore(); };
   if (!TRANS[p.type].mix) {
     const before = t < p.cut - EDGE_EPS, cv = layer(0, before ? p.a : p.b, t); if (!cv) return;
@@ -985,8 +1058,10 @@ function drawTransition(ctx, p, t, getSource, pre, k, W, H, fps) {
     put(cv); return;
   }
   const aEnd = p.a.start + p.a.dur - 1 / fps;
-  const A = layer(0, p.a, Math.min(t, Math.max(p.a.start, aEnd)), true), B = layer(1, p.b, Math.max(t, p.b.start));
+  const ta = Math.min(t, Math.max(p.a.start, aEnd)), tb = Math.max(t, p.b.start);
+  const A = layer(0, p.a, ta, true), B = layer(1, p.b, tb);
   if (!A || !B) { if (A || B) put(A || B); return; }   // 한쪽이 아직 안 열렸으면 있는 쪽만
+  if (p.type === 'slide' || p.type === 'whip' || p.type === 'zoom') { drawSwipe(ctx, A, B, p, u, transBox([boxOf(p.a, ta), boxOf(p.b, tb)].filter(Boolean), k, W, H, like.width, like.height)); return; }
   const m = p.type === 'blur' ? smooth((u / 0.7 + 1) / 2) : (u + 1) / 2;
   const [mix, g] = transLayer(2, like);
   g.globalAlpha = 1 - m; g.drawImage(A, 0, 0); g.globalCompositeOperation = 'lighter'; g.globalAlpha = m; g.drawImage(B, 0, 0);   // 더하기로 섞어야 가운데서 어두워지지 않음

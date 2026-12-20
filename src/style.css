@@ -712,6 +712,13 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .tr-cross i:first-child { background: linear-gradient(90deg, #1f7f86 25%, #c0724d 75%); }
 .tr-blur i:first-child { background: linear-gradient(90deg, #1f7f86 25%, #c0724d 75%); }
 .tr-blur i:last-child { background: radial-gradient(circle at 35% 45%, rgba(255,255,255,.5), transparent 35%), radial-gradient(circle at 65% 60%, rgba(255,255,255,.4), transparent 30%); filter: blur(3px); }
+/* 휙 넘기기: 슬라이드 = 흰 경계가 밀고 옴 · 휩 팬 = 옆으로 번진 줄 · 줌 인 = 가운데서 커지는 네모 */
+.tr-slide i:last-child { background: linear-gradient(90deg, transparent calc(50% - 1px), #fff calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)); }
+.tr-slide::after { content: '←'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; padding-right: 14%; color: #fff; font-size: 15px; }
+.tr-whip i:first-child { background: linear-gradient(90deg, #1f7f86 15%, #c0724d 85%); }
+.tr-whip i:last-child { background: repeating-linear-gradient(0deg, rgba(255,255,255,.38) 0 1px, transparent 1px 5px, rgba(0,0,0,.25) 5px 7px, transparent 7px 11px); -webkit-mask: linear-gradient(90deg, transparent, #000 35% 65%, transparent); }
+.tr-zoom i:first-child { background: #1f7f86; }
+.tr-zoom i:last-child { inset: 27%; background: #c0724d; box-shadow: 0 0 0 4px rgba(255,255,255,.4), 0 0 0 9px rgba(255,255,255,.16); border-radius: 2px; }
 /* 타임라인: 컷 경계의 전환 표시 */
 .trb { position: absolute; top: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); z-index: 4; cursor: pointer; }
 .trb::before { content: ''; position: absolute; left: 50%; top: 50%; width: var(--w, 0); height: 18px; transform: translate(-50%, -50%); background: rgba(255,255,255,.28); border-radius: 3px; pointer-events: none; }

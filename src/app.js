@@ -1723,13 +1723,14 @@ function sourceFor(clip) {
   if (busy || e.wait) {
     if (e.still && !e.wait && !player.playing) { lastStill.set(clip.track, { src: e.still, w, h }); return { src: e.still, w, h }; }
     // 새 컷으로 막 넘어와 아직 한 장면도 없으면 같은 트랙에서 마지막으로 보인 장면 (멈춰 있을 때만)
-    const fb = !player.playing && lastStill.get(clip.track);
+    const fb = !player.playing && ((clip._tr && trStill.get(clip.id)) || lastStill.get(clip.track));   // 전환 중이면 그 컷의 장면 먼저 — 앞 컷 자리에 뒤 컷이 번쩍하지 않게
     return fb ? { src: fb.src, w: fb.w, h: fb.h } : null;
   }
   if (!player.playing && e.stillAt !== el.currentTime) keepStill(e, w, h);
-  if (e.still) lastStill.set(clip.track, { src: e.still, w, h });
+  if (e.still) { const s = { src: e.still, w, h }; lastStill.set(clip.track, s); if (clip._tr && !player.playing) { trStill.delete(clip.id); trStill.set(clip.id, s); if (trStill.size > 6) trStill.delete(trStill.keys().next().value); } }
   return { src: el, w, h };
 }
+const trStill = new Map();   // 컷 → 전환에서 마지막으로 보인 장면 (되돌리기로 영상을 새로 여는 동안 씀, 최근 6개)
 const lastStill = new Map();   // 트랙 → 마지막으로 보인 장면
 // 멈춰 있을 때 그린 장면을 작게 복사해 둠 (끄는 중 빈 화면 대신 씀)
 function keepStill(e, w, h) {
@@ -3445,11 +3446,13 @@ function transTargets() {
   if (nx) out.push([Math.abs(time - nx.start), nx]);
   return out.sort((a, b) => a[0] - b[0]).slice(0, 1).map(x => x[1]);
 }
-function applyTrans(bs, type, dur) {
+const TRANS_DIRS = [['left', '←', '왼쪽으로'], ['right', '→', '오른쪽으로'], ['up', '↑', '위로'], ['down', '↓', '아래로']];   // 화면이 움직이는 쪽
+function applyTrans(bs, type, dur, dir) {
   const before = snapshot();
   for (const b of bs) {
     const a = R.prevCut(project, b);
-    if (!type || !a) delete b.trans; else b.trans = { type, dur: dur || R.TRANS[type].dur, with: a.id };
+    const d = dir || (b.trans && b.trans.dir);   // 슬라이드 ↔ 휩 팬으로 바꿔도 고른 방향 그대로
+    if (!type || !a) delete b.trans; else b.trans = { type, dur: dur || R.TRANS[type].dur, with: a.id, ...(R.TRANS[type].dir ? { dir: d || 'left' } : {}) };
   }
   commit(before); renderTimeline(); refreshTransPane(true); requestDraw();
 }
@@ -3473,13 +3476,14 @@ function transPaneHtml() {
   const dur = first ? +first.dur : 0, cut = eff && eff.half * 2 < dur - 1e-3;
   return `<div class="tr-where">${where}</div>${!multi && bs.length ? '<div class="mini">재생 위치에서 가까운 쪽 경계예요. 다른 쪽에 넣으려면 재생 위치를 그쪽으로 옮겨요.</div>' : ''}
     <div class="an-grid">${tile('', '없음')}${Object.entries(R.TRANS).map(([k, x]) => tile(k, x.name)).join('')}</div>
-    ${type ? `<div class="an-ctl"><div class="prow inline"><div class="pl">길이</div><div class="pc"><input type="range" id="iTrDur" min="0.1" max="2" step="0.1" value="${dur}"><span class="an-v" id="iTrDurV">${dur.toFixed(1)}s</span></div></div>
+    ${type ? `<div class="an-ctl">${R.TRANS[type].dir ? `<div class="prow inline"><div class="pl">방향</div><div class="pc"><div class="seg" style="flex:1">${TRANS_DIRS.map(([k, a, n]) => `<button data-trdir="${k}" title="화면이 ${n} 움직여요" class="${xs.every(x => (x.dir || 'left') === k) ? 'on' : ''}">${a}</button>`).join('')}</div></div></div>` : ''}<div class="prow inline"><div class="pl">길이</div><div class="pc"><input type="range" id="iTrDur" min="0.1" max="2" step="0.1" value="${dur}"><span class="an-v" id="iTrDurV">${dur.toFixed(1)}s</span></div></div>
       ${cut ? `<div class="mini">컷이 짧아서 ${(eff.half * 2).toFixed(1)}초로 걸려요.</div>` : ''}<div class="row-btns"><button id="iTrPlay">전환 보기</button></div></div>` : ''}`;
 }
 function bindTransPane() {
   const pane = insp.querySelector('#transPane'); if (!pane) return;
   pane.dataset.key = transKey(transTargets());
   pane.querySelectorAll('[data-tr]').forEach(el => el.onclick = () => applyTrans(transTargets(), el.dataset.tr));   // 넣기만 함 — 재생은 사용자가 (2026-12-19)
+  pane.querySelectorAll('[data-trdir]').forEach(el => el.onclick = () => { const bs = transTargets().filter(transOf); if (bs.length) applyTrans(bs, bs[0].trans.type, +bs[0].trans.dur, el.dataset.trdir); });
   const d = pane.querySelector('#iTrDur');
   if (d) { d.oninput = () => { pane.querySelector('#iTrDurV').textContent = (+d.value).toFixed(1) + 's'; }; d.onchange = () => { const bs = transTargets().filter(transOf); if (bs.length) applyTrans(bs, bs[0].trans.type, +d.value); }; }
   const pl = pane.querySelector('#iTrPlay'); if (pl) pl.onclick = () => previewTrans(transTargets()[0]);

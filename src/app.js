@@ -843,7 +843,7 @@ function renderMediaList() {
   }
 }
 
-function addMediaClip(m, trackId, start) {
+function addMediaClip(m, trackId, start, opts = {}) {
   const before = snapshot();
   const type = m.type;
   const dur = type === 'image' ? 3 : (m.duration || 3);
@@ -864,6 +864,7 @@ function addMediaClip(m, trackId, start) {
     c.track = type === 'audio' ? (below && ti !== mi && fits ? trackId : freeTrackFor('audio', c.start, dur)) : (below || !fits ? freeTrackFor('video', c.start, dur) : trackId);
   }
   if (type === 'video' && m.w && m.h) c.scale = coverScale(m); // 기본: 화면 꽉 채우기
+  if (opts.volume != null && isFinite(+opts.volume)) c.volume = +opts.volume;   // 보관함 줄마다 정한 음량
   project.clips.push(c);
   resolveOverlap(c);
   compactMain();
@@ -964,7 +965,7 @@ async function placeMedia(m, trackId, t) {
   const { kind, it } = m._lib, p = libPath(kind, it);
   if (!fs.existsSync(p)) { toast('보관함 파일이 없어요: ' + it.name); return; }
   if (!root.media.some(x => x.path === p)) await importFiles([p]);
-  const real = root.media.find(x => x.path === p); if (real) addMediaClip(real, trackId, t);
+  const real = root.media.find(x => x.path === p); if (real) addMediaClip(real, trackId, t, { volume: it.vol == null ? 1 : +it.vol });
 }
 // 미디어 칸 여러 개 고르기: 빈 곳에서 네모로 끌기 · ⌘/Shift 누르고 누르기 (2026-12-19 사용자)
 const mediaSel = new Set();

@@ -786,3 +786,10 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 .tpl-btn.drop-l .tpl-box { box-shadow: -4px 0 0 #4f8cff; }
 .tpl-btn.drop-r .tpl-box { box-shadow: 4px 0 0 #4f8cff; }
 .fx-box { position: relative; }
+
+/* 보관함 음량 (2026-12-20): 위 미리 듣기 막대 · 줄마다 작은 막대 */
+.lib-vol { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px; font-size: 12px; color: #a8aab0; }
+.lib-vol input { flex: 1; min-width: 60px; }
+.lib-vol span { width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
+.lib-row .lib-ivol { flex: none; width: 54px; cursor: pointer; }
+.lib-row .lib-ivv { flex: none; width: 34px; text-align: right; color: #8a8c93; font-size: 11px; font-variant-numeric: tabular-nums; }

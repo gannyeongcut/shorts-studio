@@ -162,6 +162,8 @@ function clipSummary(c) {
   if (c.type === 'video' || c.type === 'audio') { o.in = r3(c.in || 0); if ((c.speed || 1) !== 1) o.speed = r3(c.speed); if (c.volume != null && c.volume !== 1) o.volume = r3(c.volume); if (c.noAudio) o.noAudio = true; }
   if (c.type !== 'audio' && c.type !== 'effect') { o.x = r3(c.x || 0); o.y = r3(c.y || 0); o.scale = r3(c.scale == null ? 1 : c.scale); }
   if (c.type === 'text' && c.anim) o.anim = c.anim;
+  if (R.adjOf(c)) o.adj = c.adj;   // 색 조정
+  if (transOf(c)) o.trans = { type: c.trans.type, dur: r3(c.trans.dur) };   // 앞 컷과의 화면 전환
   if (c.type === 'effect') { o.fx = c.fx; o.name = (R.EFFECTS[c.fx] || {}).name; o.range = c.range || 'main'; if (c.kfs && c.kfs.range && c.kfs.range.length) o.range_kfs = c.kfs.range.map(k => ({ at: r3(c.start + k.t), x: r3(k.x), y: r3(k.y), w: r3(k.w), h: r3(k.h) })); if (c.eff && Object.keys(c.eff).length) o.eff = c.eff; }
   if (c.type === 'compound') { o.clips = (c.clips || []).length; o.inner = allClipsDeep(c.clips || []).filter(x => x.type === 'text').map(x => ({ id: x.id, text: x.text })); }   // 안쪽 글자는 set 으로 고칠 수 있음
   const k = Object.keys(c.kfs || {}).filter(g => (c.kfs[g] || []).length); if (k.length) o.keyframes = k;

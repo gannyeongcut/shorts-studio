@@ -71,7 +71,7 @@ renderRuler = function (dur) {
 // ───────────────────────── 2) 손봄 기록 ─────────────────────────
 // 되돌리기 한 단계 = 한 줄. source: 'user'(사용자가 직접) | 'claude'(조작 통로로)
 let ctlSource = null;
-const LOG_FIELDS = ['track', 'start', 'dur', 'in', 'speed', 'volume', 'x', 'y', 'scale', 'rot', 'opacity', 'text', 'color', 'size', 'font', 'fx', 'noAudio', 'mediaId'];
+const LOG_FIELDS = ['track', 'start', 'dur', 'in', 'speed', 'volume', 'x', 'y', 'scale', 'rot', 'opacity', 'text', 'color', 'size', 'font', 'fx', 'noAudio', 'mediaId', 'shape'];
 function flatClips(r) {
   const out = new Map();
   const walk = (clips, parent) => { for (const c of clips || []) { out.set(c.id, { c, parent }); if (c.type === 'compound') walk(c.clips, c.id); } };
@@ -81,7 +81,7 @@ function flatClips(r) {
 function clipLabel(c, rr) {
   if (c.type === 'text') return String(c.text || '').slice(0, 30);
   const m = (rr.media || []).find(x => x.id === c.mediaId);
-  return m ? m.name : c.type;
+  return m ? m.name : c.shape ? c.name || '도형' : c.type;
 }
 const r3 = (v) => typeof v === 'number' ? +v.toFixed(3) : v;
 function diffRoots(a, b) {
@@ -159,11 +159,12 @@ function clipSummary(c) {
   const o = { id: c.id, type: c.type, track: tr.name || c.track, main: !!tr.main, start: r3(c.start), end: r3(c.start + c.dur), dur: r3(c.dur) };
   if (c.type === 'text') { o.text = c.text; if (c.fx) o.fx = c.fx; if (c.special) o.special = true; }
   if (m) o.media = m.name;
+  if (c.shape) o.shape = c.shape;   // 도형
   if (c.type === 'video' || c.type === 'audio') { o.in = r3(c.in || 0); if ((c.speed || 1) !== 1) o.speed = r3(c.speed); if (c.volume != null && c.volume !== 1) o.volume = r3(c.volume); if (c.noAudio) o.noAudio = true; }
   if (c.type !== 'audio' && c.type !== 'effect') { o.x = r3(c.x || 0); o.y = r3(c.y || 0); o.scale = r3(c.scale == null ? 1 : c.scale); }
   if (c.type === 'text' && c.anim) o.anim = c.anim;
   if (R.adjOf(c)) o.adj = c.adj;   // 색 조정
-  if (transOf(c)) o.trans = { type: c.trans.type, dur: r3(c.trans.dur) };   // 앞 컷과의 화면 전환
+  if (transOf(c)) o.trans = { type: c.trans.type, dur: r3(c.trans.dur), ...(c.trans.dir ? { dir: c.trans.dir } : {}) };   // 앞 컷과의 화면 전환
   if (c.type === 'effect') { o.fx = c.fx; o.name = (R.EFFECTS[c.fx] || {}).name; o.range = c.range || 'main'; if (c.kfs && c.kfs.range && c.kfs.range.length) o.range_kfs = c.kfs.range.map(k => ({ at: r3(c.start + k.t), x: r3(k.x), y: r3(k.y), w: r3(k.w), h: r3(k.h) })); if (c.eff && Object.keys(c.eff).length) o.eff = c.eff; }
   if (c.type === 'compound') { o.clips = (c.clips || []).length; o.inner = allClipsDeep(c.clips || []).filter(x => x.type === 'text').map(x => ({ id: x.id, text: x.text })); }   // 안쪽 글자는 set 으로 고칠 수 있음
   const k = Object.keys(c.kfs || {}).filter(g => (c.kfs[g] || []).length); if (k.length) o.keyframes = k;

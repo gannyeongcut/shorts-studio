@@ -221,6 +221,14 @@ function vfxAt(clip, lt) {
 const TEXT_ANIMS = {};
 function registerTextAnim(key, spec) { TEXT_ANIMS[key] = spec; }
 const ANIM_DEF = { inDur: 0.8, outDur: 0.5, cursor: '_', blink: true };
+// 걸리는 시간(초): 클립에 정한 값 → 그 애니메이션의 처음 길이(spec.inDur·outDur) → 공통 값
+//   60초 이상이면 「끝까지」: dur 를 주면 클립 길이에서 반대쪽(인·아웃) 길이를 뺀 만큼
+const ANIM_FULL = 60;
+const animLen = (a, side, dur) => {
+  const k = side + 'Dur', s = TEXT_ANIMS[a[side]], v = +(a[k] != null ? a[k] : s && s[k] != null ? s[k] : ANIM_DEF[k]), o = side === 'in' ? 'out' : 'in';
+  if (dur == null || v < ANIM_FULL) return v;
+  const other = TEXT_ANIMS[a[o]] ? animLen(a, o) : 0; return Math.max(0.05, dur - (other < ANIM_FULL ? other : dur / 2));
+};
 const charEnds = (chars) => { const r = []; chars.forEach((c, i) => { if (!/\s/.test(c)) r.push(i + 1); }); return r.length ? r : [chars.length]; };
 const wordEnds = (chars) => { const r = []; chars.forEach((c, i) => { if (!/\s/.test(c) && (i === chars.length - 1 || /\s/.test(chars[i + 1]))) r.push(i + 1); }); return r.length ? r : [chars.length]; };
 const charP = (k, n, i, w) => Math.max(0, Math.min(1, (k * (n - 1 + w) - i) / w));   // 글자마다 차례로 0→1 (w = 한 글자가 걸리는 폭, 글자 수 단위)
@@ -242,7 +250,7 @@ function textAnimAt(clip, lt) {
   const I = a.in && TEXT_ANIMS[a.in], O = a.out && TEXT_ANIMS[a.out];
   if (!I && !O) return null;
   const dur = clip.dur || 0;
-  let inD = I ? Math.max(0.05, a.inDur == null ? ANIM_DEF.inDur : +a.inDur) : 0, outD = O ? Math.max(0.05, a.outDur == null ? ANIM_DEF.outDur : +a.outDur) : 0;
+  let inD = I ? Math.max(0.05, animLen(a, 'in', dur)) : 0, outD = O ? Math.max(0.05, animLen(a, 'out', dur)) : 0;
   if (inD + outD > dur && dur > 0) { const r = dur / (inD + outD); inD *= r; outD *= r; }
   const base = { cursor: a.cursor == null ? ANIM_DEF.cursor : String(a.cursor), blink: a.blink !== false, lt };
   if (O && lt >= dur - outD) return { ...base, spec: O, dir: 'out', k: clamp01((lt - (dur - outD)) / outD) };
@@ -280,7 +288,7 @@ function drawText(ctx, clip, tf, W, H, lt) {
       const rect = { x: x0, y: y0, w: Math.min(cw, Math.ceil(px + hw)) - x0, h: Math.min(chh, Math.ceil(py + hh)) - y0, fontPx: fontPxOf(clip, W) * tf.scale * sc };
       const frame = Math.floor(lt * 30);
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-      try { an.spec.raster(ctx, cv, amt, { rect, dir: an.dir, k: an.k, frame, rnd: seeded((strHash(String(clip.id || '')) ^ (frame * 2654435761)) >>> 0), clip }); }
+      try { an.spec.raster(ctx, cv, amt, { rect, dir: an.dir, k: an.k, lt, frame, rnd: seeded((strHash(String(clip.id || '')) ^ (frame * 2654435761)) >>> 0), clip }); }
       catch (e) { console.warn('글자 애니메이션 그리기 실패', clip.anim, e); ctx.drawImage(cv, 0, 0); }
       ctx.restore();
       toneCanvases.push(cv);
@@ -579,12 +587,12 @@ function drawBgBlur(ctx, src, sx, sy, sW, sH, bb, alpha, W, H) {
 }
 
 // ───────── 색 조정 ─────────
-// clip.adj = { bright, contrast, exposure, high, shadow, sat, temp, tint (-100~100), sharp (0~100) } — 0 인 값은 안 적음. 없으면 아무 일도 안 함(옛 프로젝트 그대로)
+// clip.adj = { bright, contrast, exposure, high, shadow, sat, temp, tint (-100~100), sharp, noise (0~100) } — 0 인 값은 안 적음. 없으면 아무 일도 안 함(옛 프로젝트 그대로)
 // 그래픽카드(WebGL)로 점마다 계산. 못 쓰는 컴퓨터에서는 같은 식을 adjCpu 로 (느리지만 색은 같음) — 식을 고치면 둘 다 고칠 것
 const ADJ = {
   bright: { name: '밝기', g: '빛' }, contrast: { name: '대비', g: '빛' }, exposure: { name: '노출', g: '빛' }, high: { name: '밝은 부분', g: '빛' }, shadow: { name: '어두운 부분', g: '빛' },
   sat: { name: '채도', g: '색' }, temp: { name: '색온도', g: '색' }, tint: { name: '색조', g: '색' },
-  sharp: { name: '선명도', g: '세부', min: 0 }
+  sharp: { name: '선명도', g: '세부', min: 0 }, noise: { name: '노이즈 제거', g: '세부', min: 0 }
 };
 const adjOf = (clip) => { const a = clip.adj; return a && Object.keys(ADJ).some(k => +a[k]) ? a : null; };
 // 막대 값 → 식에 들어가는 수
@@ -593,7 +601,7 @@ function adjParams(a) {
   let r = 1 + 0.2 * v('temp'), g = 1 - 0.15 * v('tint'), b = 1 - 0.2 * v('temp');
   const n = Math.pow(2, v('exposure') * 0.7) / (0.2126 * r + 0.7152 * g + 0.0722 * b);   // 색만 옮기고 밝기는 그대로
   const c = v('contrast'), s = v('sat'), h = v('high'), d = v('shadow');
-  return { gain: [r * n, g * n, b * n], gamma: Math.pow(2, -v('bright') * 0.8), con: c > 0 ? 1 + c : 1 + c * 0.7, sat: 1 + s, high: h * (h > 0 ? 0.95 : 1.6), shadow: d * (d > 0 ? 1.6 : 0.95), sharp: v('sharp') * 1.5 };
+  return { gain: [r * n, g * n, b * n], gamma: Math.pow(2, -v('bright') * 0.8), con: c > 0 ? 1 + c : 1 + c * 0.7, sat: 1 + s, high: h * (h > 0 ? 0.95 : 1.6), shadow: d * (d > 0 ? 1.6 : 0.95), sharp: v('sharp') * 1.5, noise: v('noise') };
 }
 const ADJ_FS = `precision highp float;
 uniform sampler2D tex; uniform vec2 px; uniform vec3 gain; uniform float gamma, con, sat, high, shadow, sharp; varying vec2 uv;
@@ -612,33 +620,107 @@ void main() {
   c = clamp(l + (c - l) * sat, 0.0, 1.0);
   gl_FragColor = vec4(c * s.a, s.a);
 }`;
+// 노이즈 제거: 색 조정·선명도보다 먼저. 그 프레임 하나만 봄(되감기·내보내기에서도 결과가 같음)
+//  1) 길잡이 그림 = 살짝 흐린 밝기 · 가로/세로 기울기 · 흐린 색(빨강−파랑)   2) 둘레 9×9 점 중 길잡이가 비슷한 점끼리만 평균 → 얼굴 윤곽·눈·입은 남고 자글거림만 줄어듦
+//  st = 원본 1080p 의 1px 이 지금 그림에서 몇 px 인지
+const NR_R = 4, NR_SP = 3.2;
+const nrK = (n) => { const s = 0.03 * Math.pow(n, 1.3); return 1 / (2 * s * s); };   // 막대(0~1) → 얼마나 다른 점까지 섞을지
+const NR_GUIDE_FS = `precision highp float;
+uniform sampler2D tex; uniform vec2 st; varying vec2 uv;
+vec3 f(float x, float y) { return texture2D(tex, uv + vec2(x, y) * st).rgb; }
+float Y(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+void main() {
+  vec3 a = f(-1.0, -1.0), b = f(0.0, -1.0), c = f(1.0, -1.0), d = f(-1.0, 0.0), e = f(0.0, 0.0), g = f(1.0, 0.0), h = f(-1.0, 1.0), i = f(0.0, 1.0), j = f(1.0, 1.0);
+  vec3 m = (a + c + h + j + 2.0 * (b + d + g + i) + 4.0 * e) / 16.0;
+  float l = Y(a), r = Y(c), p = Y(h), q = Y(j);
+  gl_FragColor = vec4(Y(m), 0.5 + (r + 2.0 * Y(g) + q - l - 2.0 * Y(d) - p) / 8.0, 0.5 + (p + 2.0 * Y(i) + q - l - 2.0 * Y(b) - r) / 8.0, 0.5 + (m.r - m.b) * 0.5);
+}`;
+const NR_FS = `precision highp float;
+uniform sampler2D tex, guide; uniform vec2 st; uniform float k; varying vec2 uv;
+void main() {
+  vec4 s = texture2D(tex, uv), g = texture2D(guide, uv); vec3 sum = vec3(0.0); float ws = 0.0;
+  for (int y = -${NR_R}; y <= ${NR_R}; y++) for (int x = -${NR_R}; x <= ${NR_R}; x++) {
+    vec2 o = vec2(float(x), float(y)), p = uv + o * st; vec4 d = texture2D(guide, p) - g;
+    float w = exp(-dot(d * d, vec4(1.0, 2.0, 2.0, 1.0)) * k - dot(o, o) / ${(2 * NR_SP * NR_SP).toFixed(3)});
+    sum += texture2D(tex, p).rgb * w; ws += w;
+  }
+  gl_FragColor = vec4(sum / ws, s.a);
+}`;
 let adjGl = null;   // { cv, gl, u } · false = 못 씀
 function adjInit() {
   const cv = document.createElement('canvas'), gl = cv.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false });
   if (!gl) return false;
   const sh = (type, code) => { const s = gl.createShader(type); gl.shaderSource(s, code); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
-  const p = gl.createProgram();
-  gl.attachShader(p, sh(gl.VERTEX_SHADER, 'attribute vec2 a; varying vec2 uv; void main() { uv = vec2(a.x, 1.0 - a.y); gl_Position = vec4(a * 2.0 - 1.0, 0.0, 1.0); }'));
-  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, ADJ_FS)); gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-  gl.useProgram(p);
+  const prog = (flip, fs, names) => {   // flip: 화면으로 낼 때만 위아래를 뒤집음
+    const p = gl.createProgram();
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, `attribute vec2 a; varying vec2 uv; void main() { uv = ${flip ? 'vec2(a.x, 1.0 - a.y)' : 'a'}; gl_Position = vec4(a * 2.0 - 1.0, 0.0, 1.0); }`));
+    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {}; for (const k of names) u[k] = gl.getUniformLocation(p, k);
+    return { p, u };
+  };
+  const main = prog(true, ADJ_FS, ['px', 'gain', 'gamma', 'con', 'sat', 'high', 'shadow', 'sharp']);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
-  const at = gl.getAttribLocation(p, 'a'); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-  const u = {}; for (const k of ['px', 'gain', 'gamma', 'con', 'sat', 'high', 'shadow', 'sharp']) u[k] = gl.getUniformLocation(p, k);
-  return { cv, gl, u, max: gl.getParameter(gl.MAX_TEXTURE_SIZE) };
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const newTex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; };
+  return { cv, gl, prog, main, newTex, tex: newTex(), nr: null, max: gl.getParameter(gl.MAX_TEXTURE_SIZE) };
+}
+// 노이즈 제거 준비: 처음 쓸 때 한 번. 중간 그림은 되도록 소수(half float)로 — 8비트로 깎았다가 어두운 곳을 밝히면 띠가 짐
+function nrInit(G) {
+  const { gl } = G, hf = gl.getExtension('OES_texture_half_float'), ok = hf && gl.getExtension('OES_texture_half_float_linear') && gl.getExtension('EXT_color_buffer_half_float');
+  const mk = () => ({ t: G.newTex(), f: gl.createFramebuffer() });
+  return { guide: G.prog(false, NR_GUIDE_FS, ['tex', 'st']), clean: G.prog(false, NR_FS, ['tex', 'guide', 'st', 'k']), a: mk(), b: mk(), type: ok ? hf.HALF_FLOAT_OES : gl.UNSIGNED_BYTE, w: 0, h: 0 };
+}
+// G.tex(원본) → 노이즈를 지운 텍스처
+function nrRun(G, w, h, n, st) {
+  const { gl } = G, N = G.nr || (G.nr = nrInit(G));
+  if (N.w !== w || N.h !== h) {
+    const size = () => { for (const o of [N.a, N.b]) { gl.bindTexture(gl.TEXTURE_2D, o.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, N.type, null); gl.bindFramebuffer(gl.FRAMEBUFFER, o.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, o.t, 0); } return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE; };
+    if (!size() && N.type !== gl.UNSIGNED_BYTE) { N.type = gl.UNSIGNED_BYTE; size(); }
+    N.w = w; N.h = h;
+  }
+  const pass = (P, out, tex, guide) => {
+    gl.useProgram(P.p); gl.bindFramebuffer(gl.FRAMEBUFFER, out.f);
+    if (guide) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, guide); gl.uniform1i(P.u.guide, 1); gl.activeTexture(gl.TEXTURE0); gl.uniform1f(P.u.k, nrK(n)); }
+    gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(P.u.tex, 0); gl.uniform2f(P.u.st, st / w, st / h);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  };
+  gl.viewport(0, 0, w, h);
+  pass(N.guide, N.a, G.tex); pass(N.clean, N.b, G.tex, N.a.t);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);   // 다음에 이 그림에 다시 그릴 때 읽는 중으로 안 걸리게
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return N.b.t;
+}
+// 같은 식을 CPU 로 (그래픽카드를 못 쓸 때) — d: RGBA 8비트 → Float32 RGB(0~1)
+function nrCpu(d, w, h, n, st) {
+  const N = w * h, k = nrK(n), gd = new Float32Array(N * 4), out = new Float32Array(N * 3), s = Math.max(1, Math.round(st)), X = (x) => x < 0 ? 0 : x >= w ? w - 1 : x, Yc = (y) => y < 0 ? 0 : y >= h ? h - 1 : y;
+  const L = new Float32Array(N), C = new Float32Array(N);
+  for (let i = 0; i < N; i++) { const r = d[i * 4] / 255, g = d[i * 4 + 1] / 255, b = d[i * 4 + 2] / 255; L[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b; C[i] = r - b; }
+  for (let y = 0, i = 0; y < h; y++) { const a = Yc(y - s) * w, b = y * w, c = Yc(y + s) * w; for (let x = 0; x < w; x++, i++) {
+    const l = X(x - s), r = X(x + s), m = (T) => (T[a + l] + T[a + r] + T[c + l] + T[c + r] + 2 * (T[a + x] + T[b + l] + T[b + r] + T[c + x]) + 4 * T[b + x]) / 16;
+    gd[i * 4] = m(L); gd[i * 4 + 1] = (L[a + r] + 2 * L[b + r] + L[c + r] - L[a + l] - 2 * L[b + l] - L[c + l]) / 8; gd[i * 4 + 2] = (L[c + l] + 2 * L[c + x] + L[c + r] - L[a + l] - 2 * L[a + x] - L[a + r]) / 8; gd[i * 4 + 3] = m(C) * 0.5;
+  } }
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    let R = 0, G = 0, B = 0, W = 0; const g0 = gd[i * 4], g1 = gd[i * 4 + 1], g2 = gd[i * 4 + 2], g3 = gd[i * 4 + 3];
+    for (let v = -NR_R; v <= NR_R; v++) { const row = Yc(y + v * s) * w; for (let u = -NR_R; u <= NR_R; u++) {
+      const j = (row + X(x + u * s)) * 4, p = gd[j] - g0, q = gd[j + 1] - g1, r = gd[j + 2] - g2, t = gd[j + 3] - g3;
+      const z = Math.exp(-(p * p + 2 * q * q + 2 * r * r + t * t) * k - (u * u + v * v) / (2 * NR_SP * NR_SP));
+      R += d[j] * z; G += d[j + 1] * z; B += d[j + 2] * z; W += z * 255;
+    } }
+    out[i * 3] = R / W; out[i * 3 + 1] = G / W; out[i * 3 + 2] = B / W;
+  }
+  return out;
 }
 let adjCv = null;
-function adjCpu(src, w, h, P, px) {
+function adjCpu(src, w, h, P, px, ns = 1) {
   const cv = adjCv || (adjCv = document.createElement('canvas')); cv.width = w; cv.height = h;
   const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, w, h);
-  const im = g.getImageData(0, 0, w, h), d = im.data, s = P.sharp > 0 ? d.slice() : null, c = [0, 0, 0], st = Math.max(1, Math.round(px)), cl = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
+  const im = g.getImageData(0, 0, w, h), d = im.data, nr = P.noise > 0 ? nrCpu(d, w, h, P.noise, ns) : null, s = P.sharp > 0 ? (nr || Float32Array.from({ length: w * h * 3 }, (_, i) => d[(i / 3 | 0) * 4 + i % 3] / 255)) : null, c = [0, 0, 0], st = Math.max(1, Math.round(px)), cl = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
   for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
     if (!d[i + 3]) continue;
     for (let k = 0; k < 3; k++) {
-      let v = d[i + k] / 255;
-      if (s) { const at = (X, Y) => s[(Math.max(0, Math.min(h - 1, Y)) * w + Math.max(0, Math.min(w - 1, X))) * 4 + k]; v = cl(v + (v - (at(x + st, y) + at(x - st, y) + at(x, y + st) + at(x, y - st)) / 1020) * P.sharp); }
+      let v = nr ? nr[(i >> 2) * 3 + k] : d[i + k] / 255;
+      if (s) { const at = (X, Y) => s[(Math.max(0, Math.min(h - 1, Y)) * w + Math.max(0, Math.min(w - 1, X))) * 3 + k]; v = cl(v + (v - (at(x + st, y) + at(x - st, y) + at(x, y + st) + at(x, y - st)) / 4) * P.sharp); }
       c[k] = cl((Math.pow(v * P.gain[k], P.gamma) - 0.5) * P.con + 0.5);
     }
     const lum = () => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
@@ -648,27 +730,68 @@ function adjCpu(src, w, h, P, px) {
   }
   g.putImageData(im, 0, 0); return cv;
 }
-// 조정한 그림 (원본과 같은 픽셀 수). 다음에 부르면 덮어쓰므로 바로 그려야 함. px = 선명도가 비교할 이웃까지의 거리(원본 픽셀)
-function adjusted(src, w, h, a, px) {
+// 조정한 그림 (원본과 같은 픽셀 수). 다음에 부르면 덮어쓰므로 바로 그려야 함. px = 선명도가 비교할 이웃까지의 거리(원본 픽셀), st = 노이즈 제거가 볼 이웃 간격
+function adjusted(src, w, h, a, px, st = 1) {
   const P = adjParams(a);
   if (adjGl && adjGl.gl.isContextLost()) adjGl = null;   // 그래픽 드라이버가 다시 켜진 뒤
   if (adjGl === null) { try { adjGl = adjInit(); } catch (e) { adjGl = false; console.warn('색 조정: 그래픽카드를 못 써서 CPU로 계산해요', e); } }
-  if (!adjGl || w > adjGl.max || h > adjGl.max) return adjCpu(src, w, h, P, px);
-  const { cv, gl, u } = adjGl;
+  if (!adjGl || w > adjGl.max || h > adjGl.max) return adjCpu(src, w, h, P, px, st);
+  const { cv, gl, main: { p, u } } = adjGl;
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-  gl.viewport(0, 0, w, h);
+  gl.bindTexture(gl.TEXTURE_2D, adjGl.tex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  const from = P.noise > 0 ? nrRun(adjGl, w, h, P.noise, st) : adjGl.tex;
+  gl.viewport(0, 0, w, h); gl.useProgram(p); gl.bindTexture(gl.TEXTURE_2D, from);
   gl.uniform2f(u.px, px / w, px / h); gl.uniform3fv(u.gain, P.gain);
   for (const k of ['gamma', 'con', 'sat', 'high', 'shadow', 'sharp']) gl.uniform1f(u[k], P[k]);
   gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  return gl.isContextLost() ? adjCpu(src, w, h, P, px) : cv;
+  return gl.isContextLost() ? adjCpu(src, w, h, P, px, st) : cv;
+}
+// ── 도형: type 'image' 클립에 mediaId 대신 shape 가 있음 → 사진이 들어가는 일(자리·키프레임·마스크·전환)은 그대로 되고 그림만 여기서 그림
+// shape = { kind: 'rect'|'circle'|'star', w, h (화면 가로에 대한 비율), fill, noFill, line (테두리 두께, 화면 가로 비율 · 안쪽으로), lineColor, round 0~1, points (별 꼭짓점 수), inner (별 안쪽 깊이 0~1) }
+const SHAPES = { rect: '네모', circle: '동그라미', star: '별' };
+const SHAPE_DEF = { kind: 'rect', w: 0.4, h: 0.4, fill: '#ffffff', line: 0, lineColor: '#000000', round: 0, points: 5, inner: 0.4 };
+const shapeSize = (sh, W) => ({ w: Math.max(1, (sh.w ?? SHAPE_DEF.w) * W), h: Math.max(1, (sh.h ?? SHAPE_DEF.h) * W) });   // 100% 일 때 화면 px
+// 원본 1px 이 화면에서 몇 px 인지(배율 100%) — 영상·사진은 화면에 맞추고, 도형은 적힌 크기 그대로
+const fitOf = (clip, sw, sh, W, H) => clip.shape ? 1 : Math.min(W / sw, H / sh);
+function shapePath(g, sh, w, h) {   // 원점 = 왼쪽 위
+  const k = Math.max(0, Math.min(1, +sh.round || 0));
+  g.beginPath();
+  if (sh.kind === 'circle') g.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+  else if (sh.kind === 'star') {
+    const n = Math.max(3, Math.min(30, Math.round(sh.points || SHAPE_DEF.points))), q = Math.max(0.05, Math.min(1, sh.inner ?? SHAPE_DEF.inner)), P = [];
+    for (let i = 0; i < n * 2; i++) { const r = i % 2 ? q : 1, a = -Math.PI / 2 + i * Math.PI / n; P.push([Math.cos(a) * r, Math.sin(a) * r]); }
+    const xs = P.map(p => p[0]), ys = P.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), s = 1 / Math.max(x1 - x0, y1 - y0);   // 비율은 그대로 두고 상자에 꽉 차게
+    roundPoly(g, P.map(([x, y]) => [w * (0.5 + (x - (x0 + x1) / 2) * s), h * (0.5 + (y - (y0 + y1) / 2) * s)]), k, [0.75, 0.35]);
+  } else g.roundRect(0, 0, w, h, Math.min(w, h) / 2 * k);
+}
+const shapeCache = new Map();
+// 도형 그림판 (pw×ph = 실제로 보일 px, pW = 화면 가로가 몇 px 로 보이는지 — 테두리 두께용). 같은 값이면 다시 안 그림
+function shapeCanvas(sh, pw, ph, pW) {
+  const f = Math.min(1, 4096 / Math.max(pw, ph)), w = Math.max(1, Math.round(pw * f)), h = Math.max(1, Math.round(ph * f)), lw = Math.max(0, (+sh.line || 0) * pW * f);
+  const key = JSON.stringify(sh) + w + 'x' + h;
+  let cv = shapeCache.get(key); if (cv) { shapeCache.delete(key); shapeCache.set(key, cv); return cv; }
+  cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d');
+  shapePath(g, sh, w, h);
+  if (lw < 0.05) { if (!sh.noFill) { g.fillStyle = sh.fill || SHAPE_DEF.fill; g.fill(); } }
+  else {   // 테두리는 안쪽으로 — 도형 크기가 안 변함. 테두리 색으로 다 칠하고, 테두리만큼 안으로 줄인 속을 따로 얹음(가장자리에 속 색이 안 비침)
+    g.fillStyle = sh.lineColor || SHAPE_DEF.lineColor; g.fill();
+    const iv = document.createElement('canvas'); iv.width = w; iv.height = h;
+    const q = iv.getContext('2d'); shapePath(q, sh, w, h); q.fillStyle = sh.noFill ? '#000' : sh.fill || SHAPE_DEF.fill; q.fill();
+    q.globalCompositeOperation = 'destination-out'; q.lineWidth = lw * 2; q.lineJoin = 'miter'; q.miterLimit = 40; q.stroke();
+    g.globalCompositeOperation = sh.noFill ? 'destination-out' : 'source-atop'; g.drawImage(iv, 0, 0);
+  }
+  shapeCache.set(key, cv); while (shapeCache.size > 24) shapeCache.delete(shapeCache.keys().next().value);
+  return cv;
 }
 // 영상/이미지 그리기. src 는 drawImage 가능한 것, sw/sh 는 원본 크기
 // 화면 자르기: clip.crop = { l, r, t, b } (원본 가로·세로에 대한 비율 0~0.9)
 function cropOf(clip) { const c = clip.crop; if (!c) return null; const l = c.l || 0, r = c.r || 0, t = c.t || 0, b = c.b || 0; return (l || r || t || b) ? { l, r, t, b } : null; }
 function drawVisual(ctx, src, sw, sh, clip, tf, W, H, sub) {
+  if (clip.shape) { const M = ctx.getTransform(), q = Math.abs(tf.scale) * (Math.hypot(M.a, M.b) || 1); src = shapeCanvas(clip.shape, sw * q, sh * q, W * q); }
   if (!src || !sw || !sh) return;
-  const cr = cropOf(clip);
+  const cr = cropOf(clip), W0 = sw, H0 = sh;   // 원본 전체 크기
   const nw = src.videoWidth || src.naturalWidth || src.width || sw, nh = src.videoHeight || src.naturalHeight || src.height || sh;   // 실제 픽셀
   let sx = 0, sy = 0, sW = nw, sH = nh;
   if (cr) { sx = nw * cr.l; sy = nh * cr.t; sW = Math.max(1, nw * (1 - cr.l - cr.r)); sH = Math.max(1, nh * (1 - cr.t - cr.b)); sw = sw * (1 - cr.l - cr.r); sh = sh * (1 - cr.t - cr.b); }
@@ -676,10 +799,10 @@ function drawVisual(ctx, src, sw, sh, clip, tf, W, H, sub) {
   const blit = sub && !cr
     ? (g, x, y, w, h) => g.drawImage(src, 0, 0, nw, nh, x + sub.x / sw * w, y + sub.y / sh * h, sub.w / sw * w, sub.h / sh * h)
     : (g, x, y, w, h) => g.drawImage(src, sx, sy, sW, sH, x, y, w, h);
-  const fit = Math.min(W / sw, H / sh);
+  const fit = fitOf(clip, sw, sh, W, H);
   const s = fit * tf.scale, dw = sw * s, dh = sh * s;
   const adj = adjOf(clip);
-  if (adj) src = adjusted(src, nw, nh, adj, Math.max(1, (sub && !cr ? nw / (sub.w / sw) : sW) / dw));   // 선명도 폭 = 화면 1px (가로 1080 기준) — 원본 크기·미리보기 배율이 달라도 비슷하게   // 배경 흐림도 조정한 색으로
+  if (adj) src = adjusted(src, nw, nh, adj, Math.max(1, (sub && !cr ? nw / (sub.w / sw) : sW) / dw), Math.max(1, nw / (sub ? sub.w : clip.shape ? nw : W0) * Math.min(W0, H0) / 1080));   // 선명도 폭 = 화면 1px (가로 1080 기준) — 원본 크기·미리보기 배율이 달라도 비슷하게   // 배경 흐림도 조정한 색으로
   if (clip.bgBlur && !sub) drawBgBlur(ctx, src, sx, sy, sW, sH, clip.bgBlur, tf.opacity, W, H);
   const [cx, cy] = clipCenter(W, H, tf);
   ctx.save();
@@ -877,7 +1000,7 @@ function templateHole(project, t, getSource, W, H) {
 // 컷이 놓인 영상 줄: 메인 줄에 영상이 있으면 메인 줄, 비어 있으면(2026-12-18부터 쇼츠는 메인 줄을 비우고 그 위 줄에서 편집)
 // 영상·사진이 있는 줄 중 가장 아래 줄(템플릿 줄 빼고)
 function baseVideoTrack(project) {
-  const vis = (c) => c.type === 'video' || c.type === 'image' || (c.type === 'compound' && !c.tpl);
+  const vis = (c) => c.type === 'video' || (c.type === 'image' && !c.shape) || (c.type === 'compound' && !c.tpl);
   const main = project.tracks.find(tr => tr.main);
   if (main && project.clips.some(c => c.track === main.id && vis(c))) return main;
   for (let i = project.tracks.length - 1; i >= 0; i--) {
@@ -889,7 +1012,7 @@ function baseVideoTrack(project) {
 // 메인 영상이 화면에 차지하는 칸 (없으면 null)
 function mainRect(project, t, getSource, W, H) {
   const main = baseVideoTrack(project);
-  const mc = main && project.clips.find(c => c.track === main.id && c.type !== 'audio' && isActive(c, t));
+  const mc = main && project.clips.find(c => c.track === main.id && c.type !== 'audio' && !c.shape && isActive(c, t));
   if (!mc || mc.type === 'compound' || mc.type === 'text') return null;
   const s = getSource(mc); if (!s || !s.w || !s.h) return null;
   const tf = transformAt(mc, t), cr = cropOf(mc);
@@ -933,8 +1056,12 @@ const TRANS = {
   flash: { name: '화이트 플래시', dur: 0.4 },
   white: { name: '화이트 디졸브', dur: 1 },
   cross: { name: '크로스 디졸브', dur: 0.6, mix: true },
-  blur: { name: '블러 디졸브', dur: 0.8, mix: true }
+  blur: { name: '블러 디졸브', dur: 0.8, mix: true },
+  slide: { name: '슬라이드', dur: 0.3, mix: true, dir: true },   // 휙 넘기기 3가지. dir = 화면이 움직이는 쪽(left·right·up·down, 없으면 left)
+  whip: { name: '휩 팬', dur: 0.3, mix: true, dir: true },
+  zoom: { name: '줌 인', dur: 0.3, mix: true }
 };
+const TRANS_DIR = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
 const transClip = (c) => c.type === 'video' || c.type === 'image';
 function prevCut(scope, b) {   // 같은 줄에서 바로 앞에 붙은 영상·사진
   if (!transClip(b)) return null;
@@ -951,7 +1078,7 @@ function transPairs(scope) {
     const x = b.trans; if (!x || !TRANS[x.type]) continue;
     const a = prevCut(scope, b); if (!a || (x.with && x.with !== a.id)) continue;
     const half = Math.min((+x.dur > 0 ? +x.dur : TRANS[x.type].dur) / 2, a.dur / 2, b.dur / 2);   // 짧은 컷이면 컷 반까지만 — 앞뒤 전환이 서로 안 겹침
-    out.push({ a, b, type: x.type, cut: b.start, half });
+    out.push({ a, b, type: x.type, cut: b.start, half, dir: TRANS_DIR[x.dir] ? x.dir : 'left' });
   }
   return out;
 }
@@ -961,6 +1088,7 @@ function whiteAmount(type, u) {
   if (type === 'flash') return u < 0 ? clamp01((u + 0.35) / 0.35) : Math.pow(clamp01(1 - u), 1.6);   // 확 번쩍하고 천천히 빠짐
   return smooth(1 - Math.abs(u));
 }
+const easeIO = (u) => { u = clamp01(u); return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(2 - 2 * u, 3) / 2; };   // 천천히 → 휙 → 천천히
 const transCvs = [];
 function transLayer(i, like) {
   const cv = transCvs[i] || (transCvs[i] = document.createElement('canvas'));
@@ -969,14 +1097,82 @@ function transLayer(i, like) {
   g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.clearRect(0, 0, cv.width, cv.height);
   return [cv, g];
 }
+// 컷 그림이 차지하는 칸(화면 안쪽, 정수 px) — 위아래가 검은 가로 영상이면 그 띠 안에서만 넘어가게
+function transBox(list, k, W, H, cw, ch) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [c, tf, s] of list) {
+    if (c.bgBlur) return { x: 0, y: 0, w: cw, h: ch };   // 배경 흐림은 화면을 꽉 채움
+    const cr = cropOf(c), sw = s.w * (cr ? 1 - cr.l - cr.r : 1), sh = s.h * (cr ? 1 - cr.t - cr.b : 1);
+    const f = fitOf(c, sw, sh, W, H) * tf.scale, r = (tf.rot || 0) * Math.PI / 180, C = Math.abs(Math.cos(r)), S = Math.abs(Math.sin(r));
+    const bw = (sw * C + sh * S) * f, bh = (sw * S + sh * C) * f, [cx, cy] = clipCenter(W, H, tf);
+    x0 = Math.min(x0, cx - bw / 2); x1 = Math.max(x1, cx + bw / 2); y0 = Math.min(y0, cy - bh / 2); y1 = Math.max(y1, cy + bh / 2);
+  }
+  const x = Math.max(0, Math.floor(x0 * k + 0.01)), y = Math.max(0, Math.floor(y0 * k + 0.01)), w = Math.min(cw, Math.ceil(x1 * k - 0.01)) - x, h = Math.min(ch, Math.ceil(y1 * k - 0.01)) - y;
+  return w > 1 && h > 1 ? { x, y, w, h } : { x: 0, y: 0, w: cw, h: ch };
+}
+// 그림을 여러 장 겹쳐 평균 — 번짐. step(g, 세기) 이 판을 조금 옮기거나 키움. 반씩 줄여 가며 5번 = 32장을 겹친 것과 같음
+function transSmear(cv, size, step) {
+  let from = cv;
+  for (let i = 0, f = 0.5; i < 5; i++, f /= 2) {
+    const [to, g] = transLayer(5 + i % 2, size);
+    g.globalAlpha = 0.5;
+    g.save(); step(g, -f / 2); g.drawImage(from, 0, 0); g.restore();
+    g.globalCompositeOperation = 'lighter';
+    g.save(); step(g, f / 2); g.drawImage(from, 0, 0); g.restore();
+    from = to;
+  }
+  return from;
+}
+// 휙 넘기기: A·B = 앞뒤 컷을 그린 판, b = 넘어가는 칸
+function drawSwipe(ctx, A, B, p, u, b) {
+  const q = easeIO((u + 1) / 2), bell = smooth(1 - Math.abs(u));
+  const cut = (g, cv, x, y) => g.drawImage(cv, b.x, b.y, b.w, b.h, x, y, b.w, b.h);
+  // 칸 밖은 거울처럼 뒤집어 이어 붙임 — 번지거나 작아져도 빈 곳이 안 보임
+  const tile = (g, cv, x, y, i, j) => { g.save(); g.translate(x + (i % 2 ? b.w : 0), y + (j % 2 ? b.h : 0)); g.scale(i % 2 ? -1 : 1, j % 2 ? -1 : 1); cut(g, cv, 0, 0); g.restore(); };
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
+  ctx.beginPath(); ctx.rect(b.x, b.y, b.w, b.h); ctx.clip();
+  if (p.type === 'zoom') {
+    // 앞 컷은 1 → 4배 쪽으로, 뒤 컷은 1/4 → 1배 쪽으로 같은 빠르기로 커지고, 가장 빠른 가운데서 바뀜
+    const Z = Math.log(4), m = smooth((u / 0.2 + 1) / 2), size = { width: b.w, height: b.h }, cx = b.w / 2, cy = b.h / 2;
+    const [cv, g] = transLayer(4, size);
+    const put = (src, s, al) => {
+      g.globalAlpha = al; g.setTransform(s, 0, 0, s, cx - cx * s, cy - cy * s);
+      const n = Math.max(0, Math.ceil((1 / s - 1) / 2)); for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) tile(g, src, i * b.w, j * b.h, i, j);
+    };
+    const e = 0.5 * bell, mid = 0.484 * e;   // 번짐이 키우는 쪽으로만 가므로 그 평균만큼 미리 작게 — 움직임이 되돌아가지 않게
+    if (m < 1) put(A, Math.exp(q * Z - mid), 1 - m);
+    g.globalCompositeOperation = 'lighter';
+    if (m > 0) put(B, Math.exp((q - 1) * Z - mid), m);
+    const out = e > 0.004 ? transSmear(cv, size, (h, f) => { const s = Math.exp(e * (f + Math.abs(f))); h.translate(cx - cx * s, cy - cy * s); h.scale(s, s); }) : cv;   // 키우는 쪽으로만 번짐 — 가장자리가 비지 않게
+    ctx.drawImage(out, b.x, b.y); ctx.restore(); return;
+  }
+  const [dx, dy] = TRANS_DIR[p.dir], len = dx ? b.w : b.h;
+  if (p.type === 'slide') {
+    const o = Math.round(q * len);
+    if (o < len) cut(ctx, A, b.x + dx * o, b.y + dy * o);
+    if (o > 0) cut(ctx, B, b.x + dx * (o - len), b.y + dy * (o - len));
+    ctx.restore(); return;
+  }
+  // 휩 팬: 빠를수록 움직이는 쪽으로 길게 번짐
+  const L = 0.6 * len * bell, o = q * len, mg = Math.ceil(0.3 * len) + 2, mx = dx ? mg : 0, my = dy ? mg : 0;
+  const size = { width: b.w + mx * 2, height: b.h + my * 2 }, [cv, g] = transLayer(4, size);
+  for (const [src, i] of [[A, -1], [A, 0], [B, 1], [B, 2]]) {   // 앞 컷(거울) · 앞 컷 · 뒤 컷 · 뒤 컷(거울)
+    const at = o - i * len; if (Math.abs(at) >= len + mg) continue;
+    const odd = i === -1 || i === 2;
+    tile(g, src, mx + dx * at, my + dy * at, odd && dx ? 1 : 0, odd && dy ? 1 : 0);
+  }
+  const out = L > 0.5 ? transSmear(cv, size, (h, f) => h.translate(dx * f * L, dy * f * L)) : cv;
+  ctx.drawImage(out, b.x - mx, b.y - my); ctx.restore();
+}
 function drawTransition(ctx, p, t, getSource, pre, k, W, H, fps) {
   const u = Math.max(-1, Math.min(1, (t - p.cut) / p.half)), like = ctx.canvas;
   const layer = (i, c, at, hold) => {   // 컷 하나를 빈 판에 그림 (그림 있는 곳만 채워짐 — 마스크·자르기·회전 그대로)
-    const s = getSource({ ...c, id: pre + c.id, _hold: hold }); if (!s) return null;
+    const s = getSource({ ...c, id: pre + c.id, _hold: hold, _tr: true }); if (!s) return null;
     const [cv, g] = transLayer(i, like);
     g.save(); g.setTransform(k, 0, 0, k, 0, 0); drawVisual(g, s.src, s.w, s.h, c, transformAt(c, at), W, H, s.sub); g.restore();
     return cv;
   };
+  const boxOf = (c, at) => { const s = getSource({ ...c, id: pre + c.id, _hold: c === p.a, _tr: true }); return s && [c, transformAt(c, at), s]; };
   const put = (cv) => { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(cv, 0, 0); ctx.restore(); };
   if (!TRANS[p.type].mix) {
     const before = t < p.cut - EDGE_EPS, cv = layer(0, before ? p.a : p.b, t); if (!cv) return;
@@ -985,8 +1181,10 @@ function drawTransition(ctx, p, t, getSource, pre, k, W, H, fps) {
     put(cv); return;
   }
   const aEnd = p.a.start + p.a.dur - 1 / fps;
-  const A = layer(0, p.a, Math.min(t, Math.max(p.a.start, aEnd)), true), B = layer(1, p.b, Math.max(t, p.b.start));
+  const ta = Math.min(t, Math.max(p.a.start, aEnd)), tb = Math.max(t, p.b.start);
+  const A = layer(0, p.a, ta, true), B = layer(1, p.b, tb);
   if (!A || !B) { if (A || B) put(A || B); return; }   // 한쪽이 아직 안 열렸으면 있는 쪽만
+  if (p.type === 'slide' || p.type === 'whip' || p.type === 'zoom') { drawSwipe(ctx, A, B, p, u, transBox([boxOf(p.a, ta), boxOf(p.b, tb)].filter(Boolean), k, W, H, like.width, like.height)); return; }
   const m = p.type === 'blur' ? smooth((u / 0.7 + 1) / 2) : (u + 1) / 2;
   const [mix, g] = transLayer(2, like);
   g.globalAlpha = 1 - m; g.drawImage(A, 0, 0); g.globalCompositeOperation = 'lighter'; g.globalAlpha = m; g.drawImage(B, 0, 0);   // 더하기로 섞어야 가운데서 어두워지지 않음
@@ -1000,8 +1198,9 @@ function drawTransition(ctx, p, t, getSource, pre, k, W, H, fps) {
   put(bl);
 }
 
-function renderFrame(ctx, project, t, getSource, opts = {}) {
+function renderFrame(ctx, project, t, getMedia, opts = {}) {
   const W = project.width, H = project.height;
+  const getSource = (c) => c.shape ? { src: null, ...shapeSize(c.shape, W) } : getMedia(c);   // 도형은 파일이 없음 — 그림은 drawVisual 이 그때 크기로 만듦
   ctx.save();
   const k = opts.scale || 1;
   ctx.setTransform(k, 0, 0, k, 0, 0);
@@ -1054,4 +1253,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: clip.boxW ? Math.max(mw, w) : w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { ADJ, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { SHAPES, SHAPE_DEF, shapeSize, shapeCanvas, ADJ, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, ANIM_FULL, animLen, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

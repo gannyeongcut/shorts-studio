@@ -938,3 +938,7 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 .note-band .nb-h.l { left: 0; }
 .note-pin.has-band { width: 10px; } .note-band .nb-h.r { right: -3px; }
 .note-band .nb-h:hover { background: rgba(255,255,255,.35); border-radius: 2px; }
+.preset-btn .tp-font { position: absolute; right: 5px; top: 4px; max-width: calc(100% - 10px); font-size: 9px; line-height: 1.2; color: rgba(255,255,255,.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.preset-btn .an-mine ~ .tp-font { max-width: calc(100% - 58px); }
+#textPresetList .sample-box { height: 74px; align-items: flex-end; }   /* 위 12px = 글꼴명 자리 */
+#textPresetList .sample-cv { object-fit: contain; }   /* 칸 너비가 달라도 글자가 찌그러지지 않게 */

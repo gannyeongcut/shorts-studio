@@ -6720,11 +6720,10 @@ document.documentElement.classList.add('notop');   // 위 메뉴 줄 없음 — 
 $('#right').prepend($('#btnExport'));   // 내보내기는 오른쪽 칸 위
 if (IS_MAC) document.documentElement.classList.add('mac');   // 윈도우도 홈·메뉴 버튼·프로젝트 이름 없이 (2026-12-20 사용자)
 {
-  // 재생 줄은 플레이어 칸 아래로 튀어나와 타임라인 도구 줄 가운데 자리를 차지 — 플레이어 칸이 ㅗ 모양으로 내려옴, 그만큼 미리보기 크게 (2026-12-19 사용자 그림)
+  // 플레이어 칸이 타임라인 도구 줄 가운데 자리까지 내려옴 (style.css #center margin-bottom), 그만큼 미리보기 크게 (2026-12-19 사용자 그림, 2026-12-21 재생 줄 없앰)
   let fitTransport = () => {
     const c = $('#center').getBoundingClientRect(), t = $('#tlTools').getBoundingClientRect(), tl = $('#timeline').getBoundingClientRect();
     if (!t.height) return;
-    $('#transport').style.height = Math.max(30, t.bottom - c.bottom) + 'px';
     // 타임라인 칸 = ㄷ 모양: 재생 줄 자리(+틈 5px)만큼 위에서 파냄, 모서리 6px 둥글게 (2026-12-19 사용자)
     const W = tl.width, H = tl.height, r = 6, g = 5, a = c.left - g - tl.left, b = c.right + g - tl.left, d = t.bottom + g - tl.top;
     $('#timeline').style.clipPath = `path('M ${r} 0 H ${a - r} Q ${a} 0 ${a} ${r} V ${d - r} Q ${a} ${d} ${a + r} ${d} H ${b - r} Q ${b} ${d} ${b} ${d - r} V ${r} Q ${b} 0 ${b + r} 0 H ${W - r} Q ${W} 0 ${W} ${r} V ${H - r} Q ${W} ${H} ${W - r} ${H} H ${r} Q 0 ${H} 0 ${H - r} V ${r} Q 0 0 ${r} 0 Z')`;

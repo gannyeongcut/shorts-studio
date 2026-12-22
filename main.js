@@ -198,6 +198,15 @@ ipcMain.on('focus-window', (_e, id) => { const w = BrowserWindow.fromId(+id); if
 // 앱 전체 메모리 (모든 프로세스 합, MB) — 성능 측정용
 ipcMain.handle('mem', () => Math.round(app.getAppMetrics().reduce((a, p) => a + (p.memory.workingSetSize || 0), 0) / 1024));
 ipcMain.on('export-done', (_e, code) => { W(_e).__allowClose = true; try { fs.rmSync(app.getPath('userData'), { recursive: true, force: true }); } catch { } app.exit(code || 0); });
+// 강냉컷 다시 켜기 (홈 왼쪽 아래 단추, 2026-12-21 사용자 「기능 추가할 때마다 껐다 켜 달라 하기 그래서」) — 창마다 저장하고 닫은 뒤 다시 켬.
+// 창이 8초 안에 안 닫히면(내보내는 중 등) 그냥 끔. 한 번만 켜지기 잠금은 꺼질 때 풀리고 새 강냉컷이 그 뒤에 켜짐
+let relaunching = false;
+ipcMain.on('relaunch-app', () => {
+  if (relaunching) return; relaunching = true;
+  app.relaunch();
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('save-and-close');
+  setTimeout(() => { BrowserWindow.getAllWindows().forEach(x => { x.__allowClose = true; }); app.quit(); }, 8000);
+});
 ipcMain.on('really-close', (e) => { const w = W(e); w.__allowClose = true; w.close(); });
 ipcMain.on('show-item', (_e, p) => shell.showItemInFolder(p));
 ipcMain.on('open-path', (_e, p) => { shell.openPath(p); });

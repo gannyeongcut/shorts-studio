@@ -140,7 +140,7 @@ function drawCompound(ctx, clip, tf, t, getSource, opts, W, H) {
 }
 
 // 클립이 그 시각에 보이나 — 1ms 안쪽 차이는 같은 칸으로 봄.
-// 바깥 도구가 시작을 4.800001·4.966667처럼 칸 시각보다 아주 조금 늦게 적어도 그 칸에 앞 컷이 한 칸 더 나오지 않게 (2026-12-14 천강 세션 보고)
+// 바깥 도구가 시작을 4.800001·4.966667처럼 칸 시각보다 아주 조금 늦게 적어도 그 칸에 앞 컷이 한 칸 더 나오지 않게 (2026-12-14 쇼츠 세션 보고)
 const EDGE_EPS = 1e-3;
 function isActive(clip, t) { return t >= clip.start - EDGE_EPS && t < clip.start + clip.dur - EDGE_EPS; }
 
@@ -244,6 +244,71 @@ const popS = (p) => p < 0.6 ? 0.3 + p / 0.6 * 0.95 : 1.25 - (p - 0.6) / 0.4 * 0.
   ['fadeCharsOut', { side: 'out', name: '흐리게', state: (k, { n }) => ({ fx: (i) => ({ a: 1 - charP(k, n, n - 1 - i, 3) }) }) }],
   ['dropChars', { side: 'out', name: '떨어지기', state: (k, { n }) => ({ fx: (i) => { const p = charP(k, n, n - 1 - i, 2); return { a: 1 - p, dy: p * 0.6 }; } }) }],
 ].forEach(([k, v]) => registerTextAnim(k, v));
+// 글자 그림 전체를 키우거나 흔드는 애니메이션 (raster). 이름표(key)의 my 는 개인 파일에 있던 때 이름 — 이미 넣은 자막이 있어 안 바꿈
+{
+  // 표 a 를 0→1 로 읽기 (사이는 직선으로)
+  const at = (a, k) => { const p = Math.max(0, Math.min(1, k)) * (a.length - 1), i = Math.min(a.length - 2, Math.floor(p)); return a[i] + (a[i + 1] - a[i]) * (p - i); };
+  const centerOf = (cv, rect, clip) => {
+    let cx = rect.x + rect.w / 2, cy = rect.y + rect.h / 2;
+    if (!(clip.kfs && clip.kfs.pos)) {   // 화면 끝에 걸친 글자는 칸이 잘려 가운데가 어긋남 → 자리 값으로
+      if (rect.x <= 0 || rect.x + rect.w >= cv.width) cx = cv.width / 2 * (1 + (clip.x || 0));
+      if (rect.y <= 0 || rect.y + rect.h >= cv.height) cy = cv.height / 2 * (1 - (clip.y || 0));
+    }
+    return [cx, cy];
+  };
+  const drawScaled = (g, cv, x, y, s) => { g.save(); g.translate(x, y); g.scale(s, s); g.translate(-x, -y); g.imageSmoothingQuality = 'high'; g.drawImage(cv, 0, 0); g.restore(); };
+  // 커지며 나타나기. up: 커지기 시작하는 점(글자 크기 배수) — 0 = 글자 가운데, 1.2 = 글자 위쪽(내려오면서 커짐)
+  const ZOOM = [0.015, 0.165, 0.338, 0.501, 0.651, 0.786, 0.895, 0.971, 1];   // 1/60초마다의 크기
+  const zoomIn = (name, up) => ({
+    side: 'in', name, inDur: 8 / 60,
+    raster(ctx, cv, amt, { rect, k, clip }) {
+      const [cx, cy] = centerOf(cv, rect, clip), lines = String(clip.text || '').split('\n').length;
+      const d = up ? rect.fontPx * (up + (lines - 1) / 2) : 0, r = (clip.rot || 0) * Math.PI / 180;
+      drawScaled(ctx, cv, cx + Math.sin(r) * d, cy - Math.cos(r) * d, at(ZOOM, k));
+    }
+  });
+  registerTextAnim('myDropZoom', zoomIn('위에서 커지며', 1.2));
+  registerTextAnim('myCenterZoom', zoomIn('가운데서 커지며', 0));
+
+  // 확 커졌다 제 크기로 돌아오고, 흐린 잔상이 바깥으로 번지다 사라짐. 1/30초마다: 글자 크기 · 잔상 바깥쪽 크기 · 안쪽 크기 · 진하기
+  const MAIN = [0.156, 0.44, 0.70, 0.92, 1.087, 1.118, 1.083, 1.021, 1, 1, 1, 1, 1, 1, 1];
+  const HEAD = [1, 1, 1, 1, 1.087, 1.28, 1.44, 1.476, 1.50, 1.52, 1.52, 1.525, 1.525, 1.525, 1.525];
+  const TAIL = [1, 1, 1, 1, 1.087, 1.12, 1.19, 1.31, 1.39, 1.43, 1.46, 1.48, 1.49, 1.50, 1.50];
+  const FADE = [0, 0, 0, 0, 0, 0.75, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0.02, 0];
+  const COPIES = 12;   // 겹쳐서 번지게 할 잔상 장수
+  let buf = null;
+  registerTextAnim('myGhostPop', {
+    side: 'in', name: '커지며 잔상', inDur: 14 / 30,
+    raster(ctx, cv, amt, { rect, k, clip }) {
+      const [cx, cy] = centerOf(cv, rect, clip), fade = at(FADE, k);
+      if (fade > 0) {
+        if (!buf) buf = document.createElement('canvas');
+        buf.width = cv.width; buf.height = cv.height;   // 크기를 넣으면 비워짐
+        const g = buf.getContext('2d'), a = at(TAIL, k), b = at(HEAD, k);
+        g.globalCompositeOperation = 'lighter'; g.globalAlpha = 1 / COPIES;   // 여러 크기의 평균 = 움직임 번짐
+        for (let i = 0; i < COPIES; i++) drawScaled(g, cv, cx, cy, a + (b - a) * i / (COPIES - 1));
+        ctx.save(); ctx.globalAlpha *= fade; ctx.drawImage(buf, 0, 0); ctx.restore();
+      }
+      drawScaled(ctx, cv, cx, cy, at(MAIN, k));
+    }
+  });
+
+  // 떨림: 자막 효과 「등장 + ! 떨림」에서 등장만 뺀 것 (app.js 의 WOBBLE_X·Y 와 같은 값, 0.5초 한 바퀴를 되풀이). 「!」가 없어도 됨
+  const WX = [545.5, 550.5, 557, 557.3, 551, 546, 543.5, 543, 546, 552, 555.5, 556, 553.5, 550, 547.6, 547, 550, 553, 556.1, 556.5, 553, 549, 549, 552, 555, 555, 551.2, 545, 546, 546];
+  const WY = [1311, 1310.5, 1320, 1331, 1338, 1337.9, 1332.3, 1324, 1317.5, 1317.5, 1325.5, 1337, 1345, 1345.5, 1339, 1331, 1327, 1326.5, 1332, 1341, 1346.5, 1346.5, 1343, 1339.5, 1342.5, 1353.5, 1360.5, 1360, 1348.5, 1325.5];
+  const mid = (a) => a.reduce((p, q) => p + q) / a.length, MX = mid(WX), MY = mid(WY), WAMP = 0.85;
+  const loopAt = (a, t) => { const p = t * 60, i = Math.floor(p + 1e-6), f = Math.max(0, p - i), n = a.length; return a[i % n] + (a[(i + 1) % n] - a[i % n]) * f; };
+  const tremble = {
+    side: 'in', name: '떨림', inDur: ANIM_FULL,   // 처음에는 자막 끝까지, 「길이」로 멈추는 때를 정함
+    raster(ctx, cv, amt, { k, lt, clip }) {
+      const left = k > 0 ? lt / k - lt : 9, ends = k > 0 && lt / k < (clip.dur || 0) - 0.02;
+      const s = cv.width / 1080 * WAMP * (ends ? Math.min(1, left / 0.08) : 1);   // 중간에 멈출 때만 0.08초 동안 제자리로
+      ctx.drawImage(cv, (loopAt(WX, lt) - MX) * s, (loopAt(WY, lt) - MY) * s);
+    }
+  };
+  registerTextAnim('myTremble', tremble);
+  registerTextAnim('myShakeY', { ...tremble, side: 'old' });   // 옛 이름으로 넣은 자막용 (고르는 칸에는 안 나옴)
+}
 // 지금 시각에 걸리는 애니메이션 (없으면 null)
 function textAnimAt(clip, lt) {
   const a = clip.anim; if (!a || lt == null) return null;

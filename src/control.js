@@ -11,7 +11,8 @@ function noteModal(note) {
   return new Promise((resolve) => {
     const m = document.createElement('div'); m.className = 'modal';
     const isNew = !note.id;
-    m.innerHTML = `<div class="modal-box note-box"><h2>${isNew ? '메모 남기기' : '메모'} <span class="mini">${fmtTC(note.t)}</span></h2>
+    const KIND = { brief: '시킨 일', fix: '확인 필요', decision: 'Claude' };
+    m.innerHTML = `<div class="modal-box note-box"><h2>${isNew ? '메모 남기기' : (KIND[note.kind] ? `<span class="note-kind k-${note.kind}">${KIND[note.kind]}</span> ` : '') + '메모'} <span class="mini">${fmtTC(note.t)}</span></h2>
       <textarea class="note-txt" rows="3" placeholder="예: 여기 말끝 잘림 / 이 컷 빼 / 자막 늦음">${escapeHtml(note.text || '')}</textarea>
       ${note.reply ? `<div class="note-reply"><b>처리 메모</b> ${escapeHtml(note.reply)}</div>` : ''}
       <div class="btns">
@@ -32,26 +33,21 @@ function noteModal(note) {
     m.addEventListener('mousedown', (e) => { if (e.target === m) close(null); });
   });
 }
-async function addNoteHere() {
+// 새 메모·메모 열기 = 왼쪽 「메모」 탭에서 (2026-12-21 사용자 — 창 대신). 탭 그리기는 app.js renderMemoPane
+async function addNoteHere(t2) {
   if (homeOpen) return;
   if (scopePath.length) { toast('메모는 바깥 타임라인에서 남겨요 (Esc로 복합 클립에서 나온 뒤)'); return; }
   if (player.playing) player.pause();
-  const t = time, r = await noteModal({ t, text: '' });
-  if (!r || !r.text) return;
-  const before = snapshot();
-  notesOf().push({ id: 'n' + uid(), t: +t.toFixed(3), text: r.text, done: false, reply: '', at: Date.now() });
-  notesOf().sort((a, b) => a.t - b.t);
-  commit(before); renderTimeline(); toast('메모를 남겼어요 — Claude에게 「메모 처리해」라고 하면 돼요', 3000);
+  memoNewT = time; memoNewT2 = t2 > time + 0.05 ? +t2 : null; memoEdit = 'new'; memoSel = null; memoSide = 'req'; memoEdArea = guessArea();   // 항목 = 고른 클립으로, 안 골랐으면 기타
+  openMemoTab(); renderMemoPane(true);
 }
 async function openNote(id) {
   const n = notesOf().find(x => x.id === id); if (!n) return;
-  seek(n.t);
-  const r = await noteModal(n); if (!r) return;
-  const before = snapshot();
-  if (r.act === 'delete') root.notes = notesOf().filter(x => x.id !== id);
-  else if (r.act === 'toggle') { n.done = !n.done; if (r.text) n.text = r.text; }
-  else if (r.text) n.text = r.text;
-  commit(before); renderTimeline();
+  if (player.playing) player.pause();
+  seek(n.t); memoEdit = null; memoSel = n.kind === 'brief' ? null : n.id;
+  memoList = n.done ? 'done' : 'open'; if (n.kind !== 'brief') memoSide = memoSideOf(n);   // 완료한 메모 핀이면 완료 칸으로, 요청·보고도 그 메모 쪽으로
+  revealTime(n.t); markPins(); openMemoTab(); renderMemoPane(true);
+  if (n.kind === 'brief') { const p = $('#tab-memo'); if (p) p.scrollTop = 0; }
 }
 // 눈금 줄에 핀 그리기 (renderRuler 뒤에 덧붙임)
 const _renderRuler = renderRuler;
@@ -59,14 +55,63 @@ renderRuler = function (dur) {
   _renderRuler(dur);
   if (scopePath.length || !root) return;
   for (const n of notesOf()) {
-    const d = document.createElement('div'); d.className = 'note-pin' + (n.done ? ' done' : '');
+    if (n.kind === 'brief') continue;   // 시킨 일은 메모 탭 맨 위에 늘 보여서 핀은 안 그림 (0초 근처 핀 누르기를 방해해서, 2026-12-21 사용자)
+    // C) 핀 색 = 메모 종류 (2026-12-21 사용자): 사용자 메모 노랑 · 시킨 일 파랑 · 손볼 곳 주황 · Claude 보라 · 완료 초록
+    // 누르는 자리는 핀 모양보다 넓게(가로 20px) — 핀 근처를 눌러도 재생선이 안 움직이고 그 메모가 열림 (2026-12-21 사용자)
+    const d = document.createElement('div'); d.className = 'note-pin' + (n.kind ? ' k-' + n.kind : '') + (n.done ? ' done' : '') + (n.id === memoSel ? ' sel' : ''); d.dataset.id = n.id; d.innerHTML = '<i class="np"></i>';
     d.style.left = n.t * pps + 'px';
-    d.title = (n.done ? '✔ ' : '') + n.text + (n.reply ? '\n— ' + n.reply : '') + '\n(클릭 = 열기)';
+    if (n.t2 > n.t) {   // 구간 메모: 핀 오른쪽으로 끝까지 띠
+      const band = document.createElement('div'); band.className = 'note-band' + (n.kind ? ' k-' + n.kind : '') + (n.done ? ' done' : '') + (n.id === memoSel ? ' sel' : '');
+      band.dataset.id = n.id; band.style.left = n.t * pps + 'px'; band.style.width = Math.max(2, (n.t2 - n.t) * pps) + 'px'; band.title = d.title || '';
+      band.addEventListener('mousedown', (e) => { e.stopPropagation(); e.preventDefault(); const h = e.target.closest('.nb-h'); if (h) noteBandDrag(n, band, d, h.dataset.e, e); else openNote(n.id); });
+      d.classList.add('has-band');   // 핀 누르는 자리를 왼쪽 반만 — 띠 왼쪽 끝 손잡이가 핀에 안 가리게
+      band.innerHTML = '<i class="nb-h l" data-e="l" title="끌어서 시작 바꾸기"></i><i class="nb-h r" data-e="r" title="끌어서 끝 바꾸기"></i>';
+      tlRuler.appendChild(band);
+    }
+    d.title = ({ brief: '[시킨 일] ', fix: '[확인 필요] ', decision: '[Claude] ' }[n.kind] || (n.by === 'claude' ? '[Claude] ' : '[내 메모] ')) + (n.done ? '✔ ' : '') + n.text + (n.reply ? '\n— ' + n.reply : '') + '\n(클릭 = 열기)';
     d.addEventListener('mousedown', (e) => { e.stopPropagation(); e.preventDefault(); openNote(n.id); });
     tlRuler.appendChild(d);
   }
+  renderMemoPane();   // 메모 탭 목록·탭 숫자도 맞춤 (글 쓰는 중이면 안 건드림)
 };
+// 구간 메모 띠 양끝 끌기 = 시작·끝 바꾸기 (2026-12-21 사용자) — 놓을 때 한 번에 되돌리기 한 단계. 0.1초보다 좁게는 안 줄어듦
+function noteBandDrag(n, band, pin, edge, e) {
+  if (player.playing) player.pause();
+  const x0 = e.clientX, t0 = n.t, t20 = n.t2, D = Math.max(R.projectDuration(project), t20);   // 끝은 영상 끝까지 (원래 그보다 길면 거기까지)
+  let a = t0, b = t20;
+  const mv = (ev) => {
+    const dt = (ev.clientX - x0) / pps;
+    if (edge === 'l') a = Math.max(0, Math.min(t20 - 0.1, t0 + dt)); else b = Math.min(D, Math.max(t0 + 0.1, t20 + dt));
+    band.style.left = a * pps + 'px'; band.style.width = Math.max(2, (b - a) * pps) + 'px'; pin.style.left = a * pps + 'px';
+  };
+  const up = () => {
+    removeEventListener('mousemove', mv); removeEventListener('mouseup', up); document.body.style.cursor = '';
+    memoSel = n.id;
+    if (Math.abs(a - t0) < 1e-3 && Math.abs(b - t20) < 1e-3) { openNote(n.id); return; }
+    memoCommit(() => { n.t = +a.toFixed(3); n.t2 = +b.toFixed(3); notesOf().sort((p, q) => p.t - q.t); });
+    if (edge === 'l') seek(n.t);
+  };
+  addEventListener('mousemove', mv); addEventListener('mouseup', up); document.body.style.cursor = 'ew-resize';
+}
 // M 키는 keys.js 단축키 표에서 처리
+// 구간 메모 — 눈금 줄을 Shift+끌기 하면 그 구간에 메모 (2026-12-21 사용자). 짧게(0.1초 아래) 누르면 그냥 그 자리 메모
+tlRuler.addEventListener('mousedown', (e) => {
+  if (!e.shiftKey || e.button !== 0 || homeOpen || scopePath.length || e.target.closest('.note-pin, .note-band')) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (player.playing) player.pause();
+  const tAt = (x) => Math.max(0, Math.min(R.projectDuration(project), (x - tlRows.getBoundingClientRect().left) / pps));
+  const t0 = tAt(e.clientX); let t1 = t0;
+  const ghost = document.createElement('div'); ghost.className = 'note-band ghost'; tlRuler.appendChild(ghost);
+  const draw = () => { const a = Math.min(t0, t1), b = Math.max(t0, t1); ghost.style.left = a * pps + 'px'; ghost.style.width = Math.max(2, (b - a) * pps) + 'px'; };
+  draw();
+  const mv = (ev) => { t1 = tAt(ev.clientX); draw(); };
+  const up = () => {
+    removeEventListener('mousemove', mv); removeEventListener('mouseup', up); ghost.remove();
+    const a = Math.min(t0, t1), b = Math.max(t0, t1);
+    seek(a); addNoteHere(b - a >= 0.1 ? b : null);
+  };
+  addEventListener('mousemove', mv); addEventListener('mouseup', up);
+}, true);
 
 // ───────────────────────── 2) 손봄 기록 ─────────────────────────
 // 되돌리기 한 단계 = 한 줄. source: 'user'(사용자가 직접) | 'claude'(조작 통로로)
@@ -110,10 +155,61 @@ function logEdit(beforeTxt, how) {
   if (how) line.how = how;                     // 'undo' | 'redo' — 되돌린 것도 남겨야 최종 손봄이 맞게 셈
   fs.appendFileSync(path.join(projFolder, 'edits.jsonl'), JSON.stringify(line) + '\n');
 }
+// ── 메모별로 바뀐 것 (2026-12-21 사용자 「메모별로 되돌리기 꼭 하고 싶어」) ──
+// Claude 고치기(조작 통로) 한 번마다 바뀐 클립의 전·후를 root.noteEdits[메모 id] 에 쌓아 둠 → 메모 탭에서 그 메모로 바뀐 것만 되돌림.
+// 메모 id = edit 의 note(없으면 _pending 에 두었다가 다음 note_done 메모로). root 안에 두어서 Ctrl+Z 하면 기록도 같이 되돌아감
+let ctlNote = null;
+const shallowClip = (c) => { if (c.type !== 'compound') return c; const o = { ...c }; delete o.clips; return o; };   // 복합 클립은 안쪽 빼고 (안쪽은 따로 셈)
+function notePatch(a) {
+  const A = flatClips(a), B = flatClips(root), before = {}, after = {}, parent = {};
+  const same = (x, y) => JSON.stringify(shallowClip(x)) === JSON.stringify(shallowClip(y));
+  for (const [id, { c, parent: pa }] of B) { const o = A.get(id); if (!o || !same(o.c, c)) { after[id] = clone(o ? shallowClip(c) : c); if (o) before[id] = clone(shallowClip(o.c)); parent[id] = pa; } }
+  for (const [id, { c, parent: pa }] of A) if (!B.has(id)) { before[id] = clone(c); parent[id] = pa; }
+  const ta = (a.tracks || []).map(t => t.id), tb = (root.tracks || []).map(t => t.id);
+  const addedTracks = (root.tracks || []).filter(t => !ta.includes(t.id)).map(t => t.id);
+  const removedTracks = (a.tracks || []).map((t, i) => ({ t: clone(t), i })).filter(x => !tb.includes(x.t.id));
+  if (!Object.keys(before).length && !Object.keys(after).length && !addedTracks.length && !removedTracks.length) return null;
+  return { at: Date.now(), before, after, parent, addedTracks, removedTracks };
+}
+function recordNotePatch(beforeTxt) {
+  if (ctlSource !== 'claude' || !beforeTxt) return;
+  const pt = notePatch(JSON.parse(beforeTxt)); if (!pt) return;
+  root.noteEdits = root.noteEdits || {};
+  const k = ctlNote || '_pending'; (root.noteEdits[k] = root.noteEdits[k] || []).push(pt);
+}
+const notePatches = (id) => (root && root.noteEdits && root.noteEdits[id]) || [];
+// 그 메모로 바뀐 것 되돌리기. 그 뒤 사용자가 같은 클립을 또 고쳤으면(지금 모양 ≠ Claude가 바꾼 모양) 그 클립은 건드리지 않고 셈
+function revertNote(id) {
+  const ps = notePatches(id).slice().reverse(); let done = 0, skip = 0;
+  const same = (x, y) => JSON.stringify(shallowClip(x)) === JSON.stringify(shallowClip(y));
+  for (const pt of ps) {
+    const ids = new Set([...Object.keys(pt.before), ...Object.keys(pt.after)]);
+    for (const cid of ids) {
+      const cur = flatClips(root).get(cid), b = pt.before[cid], a = pt.after[cid];
+      const host = (pid) => pid ? (flatClips(root).get(pid) || {}).c : root;
+      if (a && !b) {   // Claude가 넣은 것 → 뺌
+        if (!cur) continue; if (!same(cur.c, a)) { skip++; continue; }
+        const h = host(cur.parent); if (h && h.clips) { h.clips = h.clips.filter(x => x.id !== cid); done++; }
+      } else if (!a && b) {   // Claude가 뺀 것 → 다시 넣음
+        if (cur) { skip++; continue; }
+        const h = host(pt.parent[cid]); if (h && h.clips) { h.clips.push(clone(b)); done++; } else skip++;
+      } else if (a && b) {   // Claude가 바꾼 것 → 전 모양으로
+        if (!cur) { skip++; continue; } if (!same(cur.c, a)) { skip++; continue; }
+        for (const k of Object.keys(cur.c)) if (k !== 'clips' && !(k in b)) delete cur.c[k];
+        Object.assign(cur.c, clone(b)); done++;
+      }
+    }
+    for (const tid of pt.addedTracks || []) if (!flatClips(root).size || ![...flatClips(root).values()].some(x => x.c.track === tid)) root.tracks = (root.tracks || []).filter(t => t.id !== tid);   // 넣었던 빈 줄 치움
+    for (const { t, i } of (pt.removedTracks || []).slice().reverse()) if (!(root.tracks || []).some(x => x.id === t.id)) root.tracks.splice(Math.min(i, root.tracks.length), 0, clone(t));
+  }
+  delete root.noteEdits[id];
+  return { done, skip };
+}
 const _commit = commit;
 commit = function (before) {
   _commit(before);
   try { logEdit(before); } catch (e) { console.warn('손봄 기록 실패', e); }
+  try { recordNotePatch(before); } catch (e) { console.warn('메모별 기록 실패', e); }
 };
 const _undo = undo, _redo = redo;
 undo = function () { const b = undoStack.length ? snapshot() : null; _undo(); try { if (b) logEdit(b, 'undo'); } catch (e) { console.warn(e); } };
@@ -379,8 +475,8 @@ async function rpc(method, p) {
       const reloaded = p.ops.map(op => op._reloaded).filter(Boolean);
       for (const m of reloaded) forgetMediaCache(m);
       if (reloaded.length) { player.resetAll(); renderMediaList(); }
-      ctlSource = 'claude';
-      try { commit(before); } finally { ctlSource = null; }
+      ctlSource = 'claude'; ctlNote = p.note ? String(p.note) : null;   // 메모를 처리하는 고치기면 그 메모에 기록
+      try { commit(before); } finally { ctlSource = null; ctlNote = null; }
       selection = [...new Set(touched)].filter(id => project.clips.some(c => c.id === id));
       renderTimeline(); renderInspector(); requestDraw();
       if (p.label) toast('Claude: ' + p.label, 3000);
@@ -389,11 +485,18 @@ async function rpc(method, p) {
     }
     case 'undo': { needOpen(); ctlSource = 'claude'; try { undo(); } finally { ctlSource = null; } return { ok: true }; }
     case 'redo': { needOpen(); ctlSource = 'claude'; try { redo(); } finally { ctlSource = null; } return { ok: true }; }
-    case 'notes': { needOpen(); const ns = (root.notes || []); return p.all ? ns : ns.filter(n => !n.done); }
-    case 'note_add': { needOpen(); const before = snapshot(); const n = { id: 'n' + uid(), t: +(+p.t).toFixed(3), text: String(p.text || ''), done: false, reply: '', at: Date.now(), by: 'claude' }; notesOf().push(n); notesOf().sort((a, b) => a.t - b.t); ctlSource = 'claude'; try { commit(before); } finally { ctlSource = null; } renderTimeline(); return n; }
+    case 'notes': {   // 기본 = 「요청」(사용자가 남긴 메모)만 — Claude가 자기가 남긴 확인 필요·메모를 다시 읽지 않게. who: user(기본)·claude·all
+      needOpen(); const who = p.who || 'user';
+      const ns = (root.notes || []).filter(n => n.kind !== 'brief' && (who === 'all' || (who === 'claude') === (n.by === 'claude' || n.kind === 'fix' || n.kind === 'decision')));
+      if (p.all) return ns;
+      const open = ns.filter(n => !n.done), picked = who === 'user' ? open.filter(n => n.ask) : [];
+      return picked.length ? picked : open;   // 사용자가 「이번에 맡길 것」을 골라 뒀으면 그것만 (2026-12-21)
+    }
+    case 'note_add': { needOpen(); const before = snapshot(); const n = { id: 'n' + uid(), t: +(+p.t).toFixed(3), text: String(p.text || ''), done: false, reply: '', at: Date.now(), by: 'claude', ...(['brief', 'fix', 'decision'].includes(p.kind) ? { kind: p.kind } : {}), ...(['edit', 'sub', 'narr', 'sound', 'screen', 'plan', 'etc'].includes(p.area) ? { area: p.area } : {}) }; notesOf().push(n); notesOf().sort((a, b) => a.t - b.t); ctlSource = 'claude'; try { commit(before); } finally { ctlSource = null; } renderTimeline(); return n; }
     case 'note_done': {
       needOpen(); const n = notesOf().find(x => x.id === p.id); if (!n) throw new Error('없는 메모: ' + p.id);
-      const before = snapshot(); n.done = p.done !== false; if (p.reply != null) n.reply = String(p.reply);
+      const before = snapshot(); n.done = p.done !== false; if (p.reply != null) n.reply = String(p.reply); if (n.done) delete n.ask;
+      if (n.done && root.noteEdits && root.noteEdits._pending) { (root.noteEdits[n.id] = root.noteEdits[n.id] || []).push(...root.noteEdits._pending); delete root.noteEdits._pending; }   // note 를 안 준 고치기는 이 메모 것으로
       ctlSource = 'claude'; try { commit(before); } finally { ctlSource = null; } renderTimeline(); return n;
     }
     case 'edit_log': {
@@ -547,7 +650,7 @@ window.addEventListener('beforeunload', () => {
 
 // ───────────────────────── 4) 자동 점검 (내보내기 전 흔한 실수 찾기) ─────────────────────────
 // 말 도중 끊긴 컷 · 1~2프레임 조각 · 메인 영상 빈틈 · 컷 밖으로 나간 자막 · 너무 짧은 자막 · 화면 밖으로 나간 자막 · 너무 크거나 작은 소리
-// 목소리 판정 — 쇼츠 도구 tlvoice.py 를 그대로 옮김 (같은 판정이어야 만든 결과가 검사를 그대로 통과함, 2026-12-14 천강 세션 대조)
+// 목소리 판정 — 쇼츠 도구 tlvoice.py 를 그대로 옮김 (같은 판정이어야 만든 결과가 검사를 그대로 통과함, 2026-12-14 쇼츠 세션 대조)
 //   pcm: 원본 s초부터 dur초를 가운데 채널(FC)·8000Hz로 읽어 10ms 칸마다 dB = 20·log10(RMS+1)
 const pcmMem = new Map();
 function pcmDb(file, s, dur) {
@@ -584,9 +687,9 @@ async function runChecks() {
   // 메인 영상 빈틈 (검은 화면)
   let cur = 0;
   for (const c of mains) { if (c.start - cur > F * 0.6) add(cur, 'gap', `메인 영상 빈틈 ${((c.start - cur) / F).toFixed(0)}프레임 (${(c.start - cur).toFixed(2)}초) — 검은 화면`, null); cur = Math.max(cur, c.start + c.dur); }
-  // 말 도중 끊긴 컷 — 쇼츠 도구 tlvoice.edge_voiced 와 같은 기준(2026-12-14 천강 세션 보고: 배경 소음을 말로 봄):
+  // 말 도중 끊긴 컷 — 쇼츠 도구 tlvoice.edge_voiced 와 같은 기준(2026-12-14 쇼츠 세션 보고: 배경 소음을 말로 봄):
   //   가운데 채널(FC, 대사 채널) dB, 문턱 = max(55, 배경 15퍼센타일 + 15), 경계 앞뒤 0.04초에 모두 목소리면 끊김
-  // 쇼츠 도구 watch_check 와 같은 규칙(2026-12-14 천강 세션 대조):
+  // 쇼츠 도구 watch_check 와 같은 규칙(2026-12-14 쇼츠 세션 대조):
   //   · 메인 영상 컷끼리의 경계만 (앞 컷 끝 / 뒤 컷 시작) · 원본이 끊김 없이 이어지면 건너뜀
   //   · 그쪽 소리가 100% 미만이면(나레이션 밑으로 줄인 컷) 끊겨도 안 들리니 건너뜀
   //   · 배경 = 메인 영상 컷 전부의 가운데 채널 dB 15퍼센타일, 문턱 = max(55, 배경 + 15)

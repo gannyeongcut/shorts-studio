@@ -19,7 +19,7 @@ const PRE = (() => {
     if (!codeStamp) codeStamp = String(fs.statSync(path.join(__dirname, 'render.js')).mtimeMs);
     const [a, b] = range(k), ids = new Set();
     const clips = project.clips.filter(c => c.type !== 'audio' && c.start < b + 2 && c.start + c.dur > a - 2);
-    const json = JSON.stringify([codeStamp, PREVIEW_SCALE, project.width, project.height, fps(), a, b, project.tracks.map(t => [t.id, !!t.hidden]), clips],
+    const json = JSON.stringify([codeStamp, stageScale(), project.width, project.height, fps(), a, b, project.tracks.map(t => [t.id, !!t.hidden]), clips],
       (n, v) => { if (n[0] === '_' || SKIP.has(n)) return undefined; if (n === 'mediaId' && v) ids.add(v); return v; });
     const med = [...ids].map(id => { const m = mediaById(id); return m ? proxyPathFor(resolveMediaPath(m)) : id; });   // 경로·크기·고친 시각이 들어간 이름
     const key = require('crypto').createHash('sha1').update(json + med.join()).digest('hex').slice(0, 24);
@@ -107,7 +107,7 @@ const PRE = (() => {
         R.renderFrame(ctx, snap, t, (c) => {
           if (c.type === 'video') return src.get(c.id) || null;
           const m = media.get(c.mediaId), im = m && imageNow(resolveMediaPath(m)); return im ? { src: im, w: im.naturalWidth, h: im.naturalHeight } : null;
-        }, { scale: PREVIEW_SCALE });
+        }, { scale: stageScale() });
         const data = ctx.getImageData(0, 0, W, H).data;
         if (!enc.stdin.write(Buffer.from(data.buffer, data.byteOffset, data.length))) await Promise.race([new Promise(r => enc.stdin.once('drain', r)), done, j.stopP]);
         await new Promise(r => setTimeout(r, 0));             // 그리는 동안에도 편집할 수 있게

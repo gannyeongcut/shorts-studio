@@ -908,7 +908,7 @@ function coverScale(m, c) {
 }
 
 // ───────────────────────── 글자 프리셋 / 템플릿 ─────────────────────────
-// 실제 쓰는 자막 값 (CapCut 「1213 아빠짜증7」 대사 28개 · 나레이션 18개가 전부 이 값, 자막 높이 −0.396 = shorts-work 기준)
+// 실제 쓰는 자막 값 (실제 CapCut 프로젝트의 대사 28개 · 나레이션 18개가 전부 이 값, 자막 높이 −0.396 = shorts-work 기준)
 const TEXT_BASE = { type: 'text', font: 'GmarketSansTTFBold', size: 14, color: '#ffffff', spans: [], italic: true, letterSpacing: -0.1, lineSpacing: 0.02, maxWidth: 0.82, align: 'center', stroke: { color: '#000000', w: 0.06 }, shadow: null, x: 0, y: -0.396, scale: 0.846, rot: 0, opacity: 1 };
 const TEXT_PRESETS = [
   { name: '대사', desc: '흰 글자 + 검은 테두리 · G마켓산스', text: '등장인물 대사', p: {} },
@@ -1248,7 +1248,7 @@ function renderTemplates() {
     const b = document.createElement('button'); b.className = 'tpl-btn';
     const tbox = document.createElement('div'); tbox.className = 'tpl-box';
     const cv = document.createElement('canvas'); cv.width = 108; cv.height = 192;
-    if (tp.w > tp.h) { cv.width = 320; cv.height = 180; cv.style.cssText = 'width:100%;height:auto;aspect-ratio:16/9'; }   // 가로 템플릿(롱폼 썸네일)
+    if (tp.w > tp.h) { cv.width = 320; cv.height = 180; cv.style.cssText = 'width:100%;height:auto;aspect-ratio:16/9'; }   // 가로 템플릿
     tbox.appendChild(cv);
     const leaves = (cs) => cs.flatMap(c => c.type === 'compound' ? leaves(c.clips || []) : [c]);
     const nL = tp.cc ? leaves(tp.clips).length : tp.layers.length;
@@ -1307,7 +1307,7 @@ function imageNow(p) { const pr = imageCache.get(p); if (pr && pr.value) return 
 // 사전 설정 깔기: CapCut처럼 복합 클립 하나로 (안쪽에 레이어마다 트랙). 영상 길이에 자동으로 맞춤
 function applyTemplate(tp, at, swap) {
   if (tp.cc) return applyCcPreset(tp, at, swap);
-  const wide = tp.w > 0 && tp.h > 0, resize = wide && (root.width !== tp.w || root.height !== tp.h);   // 화면 크기가 정해진 템플릿(롱폼 썸네일 16:9)
+  const wide = tp.w > 0 && tp.h > 0, resize = wide && (root.width !== tp.w || root.height !== tp.h);   // 화면 크기가 정해진 템플릿(가로 16:9)
   if (resize && (scopePath.length || root.clips.length)) { toast('가로(16:9) 템플릿이에요. 새 프로젝트를 만들어 빈 화면에 깔아 주세요.', 5000); return; }
   const start = swap ? swap.start : at == null || at < 0.3 ? 0 : at;
   const before = snapshot();
@@ -1529,7 +1529,7 @@ function prompt2(label, def) {
 // ───────────────────────── 미리보기 재생기 ─────────────────────────
 const stage = $('#stage');
 stage.width = Math.round(1080 * PREVIEW_SCALE); stage.height = Math.round(1920 * PREVIEW_SCALE);
-// 가로 화면(롱폼 썸네일 1280×720 등, 2026-12-22 사용자): 미리보기 캔버스를 프로젝트 화면 크기에 맞춤. 세로 1080×1920 은 전과 똑같이 720×1280
+// 가로 화면(1280×720 등, 2026-12-22 사용자): 미리보기 캔버스를 프로젝트 화면 크기에 맞춤. 세로 1080×1920 은 전과 똑같이 720×1280
 const stageScale = () => { const w = project && project.width || 1080, h = project && project.height || 1920; return w === 1080 && h === 1920 ? PREVIEW_SCALE : Math.min(1, 1280 / Math.max(w, h)); };
 function fitStage() {
   const k = stageScale(), w = Math.round((project.width || 1080) * k), h = Math.round((project.height || 1920) * k);
@@ -3462,7 +3462,7 @@ async function sceneSplit(c) {
   const sp = c.speed || 1, len = c.dur * sp;
   sceneBusy = true;
   // 장면 바뀜 찾기 (2026-12-17 바꿈): 고정 기준(장면 점수 0.3)은 같은 방에서 두 사람을 번갈아 비추는 컷(점수 0.19~0.29)을 놓쳐
-  // 폭싹 8화 9분 실제 컷 167곳 중 103곳만 찾았음 → 「앞 1초 평소 변화량보다 확 튐」 + 번쩍임(2~3칸 뒤 원래 장면으로 돌아옴) 거르기로 167곳, 잘못 자른 곳 0
+  // 드라마 9분 실제 컷 167곳 중 103곳만 찾았음 → 「앞 1초 평소 변화량보다 확 튐」 + 번쩍임(2~3칸 뒤 원래 장면으로 돌아옴) 거르기로 167곳, 잘못 자른 곳 0
   // ffmpeg 한 번에 ① 프레임마다 장면 점수(192px, 파일로) ② 64×36 회색 그림(번쩍임 확인용, 최근 5장만 들고 있음)
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'scene-'));
   const sc = [], diff = [], back = [], ring = [];
@@ -5233,7 +5233,7 @@ function bindInspector(c) {
     commit(b); renderMediaList(); renderInspector(); renderTimeline(); requestDraw();
   };
 }
-// 사진 칸(slot: { w, h, ay }) — 화면 폭·높이의 몇 배 칸인지. 어떤 비율의 사진을 넣어도 칸을 꽉 채우게 자름 (ay 세로로 어디를 남길지 0 위 ~ 1 아래). 롱폼 썸네일 템플릿, 2026-12-22
+// 사진 칸(slot: { w, h, ay }) — 화면 폭·높이의 몇 배 칸인지. 어떤 비율의 사진을 넣어도 칸을 꽉 채우게 자름 (ay 세로로 어디를 남길지 0 위 ~ 1 아래). 가로 템플릿, 2026-12-22
 function fillSlot(c, m) {
   if (!c.slot || !(m.w > 0 && m.h > 0)) return;
   const a = c.slot.w * project.width / (c.slot.h * project.height), r = m.w / m.h, ay = c.slot.ay == null ? 0.5 : c.slot.ay;
@@ -5372,7 +5372,7 @@ function deserialize(txt) {
 }
 // ───────────────────────── CapCut 프로젝트 가져오기 ─────────────────────────
 // 사용자 본인의 CapCut 프로젝트(draft_content.json)를 읽기만 해서 강냉컷 프로젝트로 옮김. CapCut 파일은 건드리지 않음.
-// (폭싹 세션의 capcut_to_ssp.py 를 옮긴 것)
+// (쇼츠 도구 capcut_to_ssp.py 를 옮긴 것)
 // 맥: ~/Movies/CapCut/User Data/Projects/com.lveditor.draft · SHORTS_CAPCUT_DIR 로 다른 폴더(시험용 사본) 지정 가능
 const capcutDir = () => process.env.SHORTS_CAPCUT_DIR || (process.platform === 'darwin'
   ? path.join(os.homedir(), 'Movies', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft')
@@ -5942,7 +5942,7 @@ function fitTextWidth(c) {
   if (!b || !b.w) return false;
   const size = +Math.min(c.fitMax || 13, c.size * c.fitWidth * W / b.w).toFixed(2);
   const mw = +((c.fitWidth + 0.03) / sc).toFixed(4);
-  // fitHeight: 글자 칸 높이(em)를 화면 높이 × 이 값으로 — 글 길이가 달라도 줄 높이가 같게 세로로 늘리거나 줄임 (롱폼 썸네일, 2026-12-22)
+  // fitHeight: 글자 칸 높이(em)를 화면 높이 × 이 값으로 — 글 길이가 달라도 줄 높이가 같게 세로로 늘리거나 줄임 (가로 화면, 2026-12-22)
   const sy = c.fitHeight > 0 ? +(c.fitHeight * H / (R.fontPxOf({ size }, W) * sc)).toFixed(4) : c.scaleY;
   if (Math.abs(size - c.size) < 0.01 && Math.abs(mw - c.maxWidth) < 1e-3 && (sy == null || Math.abs(sy - (c.scaleY || 1)) < 1e-3)) return false;
   c.size = size; c.maxWidth = mw; if (c.fitHeight > 0) c.scaleY = sy;
@@ -6444,7 +6444,7 @@ let homeReq = false;   // 홈 「요청 남은」 — 폴더 상관없이 요청
 const foldersFile = () => path.join(PATHS.userData, 'folders.json');
 function loadFolders() { try { const d = JSON.parse(fs.readFileSync(foldersFile(), 'utf8')); return { folders: d.folders || [], map: d.map || {} }; } catch { return { folders: [], map: {} }; } }
 function saveFolders(d) { const f = foldersFile(), tmp = f + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(d, null, 1)); fs.renameSync(tmp, f); }
-// 하위 폴더 (2026-12-21 사용자 「랭킹 › 미완성, 드라마 › 미완성 › 작품」): folders[].parent = 위 폴더 id (없으면 맨 위). map 은 그대로(프로젝트 → 폴더 하나)
+// 하위 폴더 (2026-12-21 사용자, 예: 「폴더 A › 작업 중 › 작품」): folders[].parent = 위 폴더 id (없으면 맨 위). map 은 그대로(프로젝트 → 폴더 하나)
 const fParent = (d, id) => { const f = d.folders.find(x => x.id === id); return f && f.parent && d.folders.some(x => x.id === f.parent) ? f.parent : null; };
 const fKids = (d, id) => d.folders.filter(f => fParent(d, f.id) === (id || null));
 function fDesc(d, id) { const out = new Set([id]); for (let more = true; more;) { more = false; for (const f of d.folders) { const pa = fParent(d, f.id); if (pa && out.has(pa) && !out.has(f.id)) { out.add(f.id); more = true; } } } return out; }   // 자기 + 아래 폴더 전부
@@ -6455,7 +6455,7 @@ let dragFolder = null;
 function putInFolder(projId, folderId) { const d = loadFolders(); if (folderId) d.map[projId] = folderId; else delete d.map[projId]; saveFolders(d); }
 async function newFolder(parentId) {
   const d0 = loadFolders(), parent = parentId === undefined ? homeFolder : parentId, pf = parent && d0.folders.find(x => x.id === parent);
-  const n = await prompt2(pf ? `「${pf.name}」 안에 새 폴더` : '새 폴더 이름 (예: 드라마, 랭킹)', ''); if (!n) return;
+  const n = await prompt2(pf ? `「${pf.name}」 안에 새 폴더` : '새 폴더 이름 (예: 만드는 중)', ''); if (!n) return;
   const d = loadFolders(); const f = { id: 'f' + uid(), name: n }; if (pf) f.parent = pf.id; d.folders.push(f); saveFolders(d);
   if (pf) { const o = fOpen(); o.add(pf.id); setFOpen(o); }
   homeFolder = f.id; homeReq = false; renderHome();

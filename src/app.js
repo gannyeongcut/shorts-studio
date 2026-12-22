@@ -397,7 +397,7 @@ function readFontNames(file) {
   } finally { fs.closeSync(fd); }
 }
 function scanFonts() {
-  const dirs = [];
+  const dirs = [path.join(ASSETS, 'fonts')];   // 앱에 든 글꼴(나눠 줘도 되는 것만 — assets/fonts/LICENSE.md). 컴퓨터에 깐 같은 이름 글꼴이 있으면 뒤에서 그걸로 바뀜
   if (process.env.WINDIR) dirs.push(path.join(process.env.WINDIR, 'Fonts'));
   if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Windows', 'Fonts'));
   if (process.platform === 'darwin') dirs.push('/System/Library/Fonts', '/System/Library/Fonts/Supplemental', '/Library/Fonts', path.join(os.homedir(), 'Library', 'Fonts'));   // 맥 글꼴 폴더

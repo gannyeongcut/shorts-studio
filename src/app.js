@@ -1247,6 +1247,7 @@ function renderTemplates() {
     const b = document.createElement('button'); b.className = 'tpl-btn';
     const tbox = document.createElement('div'); tbox.className = 'tpl-box';
     const cv = document.createElement('canvas'); cv.width = 108; cv.height = 192;
+    if (tp.w > tp.h) { cv.width = 320; cv.height = 180; cv.style.cssText = 'width:100%;height:auto;aspect-ratio:16/9'; }   // 가로 템플릿(롱폼 썸네일)
     tbox.appendChild(cv);
     const leaves = (cs) => cs.flatMap(c => c.type === 'compound' ? leaves(c.clips || []) : [c]);
     const nL = tp.cc ? leaves(tp.clips).length : tp.layers.length;
@@ -1281,7 +1282,7 @@ function renderTemplates() {
   // 「캡컷 사전 설정 가져오기」·「선택한 클립을 내 템플릿으로 저장」 버튼은 뺌 (2026-12-19 사용자) — 저장은 복합 클립 우클릭 → 사전 설정으로 저장
 }
 async function drawTemplateThumb(cv, tp) {
-  const fake = { width: 1080, height: 1920, tracks: [], clips: [] };
+  const fake = { width: tp.w || 1080, height: tp.h || 1920, tracks: [], clips: [] };
   const imgs = {};
   for (const [i, L] of tp.layers.entries()) {
     fake.tracks.push({ id: 't' + i });
@@ -1290,7 +1291,7 @@ async function drawTemplateThumb(cv, tp) {
     if (L.type === 'text') await ensureFont(L.font);
   }
   const ctx = cv.getContext('2d');
-  R.renderFrame(ctx, fake, 0.5, (c) => { const im = imgs[+c.id.slice(1)]; return im ? { src: im, w: im.naturalWidth, h: im.naturalHeight } : null; }, { scale: 0.1 });
+  R.renderFrame(ctx, fake, 0.5, (c) => { const im = imgs[+c.id.slice(1)]; return im ? { src: im, w: im.naturalWidth, h: im.naturalHeight } : null; }, { scale: cv.width / fake.width });
 }
 const imageCache = new Map();
 function loadImage(p) {
@@ -1305,9 +1306,12 @@ function imageNow(p) { const pr = imageCache.get(p); if (pr && pr.value) return 
 // 사전 설정 깔기: CapCut처럼 복합 클립 하나로 (안쪽에 레이어마다 트랙). 영상 길이에 자동으로 맞춤
 function applyTemplate(tp, at, swap) {
   if (tp.cc) return applyCcPreset(tp, at, swap);
+  const wide = tp.w > 0 && tp.h > 0, resize = wide && (root.width !== tp.w || root.height !== tp.h);   // 화면 크기가 정해진 템플릿(롱폼 썸네일 16:9)
+  if (resize && (scopePath.length || root.clips.length)) { toast('가로(16:9) 템플릿이에요. 새 프로젝트를 만들어 빈 화면에 깔아 주세요.', 5000); return; }
   const start = swap ? swap.start : at == null || at < 0.3 ? 0 : at;
   const before = snapshot();
-  const len = swap ? swap.dur : Math.max(1, (contentEnd() || 60) - start);
+  if (resize) { root.width = tp.w; root.height = tp.h; }
+  const len = swap ? swap.dur : wide ? 5 : Math.max(1, (contentEnd() || 60) - start);
   const tracks = [], clips = [];
   tp.layers.forEach((L) => {
     const tr = { id: 'tr' + uid(), name: (L.label || (L.type === 'text' ? (L.text || '').split('\n')[0].slice(0, 8) : '레이어')).trim() || '글자' };
@@ -1328,12 +1332,13 @@ function applyTemplate(tp, at, swap) {
   });
   const comp = { id: 'c' + uid(), type: 'compound', name: tp.name, tpl: true, autoFit: true, start, dur: len, in: 0,
     x: 0, y: 0, scale: 1, rot: 0, opacity: 1, volume: 1, tracks, clips };
-  if (swap) { if (swap.autoFit === false) comp.autoFit = false; return finishSwap(comp, swap, before, tp); }
+  if (swap) { if (swap.autoFit === false) comp.autoFit = false; if (wide) ensureAllFonts().then(() => setTimeout(fitAllTitles, 0)); return finishSwap(comp, swap, before, tp); }
   const tr = { id: 'tr' + uid(), name: '템플릿' };
   project.tracks.unshift(tr); comp.track = tr.id;
   project.clips.push(comp);
   selection = [comp.id];
   commit(before); renderTimeline(); renderInspector(); requestDraw();
+  if (wide) { ensureAllFonts().then(() => { fitAllTitles(); }); toast(`「${tp.name}」을(를) 깔았어요. 두 번 눌러 안으로 들어가 글자·사진을 바꾸고, Ctrl+PrtSc 로 그림을 저장하세요.`, 7000); return; }
   toast(`「${tp.name}」을(를) 복합 클립 하나로 깔았어요. 영상 길이에 자동으로 맞춰져요. 글자는 두 번 눌러 안으로 들어가 바꾸세요.`, 5000);
 }
 // 캡컷 사전 설정: 캡컷처럼 복합 클립 하나로, 안쪽은 캡컷 시간·위치 그대로
@@ -1523,6 +1528,13 @@ function prompt2(label, def) {
 // ───────────────────────── 미리보기 재생기 ─────────────────────────
 const stage = $('#stage');
 stage.width = Math.round(1080 * PREVIEW_SCALE); stage.height = Math.round(1920 * PREVIEW_SCALE);
+// 가로 화면(롱폼 썸네일 1280×720 등, 2026-12-22 사용자): 미리보기 캔버스를 프로젝트 화면 크기에 맞춤. 세로 1080×1920 은 전과 똑같이 720×1280
+const stageScale = () => { const w = project && project.width || 1080, h = project && project.height || 1920; return w === 1080 && h === 1920 ? PREVIEW_SCALE : Math.min(1, 1280 / Math.max(w, h)); };
+function fitStage() {
+  const k = stageScale(), w = Math.round((project.width || 1080) * k), h = Math.round((project.height || 1920) * k);
+  if (stage.width === w && stage.height === h) return;
+  stage.width = w; stage.height = h; stage.style.aspectRatio = w === 720 && h === 1280 ? '' : `${w} / ${h}`; const rt = document.querySelector('.ratio'); if (rt) rt.textContent = w > h ? '16:9' : '9:16'; $('#stageWrap').classList.toggle('wide', w > h);
+}
 const sctx = stage.getContext('2d');
 let needDraw = true;
 function requestDraw() { needDraw = true; }
@@ -1825,7 +1837,7 @@ function loop() {
   if (needDraw) {
     needDraw = false;
     player.sync(false);
-    R.renderFrame(sctx, project, T(), sourceFor, { scale: PREVIEW_SCALE });
+    fitStage(); R.renderFrame(sctx, project, T(), sourceFor, { scale: stageScale() });
     drawOverlay();
     if (time !== lastUiTime) { updatePlayheadUI(); lastUiTime = time; }
   }
@@ -1843,7 +1855,7 @@ const overlay = $('#overlay'), octx = overlay.getContext('2d');
 function stageRectIn() {
   // 오버레이 기준, 실제로 그려진 9:16 영역
   const wr = overlay.getBoundingClientRect(), r = stage.getBoundingClientRect();
-  const ar = 9 / 16; let w = r.width, h = r.height, ox = r.left - wr.left, oy = r.top - wr.top;
+  const ar = (project.width || 1080) / (project.height || 1920); let w = r.width, h = r.height, ox = r.left - wr.left, oy = r.top - wr.top;
   if (w / h > ar) { const nw = h * ar; ox += (w - nw) / 2; w = nw; } else { const nh = w / ar; oy += (h - nh) / 2; h = nh; }
   return { ox, oy, w, h, wr };
 }
@@ -4752,7 +4764,7 @@ function projectPane() {
     <div class="ibody">${hasTts ? `<div class="ipane ${tab === 'tts' ? '' : 'hidden'}" data-ppane="tts">${ttsBlockHtml(null)}</div>` : ''}<div class="ipane ${tab === 'proj' ? '' : 'hidden'}" data-ppane="proj"><div class="empty-proj">
       <h3 class="sel-text" title="끌어서 골라 ⌘C로 복사">${escapeHtml(root.name)}</h3>
       <div class="kv">
-        <span class="k">비율</span><span>9:16</span>
+        <span class="k">비율</span><span>${project.width > project.height ? '16:9 (가로)' : '9:16'}</span>
         <span class="k">해상도</span><span>${project.width} × ${project.height}</span>
         <span class="k">프레임 속도</span><span>${project.fps}fps</span>
         <span class="k">길이</span><span>${d ? d.toFixed(2) + '초' : '-'}</span>
@@ -5211,9 +5223,16 @@ function bindInspector(c) {
     const b = snapshot();
     let m = project.media.find(x => x.path === p);
     if (!m) { m = { id: 'm' + uid(), path: p, name: path.basename(p), type: 'image' }; [m.w, m.h] = await mediaDims(m); m.thumb = fileUrl(p); project.media.push(m); }
-    c.mediaId = m.id; c.name = m.name;
+    c.mediaId = m.id; c.name = m.name; fillSlot(c, m);
     commit(b); renderMediaList(); renderInspector(); renderTimeline(); requestDraw();
   };
+}
+// 사진 칸(slot: { w, h, ay }) — 화면 폭·높이의 몇 배 칸인지. 어떤 비율의 사진을 넣어도 칸을 꽉 채우게 자름 (ay 세로로 어디를 남길지 0 위 ~ 1 아래). 롱폼 썸네일 템플릿, 2026-12-22
+function fillSlot(c, m) {
+  if (!c.slot || !(m.w > 0 && m.h > 0)) return;
+  const a = c.slot.w * project.width / (c.slot.h * project.height), r = m.w / m.h, ay = c.slot.ay == null ? 0.5 : c.slot.ay;
+  if (r > a) { const x = (1 - a / r) / 2; c.crop = { l: x, r: x, t: 0, b: 0 }; } else { const y = 1 - r / a; c.crop = { l: 0, r: 0, t: y * ay, b: y * (1 - ay) }; }
+  c.scale = Math.max(c.slot.w, c.slot.h);
 }
 // 재생 위치가 바뀌면 변형 값·키프레임 표시만 새로 고침
 function refreshInspectorKf() {
@@ -5917,8 +5936,10 @@ function fitTextWidth(c) {
   if (!b || !b.w) return false;
   const size = +Math.min(c.fitMax || 13, c.size * c.fitWidth * W / b.w).toFixed(2);
   const mw = +((c.fitWidth + 0.03) / sc).toFixed(4);
-  if (Math.abs(size - c.size) < 0.01 && Math.abs(mw - c.maxWidth) < 1e-3) return false;
-  c.size = size; c.maxWidth = mw;
+  // fitHeight: 글자 칸 높이(em)를 화면 높이 × 이 값으로 — 글 길이가 달라도 줄 높이가 같게 세로로 늘리거나 줄임 (롱폼 썸네일, 2026-12-22)
+  const sy = c.fitHeight > 0 ? +(c.fitHeight * H / (R.fontPxOf({ size }, W) * sc)).toFixed(4) : c.scaleY;
+  if (Math.abs(size - c.size) < 0.01 && Math.abs(mw - c.maxWidth) < 1e-3 && (sy == null || Math.abs(sy - (c.scaleY || 1)) < 1e-3)) return false;
+  c.size = size; c.maxWidth = mw; if (c.fitHeight > 0) c.scaleY = sy;
   return true;
 }
 const fitAllTitles = () => { let n = 0; for (const c of allClipsDeep(root.clips)) if (fitTextWidth(c)) n++; if (n) requestDraw(); return n; };
@@ -5975,14 +5996,23 @@ function listProjects() {
     let meta = {}; try { meta = JSON.parse(fs.readFileSync(path.join(dir, id, 'meta.json'), 'utf8')); } catch { }
     const st = fs.statSync(f);
     const created = meta.created || fs.statSync(path.join(dir, id)).birthtimeMs || st.birthtimeMs;   // 만든 시각: meta 에 없으면 폴더가 생긴 시각
-    out.push({ id, folder: path.join(dir, id), file: f, source: meta.source || null, imported: !!meta.imported, name: meta.name || id, duration: meta.duration || 0, modified: meta.modified || st.mtimeMs, created, thumb: fs.existsSync(path.join(dir, id, 'thumb.jpg')) ? path.join(dir, id, 'thumb.jpg') : null });
+    if (meta.notesTotal === undefined || meta.reqOpen === undefined) {   // 옛 meta(또는 바깥 도구가 넣은 프로젝트) — 시킨 일 한 줄·메모 수를 한 번 재서 meta 에 적어 둠
+      try { const d = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); Object.assign(meta, briefMeta(d)); fs.writeFileSync(path.join(dir, id, 'meta.json'), JSON.stringify(meta)); } catch { }
+    }
+    out.push({ id, folder: path.join(dir, id), file: f, source: meta.source || null, imported: !!meta.imported, name: meta.name || id, duration: meta.duration || 0, modified: meta.modified || st.mtimeMs, created, thumb: fs.existsSync(path.join(dir, id, 'thumb.jpg')) ? path.join(dir, id, 'thumb.jpg') : null,
+      brief: meta.brief || '', notesOpen: meta.notesOpen || 0, notesTotal: meta.notesTotal || 0, reqOpen: meta.reqOpen || 0 });
   }
   return out.sort((a, b) => b.modified - a.modified);
+}
+// 홈 카드용: 시킨 일 한 줄(brief.summary) · 메모 수 (2026-12-21 사용자 「프로젝트만 보고 무슨 일을 시켰는지 떠올리게」)
+function briefMeta(d) {
+  const ns = (Array.isArray(d && d.notes) ? d.notes : []).filter(n => n.kind !== 'brief');   // 시킨 일 핀은 할 일이 아니라 안내라 안 셈
+  return { brief: (d && d.brief && (d.brief.summary || '').trim()) || undefined, notesOpen: ns.filter(n => !n.done).length, notesTotal: ns.length, reqOpen: ns.filter(n => !n.done && memoSideOf(n) === 'req').length };   // reqOpen = 요청 칸 남은 메모(홈 「요청 남은」 모아 보기)
 }
 function captureThumb(folder) {
   try {
     const c = document.createElement('canvas'); c.width = 270; c.height = 480;
-    c.getContext('2d').drawImage(stage, 0, 0, 270, 480);
+    if (stage.width > stage.height) { const g = c.getContext('2d'), h = Math.round(270 * stage.height / stage.width); g.fillStyle = '#000'; g.fillRect(0, 0, 270, 480); g.drawImage(stage, 0, Math.round((480 - h) / 2), 270, h); } else c.getContext('2d').drawImage(stage, 0, 0, 270, 480);
     fs.writeFileSync(path.join(folder, 'thumb.jpg'), Buffer.from(c.toDataURL('image/jpeg', 0.8).split(',')[1], 'base64'));
   } catch { }
 }
@@ -5992,7 +6022,7 @@ function writeProjectFiles(withThumb) {
   const f = path.join(projFolder, 'project.ssp'), tmp = f + '.tmp';
   fs.writeFileSync(tmp, serialize()); fs.renameSync(tmp, f);          // 도중에 꺼져도 깨지지 않게
   let oldMeta = {}; try { oldMeta = JSON.parse(fs.readFileSync(path.join(projFolder, 'meta.json'), 'utf8')); } catch { }
-  fs.writeFileSync(path.join(projFolder, 'meta.json'), JSON.stringify({ name: root.name, duration: R.projectDuration(root), modified: Date.now(), created: oldMeta.created || undefined, imported: oldMeta.imported || undefined, source: root.sourceSsp || undefined }));   // created(만든 시각)는 저장해도 유지
+  fs.writeFileSync(path.join(projFolder, 'meta.json'), JSON.stringify({ name: root.name, duration: R.projectDuration(root), modified: Date.now(), created: oldMeta.created || undefined, imported: oldMeta.imported || undefined, source: root.sourceSsp || undefined, ...briefMeta(root) }));   // created(만든 시각)는 저장해도 유지
   if (withThumb) captureThumb(projFolder);
   filePath = f; dirty = false; updateTitle();
 }
@@ -6055,10 +6085,12 @@ async function openProjectFolder(p, viaClaude) {
   try { data = deserialize(fs.readFileSync(p.file, 'utf8')); } catch (e) { toast('프로젝트를 열 수 없어요'); return; }
   data.name = p.name;
   setRoot(data); projFolder = p.folder; filePath = p.file; resetEditorState();
+  try { localStorage.setItem('lastProj', path.basename(p.folder)); } catch { }   // 다시 켤 때 이 프로젝트가 든 폴더로
   showEditor();
   await ensureAllFonts();
   afterLoad(); updateTitle();
   zoomFit();   // 열 때 전체 길이가 한 화면에 보이게
+  memoSel = memoEdit = null; memoList = 'open'; memoFilter = 'all'; memoSide = root.brief && (root.notes || []).some(n => !n.done && n.kind !== 'brief' && memoSideOf(n) === 'rep') ? 'rep' : 'req'; showBrief(!!root.brief);   // Claude가 만든 프로젝트면 「보고」부터   // 시킨 일이 적힌 프로젝트면 메모 탭부터
   const missing = project.media.filter(m => !m.builtin && !fs.existsSync(m.path));
   if (missing.length) toast(`찾을 수 없는 파일 ${missing.length}개가 있어요. 미디어 목록의 빨간 항목을 눌러 다시 연결하세요.`, 5000);
 }
@@ -6102,18 +6134,335 @@ async function goHome() {
   player.pause(); player.resetAll();
   projFolder = null; showHome();
 }
+// 메모 탭 (2026-12-21 사용자 「미디어·텍스트·효과 옆에 메모 탭」) — 왼쪽 패널. 위: 시킨 일(.ssp brief — 한 줄·내가 한 말·항목·기록 파일),
+// 아래: 남은 메모 · 접힌 「완료 N개」. 핀이나 목록을 누르면 그 메모가 강조되고 그 자리에서 완료·고치기·지우기 (창을 안 띄움).
+// M 키 = 목록 맨 위에 새 메모 글 칸. 탭 안에서 Ctrl+휠 = 글씨 80~200%(이 컴퓨터에 기억). 처음엔 플레이어 위 칸이었다가 옮김
+const MEMO_Z = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+const MEMO_KIND = { brief: '시킨 일', fix: '확인 필요', decision: 'Claude' };
+// 요청 · 보고 (2026-12-21 사용자 「클로드 쪽과 사용자 쪽을 분리」): 요청 = 내가 Claude에게(시킨 일 + 내 메모), 보고 = Claude가 나에게(요약·까닭·기록 파일 + 확인 필요·Claude 메모)
+const memoSideOf = (n) => (n.by === 'claude' || n.kind === 'fix' || n.kind === 'decision') ? 'rep' : 'req';
+let memoSide = 'req';
+const memoReplyOpen = new Set();   // 처리 메모를 펼친 메모 id (기본은 한 줄로 접힘 — 답이 길면 목록이 너무 늘어나서, 2026-12-21 사용자)
+let memoNewT2 = null;   // 구간 메모 끝 (Shift+끌기)
+let memoSel = null, memoEdit = null, memoNewT = 0, memoEdArea = 'plan', memoFilter = 'all', memoList = 'open';   // memoList = 'open' 남은 메모 | 'done' 완료 칸
+// 메모 항목(area, 2026-12-21 사용자) — 무엇을 고칠 메모인지. 핀 색(kind = 누가 왜)과 따로. 숫자 키 1~6 순서 그대로
+// 항목 3가지 (2026-12-21 사용자 「자막 소리 화면을 하나로 묶고 2 나레이션 3 전체 지시 — 기타는 필요 없어」) — Claude가 처리하는 방법·비용이 달라서 나눔.
+// 옛 값: sub·sound·screen → edit, etc·없음 → plan (데이터는 그대로 두고 읽을 때 묶음)
+const MEMO_AREA = [['edit', '자막·소리·화면', '강냉컷 안에서 바로 고치는 것(자막 시각·글자, 효과음·음량, 컷·위치·확대·배속) — Claude가 문서 없이 처리해서 가장 싸고 빨라요'],
+  ['narr', '나레이션', '나레이션을 새로 쓰거나 다시 뽑는 것 — Claude가 나레이션 규칙을 읽고 ElevenLabs로 만들어 넣어요'],
+  ['plan', '전체 지시', '제목·구성·토의처럼 편 전체를 보는 것 — Claude가 이 편 설계 기록과 기획 문서를 읽고 맨 마지막에 처리해요(가장 많이 들어요)']];
+const areaOf = (n) => { const a = n && n.area; return a === 'narr' ? 'narr' : (a === 'sub' || a === 'sound' || a === 'screen' || a === 'edit') ? 'edit' : 'plan'; };
+const areaName = (a) => (MEMO_AREA.find(x => x[0] === a) || MEMO_AREA[2])[1];
+const areaHelp = (a) => (MEMO_AREA.find(x => x[0] === a) || MEMO_AREA[2])[2];
+// 새 메모 항목 = 고른 클립으로 (자막 → 자막, 나레이션 줄 소리 → 나레이션, 다른 소리 → 소리, 영상·사진·복합 → 화면). 안 골랐으면 기타 — 재생선 밑 것으로는 짐작 안 함(거의 늘 여러 개가 겹쳐서)
+function guessArea() {   // 고른 클립으로: 나레이션 줄 소리 → 나레이션, 그 밖의 클립 → 자막·소리·화면, 안 골랐으면 전체 지시
+  const c = selection.length && clipById(selection[0]); if (!c) return 'plan';
+  if (c.type === 'audio' && /나레|narr/i.test((trackById(c.track) || {}).name || '')) return 'narr';
+  return 'edit';
+}
+function areaChips(cur) { return `<div class="memo-areas">${MEMO_AREA.map(([k, l, h], i) => `<button class="ma-chip${k === cur ? ' on' : ''}" data-area="${k}" title="${h}
+(${i + 1} 또는 Alt+${i + 1})"><b>${i + 1}</b>${l}</button>`).join('')}</div>`; }
+// 글씨 크기는 위 칸(시킨 일)·아래 칸(요청·보고와 메모) 따로 — 그 칸 위에서 Ctrl+휠 (2026-12-21 사용자)
+const memoZ = (part) => +localStorage.getItem(part === 'top' ? 'memoZoomTop' : 'memoZoomBot') || +localStorage.getItem('memoZoom') || 1;
+const zBtn = (part, z) => Math.abs(z - 1) > 1e-3 ? `<button class="ghost-btn brief-zb" data-zpart="${part}" title="이 칸 글씨 크기 — 누르면 100% (이 칸 위에서 Ctrl+휠로 바꿈)">${Math.round(z * 100)}%</button>` : '';
+function openMemoTab() { const b = document.querySelector('.tabs [data-tab="memo"]'); if (b && !b.classList.contains('on')) b.click(); }
+function showBrief(open) { if (open) openMemoTab(); renderMemoPane(); }   // 예전 이름 — 열 때 시킨 일이 있으면 메모 탭부터
+function memoCommit(fn) { const before = snapshot(); fn(); commit(before); renderTimeline(); renderMemoPane(); }
+function renderMemoPane(scrollSel) {
+  const box = $('#memoPane'), badge = $('#memoBadge'); if (!box) return;
+  const notes = (!homeOpen && root && Array.isArray(root.notes)) ? root.notes : [];
+  for (const id of [...memoReplyOpen]) if (id !== memoSel) memoReplyOpen.delete(id);   // 고른 게 풀리거나 다른 메모를 고르면 처리 메모는 다시 접힘 (2026-12-21 사용자)
+  const real = notes.filter(n => n.kind !== 'brief');
+  const nReq = real.filter(n => !n.done && memoSideOf(n) === 'req').length, nRep = real.filter(n => !n.done && memoSideOf(n) === 'rep').length;
+  if (badge) { badge.textContent = nReq && nRep ? `${nReq}·${nRep}` : String(nReq + nRep); badge.title = `요청 ${nReq} · 보고 ${nRep} 남음`; badge.classList.toggle('hidden', !(nReq + nRep)); }
+  if (memoEdit === 'new') memoSide = 'req';
+  const mine = real.filter(n => memoSideOf(n) === memoSide);
+  const open = mine.filter(n => !n.done), done = mine.filter(n => n.done);
+  if (homeOpen || !root) { box.innerHTML = ''; return; }
+  // 글을 쓰는 중에 다시 그려도(걸러 보기·타임라인 바뀜) 쓰던 글·커서를 그대로 옮김 — 전엔 아예 안 그려서 걸러 보기가 안 먹었음 (2026-12-21)
+  const ta0 = box.querySelector('.memo-ed'), draft = ta0 && box._ed === memoEdit ? { v: ta0.value, a: ta0.selectionStart, b: ta0.selectionEnd, f: document.activeElement === ta0 } : null;
+  box._ed = memoEdit;
+  const b = root.brief, zt = memoZ('top'), zbo = memoZ('bot');
+  const items = b && Array.isArray(b.items) ? b.items.filter(x => Array.isArray(x) && x.length >= 2) : [];
+  // 고른 메모: 단추는 박스 오른쪽 (2026-12-21 사용자). 남은 메모 = 완료·고치기, 완료한 메모 = 다시 할 일로·지우기
+  // (완료 = 「완료」에 남고 핀 초록 · Claude도 처리된 걸 앎 / 지우기 = 아예 없앰 — 둘이 같아 보여서 지우기는 완료한 것에만)
+  const row = (n) => {
+    const sel = n.id === memoSel, ed = n.id === memoEdit, rp = memoEdit === 'rp:' + n.id;   // rp = 보고 메모에 답 쓰는 중
+    // 오른쪽 세로 단추 두 개, 자리·크기 고정 (2026-12-21 사용자): 남은 메모 = 위 고치기·아래 완료 / 고치는 중 = 위 저장·아래 취소 / 완료 칸 = 위 되돌리기·아래 지우기
+    const np = typeof notePatches === 'function' ? notePatches(n.id).length : 0;   // 이 메모로 Claude가 바꾼 것 (control.js)
+    // 보고 메모(남은 것) = 위 답하기·아래 완료 (2026-12-21 사용자 「보고 메모에 답하기」 — 답은 요청 칸 새 메모로, 다음 맡기기 때 같이 감)
+    const side = ed ? memoSideEd('저장') : rp ? memoSideEd('답 남기기') : sel && !n.done && memoSideOf(n) === 'rep' ? '<div class="memo-side"><button class="ms-b" data-a="reply" title="이 보고에 답하기 — 답은 요청 칸에 새 메모로 남고 다음에 맡길 때 같이 가요">↪ 답하기</button><button class="ms-b pri" data-a="done">✓ 완료</button></div>' : sel ? `<div class="memo-side">${n.done ? `${np ? `<button class="ms-b pri" data-a="revert" title="이 메모를 처리하며 Claude가 바꾼 것만 되돌리고 메모는 남은 메모로 (Ctrl+Z 로 다시)">↶ 바뀐 것 되돌리기</button>` : ''}<button class="ms-b" data-a="done" title="다시 남은 메모로">↩ 다시 할 일로</button><button class="ms-b" data-a="del" title="아예 지우기 (Ctrl+Z 로 되돌리기)">✕ 지우기</button>` : '<button class="ms-b" data-a="edit">✎ 고치기</button><button class="ms-b pri" data-a="done">✓ 완료</button>'}</div>` : '';
+    return `<div class="brief-note memo-n k-${n.kind || 'user'}${sel ? ' sel' : ''}${n.done ? ' done' : ''}" data-id="${n.id}">${memoSideOf(n) === 'req' && !n.done && !ed ? `<button class="memo-chk${n.ask ? ' on' : ''}" data-chk="${n.id}" title="이번에 Claude에게 맡길 것 (아무것도 안 고르면 전부)">${n.ask ? '✓' : ''}</button>` : ''}<div class="memo-body"><span class="bn-t" title="${fmtTC(n.t)}${n.t2 > n.t ? ' ~ ' + fmtTC(n.t2) : ''}">${memoT(n.t)}${n.t2 > n.t ? `<span class="bn-t2">~${memoT(n.t2)}</span>` : ''}</span>${MEMO_KIND[n.kind] || n.by === 'claude' ? `<span class="bn-k">${MEMO_KIND[n.kind] || 'Claude'}</span>` : ''}${ed ? '' : `<button class="memo-area" data-id="${n.id}" title="${areaHelp(areaOf(n))}
+(누르면 항목 바꾸기)">${areaName(areaOf(n))}</button><span class="memo-txt">${escapeHtml(n.text)}</span>${n.re ? memoReLine(n.re) : ''}`}${n.reply && !ed ? `<div class="memo-reply${memoReplyOpen.has(n.id) ? ' open' : ''}" data-rid="${n.id}" title="누르면 ${memoReplyOpen.has(n.id) ? '접기' : '펴기'}"><span class="mr-tw">${memoReplyOpen.has(n.id) ? '▾' : '▸'}</span>${escapeHtml(n.reply)}${sel ? `<button class="mr-x" data-rx="${n.id}" title="이 답 지우기 — 다시 물어볼 때 (Ctrl+Z 로 되돌리기)">✕</button>` : ''}</div>` : ''}${ed ? `${areaChips(memoEdArea)}<textarea class="memo-ed" rows="3">${escapeHtml(n.text)}</textarea>` : ''}${rp ? `${areaChips(memoEdArea)}<textarea class="memo-ed" rows="3" placeholder="이 보고에 답 — 예: 응 그렇게 해 / 아니, 앞 컷으로"></textarea>` : ''}</div>${side}</div>`;
+  };
+  if (memoEdit === 'new') memoList = 'open';
+  const cur = memoList === 'done' ? done : open;
+  if (memoFilter !== 'all' && !cur.some(n => areaOf(n) === memoFilter)) memoFilter = 'all';
+  const shown = cur.filter(n => memoFilter === 'all' || areaOf(n) === memoFilter);
+  box.style.fontSize = '12px';
+  const zbtn = zBtn('top', zt);
+  // 맨 위 = 시킨 일 한 덩어리(예전 모양, 기록 파일·「적음」 줄은 뺌 — 2026-12-21 사용자). 요청·보고 전환은 메모 목록 바로 위 (A안 알약 묶음)
+  const briefBlock = b ? `<div class="memo-brief memo-top" style="font-size:${12 * zt}px">
+      <div class="brief-h"><b>이 프로젝트에서 시킨 일</b>${zbtn}</div>
+      ${b.summary ? `<div class="brief-sum">${escapeHtml(b.summary)}</div>` : ''}
+      ${b.asked ? `<div class="brief-l">내가 한 말</div><div class="brief-asked">${escapeHtml(b.asked)}</div>` : ''}
+      ${items.length ? `<table class="brief-t">${items.map(([k, v]) => `<tr><td>${escapeHtml(String(k))}</td><td>${escapeHtml(String(v))}</td></tr>`).join('')}</table>` : ''}
+    </div>` : '';
+  const seg = `<div class="memo-seg"><button class="sg-b${memoSide === 'req' ? ' on' : ''}" data-side="req" title="내가 Claude에게 — 내 메모 (「메모 처리해」에서 Claude가 읽는 칸)">요청<span class="sg-n">${nReq}</span></button><button class="sg-b${memoSide === 'rep' ? ' on' : ''}" data-side="rep" title="Claude가 나에게 — 확인 필요·Claude 메모">보고<span class="sg-n">${nRep}</span></button></div>`;
+  const topH = +localStorage.getItem('memoTopH') || 0;
+  box.innerHTML = `${briefBlock ? briefBlock.replace('<div class="memo-brief memo-top" style="', `<div class="memo-brief memo-top" style="${topH ? `height:${topH}px;` : ''}`) + '<div class="memo-split" title="끌어서 위·아래 칸 높이 바꾸기 (두 번 누르면 자동)"></div>' : ''}<div class="memo-bot" style="font-size:${12 * zbo}px">${seg}
+    <div class="memo-head"><div class="memo-lists"><button class="ml-b${memoList === 'open' ? ' on' : ''}" data-list="open">남은 ${open.length}</button><button class="ml-b${memoList === 'done' ? ' on' : ''}" data-list="done" title="완료로 표시한 메모 — 다시 꺼내 볼 수 있어요">완료 ${done.length}</button></div><span class="memo-head-r">${zBtn('bot', zbo)}${memoSide === 'req' ? '<button class="ghost-btn memo-add" title="지금 재생선 자리에 메모 (M)">+ 메모 (M)</button>' : ''}</span></div>
+    ${memoEdit === 'new' ? `<div class="brief-note memo-n sel"><div class="memo-body"><span class="bn-t" title="${fmtTC(memoNewT)}">${memoT(memoNewT)}${memoNewT2 ? `<span class="bn-t2">~${memoT(memoNewT2)}</span>` : ''}</span>${areaChips(memoEdArea)}<textarea class="memo-ed" rows="3" placeholder="예: 여기 말끝 잘림 / 이 컷 빼 / 자막 늦음"></textarea></div>${memoSideEd('남기기')}</div>` : ''}
+    ${cur.length ? `<div class="memo-filter">${[['all', '전부', '모든 항목']].concat(MEMO_AREA).map(([k, l, h]) => { const c = k === 'all' ? cur.length : cur.filter(n => areaOf(n) === k).length; return c || k === 'all' || memoFilter === k ? `<button class="ma-chip${memoFilter === k ? ' on' : ''}" data-filter="${k}" title="${h}">${l} ${c}</button>` : ''; }).join('')}</div>` : ''}
+    ${shown.map(row).join('') || (memoEdit === 'new' ? '' : cur.length ? '<div class="mini memo-empty">이 항목엔 메모가 없어요.</div>' : memoList === 'done' ? '<div class="mini memo-empty">완료한 메모가 없어요.</div>' : (memoSide === 'rep' ? '<div class="mini memo-empty">Claude가 남긴 확인 필요·메모가 없어요.</div>' : '<div class="mini memo-empty">남은 메모가 없어요. 영상을 보다가 M 키로 남기면 여기 모여요.</div>'))}
+    ${memoSide === 'req' && memoList === 'open' ? askBar(open) : ''}</div>`;
+  // 손잡이
+  // 위·아래 칸 경계 끌기 — 위 칸 높이(이 컴퓨터에 기억)
+  const sp = box.querySelector('.memo-split'), top = box.querySelector('.memo-top');
+  if (sp && top) {
+    sp.onmousedown = (e) => {
+      e.preventDefault(); const y0 = e.clientY, h0 = top.getBoundingClientRect().height, H = box.getBoundingClientRect().height;
+      const mv = (ev) => { const h = clamp(h0 + ev.clientY - y0, 40, H - 80); top.style.height = h + 'px'; localStorage.setItem('memoTopH', String(Math.round(h))); };
+      const up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); document.body.style.cursor = ''; };
+      addEventListener('mousemove', mv); addEventListener('mouseup', up); document.body.style.cursor = 'row-resize';
+    };
+    sp.ondblclick = () => { localStorage.removeItem('memoTopH'); top.style.height = ''; };
+  }
+  box.querySelectorAll('.brief-zb').forEach(zb => zb.onclick = () => { localStorage.setItem(zb.dataset.zpart === 'top' ? 'memoZoomTop' : 'memoZoomBot', '1'); renderMemoPane(); });
+  const ad = box.querySelector('.memo-add'); if (ad) ad.onclick = () => addNoteHere();
+  box.querySelectorAll('[data-side]').forEach(c => c.onclick = () => { memoSide = c.dataset.side; memoList = 'open'; memoFilter = 'all'; memoEdit = null; renderMemoPane(); });
+  box.querySelectorAll('[data-list]').forEach(c => c.onclick = () => { memoList = c.dataset.list; memoFilter = 'all'; memoEdit = null; renderMemoPane(); });
+  box.querySelectorAll('[data-filter]').forEach(c => c.onclick = () => { memoFilter = c.dataset.filter; renderMemoPane(); });
+  box.querySelectorAll('.ma-chip[data-area]').forEach(c => c.onclick = (e) => { e.stopPropagation(); setEdArea(c.dataset.area); const t = box.querySelector('.memo-ed'); if (t) t.focus(); });
+  box.querySelectorAll('.memo-area').forEach(btn => btn.onclick = (e) => {   // 항목 바꾸기 (1~6 목록)
+    e.stopPropagation();
+    const n = notes.find(x => x.id === btn.dataset.id); if (!n) return;
+    const menu = $('#projMenu'), r = btn.getBoundingClientRect();
+    menu.innerHTML = MEMO_AREA.map(([k, l, h], i) => `<button data-k="${k}" title="${h}">${areaOf(n) === k ? '✓ ' : ''}${i + 1}  ${l}</button>`).join('');
+    menu.style.left = Math.min(r.left, innerWidth - 160) + 'px'; menu.style.top = Math.min(r.bottom + 2, innerHeight - 230) + 'px'; menu.classList.remove('hidden');
+    menu.querySelectorAll('button').forEach(b2 => b2.onclick = () => { menu.classList.add('hidden'); if (areaOf(n) !== b2.dataset.k || n.area !== b2.dataset.k) memoCommit(() => { n.area = b2.dataset.k; }); });
+  });
+  box.querySelectorAll('[data-chk]').forEach(c => c.onclick = (e) => { e.stopPropagation(); const n = notes.find(x => x.id === c.dataset.chk); if (n) memoCommit(() => { if (n.ask) delete n.ask; else n.ask = true; }); });
+  const ab = box.querySelector('.memo-askbtn'); if (ab) ab.onclick = () => askClaude();
+  const ms = box.querySelector('.memo-model'); if (ms) { ms.onclick = (e) => e.stopPropagation(); ms.onchange = () => { localStorage.setItem('claudeModel', ms.value); }; }
+  const as = box.querySelector('.memo-askstop'); if (as) as.onclick = () => stopClaude();
+  box.querySelectorAll('[data-rx]').forEach(x => x.onclick = (e) => {   // Claude 답 지우기 (2026-12-21 사용자 「이미 답해서 완료됐는데 다시 묻고 싶어질 수도」)
+    e.stopPropagation(); const n = notes.find(y => y.id === x.dataset.rx); if (!n) return;
+    memoReplyOpen.delete(n.id); memoCommit(() => { delete n.reply; }); toast('답을 지웠어요 — 다시 맡기려면 「다시 할 일로」 (Ctrl+Z 로 되돌리기)', 3500);
+  });
+  box.querySelectorAll('.memo-reply[data-rid]').forEach(r => r.onclick = (e) => {   // 처리 메모 접고 펴기
+    e.stopPropagation(); const id = r.dataset.rid;
+    if (memoSel !== id) {   // 안 고른 메모면 고르면서 펼침 (전엔 펴기만 하고 안 골라졌음 — 2026-12-21 사용자)
+      const n = notes.find(x => x.id === id); if (!n) return;
+      if (player.playing) player.pause(); seek(n.t); memoSel = id; memoEdit = null; memoReplyOpen.add(id); revealTime(n.t); markPins(); renderMemoPane(); return;
+    }
+    memoReplyOpen.has(id) ? memoReplyOpen.delete(id) : memoReplyOpen.add(id); renderMemoPane();
+  });
+  box.querySelectorAll('.memo-n[data-id]').forEach(d => d.onclick = (e) => {
+    if (e.target.closest('button, textarea')) return;
+    const n = notes.find(x => x.id === d.dataset.id); if (!n) return;
+    if (player.playing) player.pause(); seek(n.t); memoSel = n.id; memoEdit = null; revealTime(n.t); markPins(); renderMemoPane();
+  });
+  box.querySelectorAll('.memo-side button').forEach(btn => btn.onclick = (e) => {
+    e.stopPropagation();
+    const nd = btn.closest('.memo-n'), id = nd.dataset.id, a = btn.dataset.a, n = id && notes.find(x => x.id === id);
+    const ta = nd.querySelector('.memo-ed');
+    if (a === 'cancel') { memoEdit = null; renderMemoPane(); return; }
+    if (a === 'save') return memoSave(id, ta ? ta.value.trim() : '');
+    if (!n) return;
+    if (a === 'done') memoCommit(() => { n.done = !n.done; });
+    else if (a === 'edit') { memoEdit = n.id; memoEdArea = areaOf(n); renderMemoPane(); }
+    else if (a === 'reply') { memoEdit = 'rp:' + n.id; memoEdArea = areaOf(n); renderMemoPane(); }
+    else if (a === 'revert') {   // 이 메모로 바뀐 것 되돌리기 → 메모는 남은 메모로
+      if (scopePath.length) exitAllCompounds();
+      let r = null; memoCommit(() => { r = revertNote(n.id); n.done = false; });
+      afterLoad(); requestDraw();
+      toast(r && r.skip ? `${r.done}곳 되돌렸어요 — ${r.skip}곳은 그 뒤에 또 고쳐져 있어서 그대로 뒀어요 (Ctrl+Z 로 다시)` : `이 메모로 바뀐 ${r ? r.done : 0}곳을 되돌렸어요 — 메모는 남은 메모로 (Ctrl+Z 로 다시)`, 4000);
+    }
+    else if (a === 'del') { if (memoSel === n.id) memoSel = null; memoCommit(() => { root.notes = notesOf().filter(x => x.id !== n.id); }); toast('메모를 지웠어요 (Ctrl+Z 로 되돌리기)', 2500); }
+  });
+  const ta = box.querySelector('.memo-ed');
+  if (ta) {
+    if (draft) { ta.value = draft.v; if (draft.f) { ta.focus(); ta.setSelectionRange(draft.a, draft.b); } }
+    else setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 10);
+    ta.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      const dg = /^Digit([1-3])$/.exec(e.code);   // 숫자 키 = 항목 (글 칸이 비었을 때 1~3, 쓰는 중엔 Alt+1~3)
+      if (dg && !e.ctrlKey && !e.metaKey && (e.altKey || !ta.value)) { e.preventDefault(); setEdArea(MEMO_AREA[+dg[1] - 1][0]); return; }
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); memoSave(ta.closest('.memo-n').dataset.id, ta.value.trim()); }
+      else if (e.key === 'Escape') { memoEdit = null; renderMemoPane(); }   // Ctrl+Z 는 글 칸 안 글자 되돌리기 그대로 (취소로 바꿨다가 되돌림 — 2026-12-21 사용자)
+    });
+  }
+  if (scrollSel) { const s = box.querySelector('.memo-n.sel'); if (s) s.scrollIntoView({ block: 'nearest' }); }
+}
+// 메모를 고르면 타임라인을 그 핀이 보이게 옮기고 그 핀을 표시 (핀을 눌러도, 탭에서 눌러도 같게)
+function revealTime(t) { const x = t * pps, w = tlScroll.clientWidth; if (x < tlScroll.scrollLeft + 20 || x > tlScroll.scrollLeft + w - 40) tlScroll.scrollLeft = Math.max(0, x - w * 0.3); }
+function markPins() { document.querySelectorAll('#tlRuler .note-pin, #tlRuler .note-band').forEach(d => d.classList.toggle('sel', d.dataset.id === memoSel)); }
+// 답 메모(re = 답한 보고 메모 id)에 붙는 한 줄 — 무엇에 답했는지
+function memoReLine(id) { const o = notesOf().find(x => x.id === id); return `<div class="memo-re" title="${o ? escapeHtml(o.text) : '지워진 보고'}">↪ ${o ? escapeHtml(o.text.length > 40 ? o.text.slice(0, 40) + '…' : o.text) : '(지워진 보고)'}에 답</div>`; }
+// 메모 시각은 짧게 0:36 · 1시간 넘으면 1:02:05 (2026-12-21 사용자 「시간 표기가 공간을 많이 잡아먹어」 A안) — 프레임까지는 마우스를 올리면
+function memoT(t) { const s = Math.floor(Math.max(0, t) + 1e-6), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`; }
+function memoSideEd(okLabel) { return `<div class="memo-side"><button class="ms-b pri" data-a="save" title="Enter">✓ ${okLabel}</button><button class="ms-b" data-a="cancel" title="Esc">✕ 취소</button></div>`; }
+// Q·E = 이전·다음 메모 (메모 탭이 열려 있을 때만, 2026-12-21 사용자) — 지금 보이는 목록 순서대로
+function memoStep(dir) {
+  const tab = $('#tab-memo'); if (homeOpen || !tab || tab.classList.contains('hidden') || memoEdit) return false;
+  const rows = [...document.querySelectorAll('#memoPane .memo-n[data-id]')]; if (!rows.length) return true;
+  const i = rows.findIndex(r => r.dataset.id === memoSel), j = i < 0 ? (dir > 0 ? 0 : rows.length - 1) : clamp(i + dir, 0, rows.length - 1);
+  const n = (root.notes || []).find(x => x.id === rows[j].dataset.id); if (!n) return true;
+  if (player.playing) player.pause(); seek(n.t); memoSel = n.id; revealTime(n.t); markPins(); renderMemoPane(true); return true;
+}
+// ── Claude에게 맡기기 (2026-12-21 사용자 「앱이 클로드를 직접 부를 수 없나?」 → 뒤에서 조용히) ──
+// 단추 = Claude Code 명령줄(claude -p)을 창 없이 실행. 쇼츠 폴더(~/shorts-work)에서 돌려 pipeline.md 규칙을 따름.
+// 고른 메모(n.ask)가 있으면 그것만, 없으면 요청 칸 남은 메모 전부. 대화가 안 되니 막히면 「확인 필요」 메모로 남기게 함
+let claudeRun = null;   // { proc, since, n, folder }
+// 맡길 모델 (2026-12-21 사용자 「모델을 선택할 수 있게 — 소네트 오퍼스 페이블」) — 이 컴퓨터에 기억, 기본 Opus
+const claudeModel = () => ({ sonnet: 1, opus: 1, fable: 1 })[localStorage.getItem('claudeModel')] ? localStorage.getItem('claudeModel') : 'opus';
+// 모델 버전은 여기 한 곳만 고치면 됨 — 5.5 → 5.6 (2026-12-22 사용자). 버전이 바뀌면 옛 버전으로 하던 대화·잰 값은 안 씀(modelId 로 가림)
+const CLAUDE_MODELS = { sonnet: { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6' }, opus: { id: 'claude-opus-5-6', name: 'Opus 5.6' }, fable: { id: 'claude-fable-5-2', name: 'Fable 5.2' } };
+function askBar(open) {
+  if (!open.length && !claudeRun) return '';
+  if (claudeRun) return `<div class="memo-askbar run"><span class="ask-spin"></span><span>Claude가 처리 중 · ${Math.round((Date.now() - claudeRun.since) / 1000)}초</span><button class="ghost-btn memo-askstop" title="그만하기 (그때까지 고친 건 남음 — 메모별로 되돌릴 수 있음)">그만</button></div>`;
+  const k = open.filter(n => n.ask).length;
+  const m = claudeModel();
+  return `<div class="memo-askbar"><button class="ms-b pri memo-askbtn" title="Claude Code 를 뒤에서 실행해 처리해요 — 끝나면 알려 드려요">${k ? `고른 ${k}개 Claude에게 맡기기` : `남은 ${open.length}개 전부 Claude에게 맡기기`}</button><select class="memo-model" title="맡길 모델 — Sonnet: 빠르고 쌈(자막·소리·화면에 알맞음) · Opus: 깊게 생각(제목·구성 토의) · Fable: 가장 똑똑함(가장 비쌈)"><option value="sonnet"${m === 'sonnet' ? ' selected' : ''}>${CLAUDE_MODELS.sonnet.name}</option><option value="opus"${m === 'opus' ? ' selected' : ''}>${CLAUDE_MODELS.opus.name}</option><option value="fable"${m === 'fable' ? ' selected' : ''}>${CLAUDE_MODELS.fable.name}</option></select></div>`;
+}
+function askClaude() {
+  if (claudeRun) { toast('Claude가 이미 처리 중이에요'); return; }
+  if (!projFolder) return;
+  const reqs = (root.notes || []).filter(n => !n.done && n.kind !== 'brief' && memoSideOf(n) === 'req');
+  if (!reqs.length) { toast('맡길 요청 메모가 없어요'); return; }
+  const picked = reqs.filter(n => n.ask);
+  writeProjectFiles(false);   // 지금 상태를 먼저 저장 (Claude가 열면 저장본을 다시 읽음)
+  const id = path.basename(projFolder), name = root.name || id;
+  // 전체 지시(토의·제목·구성)는 설계 세션 맥락이 필요 — 새 Claude가 그 편 설계 기록(stitch)을 먼저 읽게 (2026-12-21 사용자 「A로 가야겠네」: 설계 세션에 직접 넣는 공식 방법이 없어서)
+  const todo = picked.length ? picked : reqs, plan = todo.filter(n => areaOf(n) === 'plan');
+  const files = (root.brief && Array.isArray(root.brief.files) ? root.brief.files : []).filter(f => /\.md$/i.test(String(f)));
+  // 항목별로 읽을 부분만 (2026-12-21 사용자) — 통째로 읽으면 실행마다 1만~6만 토큰이 더 듦
+  const areas = new Set(todo.map(areaOf));
+  const prompt = [
+    '강냉컷에서 요청 메모를 처리해 줘 (강냉컷 「Claude에게 맡기기」 단추에서 보낸 것).',
+    `- 프로젝트: 「${name}」 (강냉컷 프로젝트 폴더 id ${id}). 먼저 강냉컷 open 으로 이 프로젝트를 열어(이미 열린 창이면 같이 씀).`,
+    picked.length ? `- 처리할 메모: notes 로 받는 「요청」 메모 중 고른 ${picked.length}개(${picked.map(n => n.id).join(', ')}) — 다른 메모는 건드리지 마.` : '- 처리할 메모: notes 로 받는 「요청」 메모 전부.',
+    '- 이 실행은 메모 처리만이야 — pipeline.md·team 문서를 통째로 읽지 마. 필요한 부분만 Grep 으로 찾아 그 부분만 읽고, 이 대화에서 이미 읽은 건 다시 읽지 마:',
+    ...(areas.has('edit') ? [`  · 자막·소리·화면 메모(area sub·sound·screen·edit): 쇼츠 문서는 읽지 말고, 강냉컷 쓰는 법은 「${path.join(__dirname, '..', 'mcp', 'memo_guide.md').replace(/\\/g, '/')}」(짧음)만 읽고 강냉컷 도구로.`] : []),
+    ...(areas.has('narr') ? [`  · 나레이션 메모(area narr): team/3_나레이션.md 에서 말투·TTS 만드는 부분만. 줄 파일은 Write 로 tts/<편>_메모_<메모 id>/lines.txt (tts 폴더 안 새 폴더에만 쓸 수 있어 — 기존 mp3 덮어쓰기 금지), 뽑기는 python tools/tts.py <그 lines.txt> <그 폴더> --work <작품>(작품은 x_plan 의 plan json 이나 원래 나레이션 경로로 짐작), 넣기는 강냉컷 edit 로 — 원래 나레이션 클립을 delete 하고 add_audio(새 mp3, 같은 start, 나레이션 줄 track)·자막도 맞게. add_narr_audio.py 는 CapCut 용이라 쓰지 마.`] : []),
+    ...(plan.length ? [`  · 전체 지시 메모(area plan·etc·없음 — 다른 메모를 다 끝낸 뒤 맨 마지막에, 읽은 문서가 다른 메모 처리에 실려 다니지 않게)(${plan.map(n => n.id).join(', ')}): 이 편을 설계한 세션의 맥락이 필요해 — 이 편 기록 ${files.length ? files.map(f => '「' + f + '」').join(' · ') : '(plans/stitch_<편>.md — 시킨 일 brief.files 에 없으면 shorts-work/plans 에서 이 편 이름으로 찾아)'} 과 team/1_기획.md 의 제목 부분만 읽고, 설계 때 고른 까닭·버린 안·사용자 결정을 따라 답해(뒤집지 마).`] : []),
+    '  · 보고 글: pipeline.md 「강냉컷 메모 처리 보고」 줄만.',
+    ...(todo.some(n => n.re) ? ['- re 가 있는 메모는 네(Claude)가 남긴 보고 메모(그 id)에 사용자가 단 답이야 — notes(who "all", all true)로 그 보고를 같이 보고 답대로 처리해.'] : []),
+    '- 고칠 때 edit 의 note 에 그 메모 id 를 꼭 줘(사용자가 메모별로 되돌릴 수 있게). 다 하면 note_done.',
+    '- 나에게 묻지 마 — 이 실행은 대화가 안 돼. 정할 수 없거나 막히면 그 자리에 note_add(kind "fix", area 맞게)로 「확인 필요」를 남기고 넘어가.',
+    '- 나레이션이 필요하면 ElevenLabs 를 바로 써도 돼.',
+    '- 끝나면 한두 줄로 무엇을 했는지 답해.'
+  ].join('\n');
+  // 메모 담당 에이전트 이어 쓰기 (2026-12-21 사용자) — 모델마다 하나. 캐시는 최대 1시간이라 마지막 실행 55분 안일 때만 이어 쓰고
+  // (넘으면 쌓인 대화를 다시 써서 새로 띄우는 것보다 비쌀 수 있음 — 조사 2026-12-21), 지난 실행이 한 턴에 읽은 양(평균)이 기준(resumeLimit)을 넘었거나 「그만」으로 멈췄으면 새로
+  // (2026-12-21 사용자 「쌓인 대화 크기로 끊게」 — 기준은 아래 resumeLimit, 안전 상한 20번)
+  // 이어 쓰기 기준 = 새로 켰을 때 한 턴 크기 + (새로 켤 때 캐시에 쓰는 양 − 이어 쓸 때 쓰는 양) × 6 (2026-12-21 사용자 「X6으로 하자」)
+  // 까닭: 이어 쓰면 아끼는 것 = 그 차이 × 캐시 쓰기 2배, 더 드는 것 = 쌓인 양 × 턴(약 7) × 캐시 읽기 0.05배(Opus·Sonnet 5.5 공식, 5.6 도 같은 단가) → 손익 갈림 ≈ 차이 × 6.
+  // 비율이 모델마다 같아 식은 하나, 다만 캐시가 데워진 정도가 모델마다 달라서 모델별로 잰 값(userData/claude_base.json)을 씀. 잰 값이 없으면 2.5만
+  const baseFile = path.join(PATHS.userData, 'claude_base.json');
+  const readBase = () => { try { return JSON.parse(fs.readFileSync(baseFile, 'utf8')) || {}; } catch { return {}; } };
+  const resumeLimit = (m) => { const b = readBase()[m]; return b && b.modelId === CLAUDE_MODELS[m].id && b.ctx && b.cw ? Math.round(b.ctx + Math.max(0, b.cw - (b.rcw || 3500)) * 6) : 25000; };
+  const model = claudeModel(), MODEL_ID = CLAUDE_MODELS[model].id;
+  const wf = path.join(projFolder, 'claude_worker.json');
+  let wAll = {}; try { wAll = JSON.parse(fs.readFileSync(wf, 'utf8')) || {}; if (wAll.sessionId) wAll = {}; } catch { }
+  const w = wAll[model] || null;
+  const resumeId = w && w.sessionId && w.modelId === MODEL_ID && !w.stopped && Date.now() - (w.lastAt || 0) < 55 * 60e3 && (w.ctx || 0) < resumeLimit(model) && (w.runs || 0) < 20 ? w.sessionId : null;
+  const home = os.homedir(), cwd = fs.existsSync(path.join(home, 'shorts-work')) ? path.join(home, 'shorts-work') : home;
+  const cmd = process.env.SHORTS_CLAUDE_CMD || 'claude';
+  const folder = projFolder, n = picked.length || reqs.length;
+  // 강냉컷 도구만 붙임(사용자 전역 연결의 안내문·도구가 안 실리게) + 늘 불러오기(도구 찾느라 한 턴 더 안 쓰게)
+  const mcpCfg = path.join(PATHS.userData, 'claude_mcp.json');
+  try { fs.writeFileSync(mcpCfg, JSON.stringify({ mcpServers: { gangnaengcut: { type: 'stdio', command: 'node', args: [path.join(__dirname, '..', 'mcp', 'server.js')], alwaysLoad: true } } })); } catch { }
+  const start = (rid) => {
+    // 허락: 강냉컷 도구 + tts.py + tts 폴더 안 파일 쓰기(줄 파일)만 (2026-12-21: add_narr_audio.py 는 CapCut 용이라 뺌 — 진짜 시험 준비 중 발견). shell 로 넘겨서 괄호·띄어쓰기가 든 값은 따옴표로
+    const q = (x) => /[\s()*]/.test(x) ? `"${x}"` : x;
+    const args = ['-p', '--output-format', 'json', '--model', MODEL_ID, '--strict-mcp-config', '--mcp-config', q(mcpCfg), '--max-budget-usd', '5', '--tools', q('Read,Grep,Glob,Bash,Write'), '--disable-slash-commands', '--add-dir', q(path.join(__dirname, '..', 'mcp')),   // mcp 폴더(memo_guide.md·edit_ops.md)는 쇼츠 폴더 밖이라 이게 없으면 Read 가 막힘(2026-12-21 진짜 시험). 기본 도구 4개만·스킬 목록 뺌 — 처음 맥락 5.8만 → 2.9만 토큰(2026-12-21 진짜 시험)
+      '--allowedTools', 'mcp__gangnaengcut', q('Bash(python tools/tts.py:*)'), q('Edit(./tts/**)'), q('Edit(~/shorts-work/tts/**)')   /* ~ 규칙도 — Claude가 Bash 로 cd 하면 ./ 규칙이 다른 곳을 가리켜 막힘(2026-12-21 Opus 시험) */, ...(rid ? ['--resume', rid] : [])];
+    let proc;
+    try { proc = spawn(cmd, args, { cwd, shell: true, windowsHide: true }); }
+    catch (e) { toast('Claude Code 를 못 켰어요: ' + e.message, 5000); claudeRun = null; renderMemoPane(); return; }
+    const out = [], err = [];
+    proc.stdout.on('data', d => out.push(d)); proc.stderr.on('data', d => err.push(d));
+    proc.on('error', (e) => { toast('Claude Code 를 못 켰어요 — 설치돼 있는지 확인해 주세요: ' + e.message, 6000); });
+    claudeRun = { proc, since: claudeRun && claudeRun.since || Date.now(), n, folder, resumed: !!rid };
+    proc.on('close', (code) => {
+      const run = claudeRun; const txt = Buffer.concat(out).toString(), etxt = Buffer.concat(err).toString();
+      let j = null, res = ''; try { j = JSON.parse(txt); res = j.result || ''; if (j.is_error) code = code || 1; } catch { res = txt.trim(); }   // is_error 를 먼저 봄 (subtype 은 오류여도 success)
+      if (rid && code !== 0 && !run.stopped) { start(null); return; }   // 이어 쓰기 실패 → 새로
+      clearInterval(tick); claudeRun = null;
+      const cum = j && +j.total_cost_usd || 0, cost = rid && w ? Math.max(0, cum - (w.lastCost || 0)) : cum;   // 이어 쓴 실행의 비용은 누적 → 이번 몫만
+      if (j && j.session_id) { const keep = rid && w ? w : { startedAt: Date.now(), runs: 0 }; const u = j.usage || {}, ctx = j.num_turns ? Math.round(((u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0)) / j.num_turns) : 0;   // 이번 실행이 한 턴에 읽은 평균
+        if (ctx && !j.is_error) { const all = readBase(), b = all[model] && all[model].modelId === MODEL_ID ? all[model] : { modelId: MODEL_ID }; if (rid) b.rcw = u.cache_creation_input_tokens || 0; else { b.ctx = ctx; b.cw = u.cache_creation_input_tokens || 0; } b.at = Date.now(); all[model] = b; try { fs.writeFileSync(baseFile, JSON.stringify(all)); } catch { } }   // 새로 켠 값·이어 쓴 값을 모델별로 최근 것으로
+        wAll[model] = { sessionId: j.session_id, modelId: MODEL_ID, startedAt: keep.startedAt, runs: (keep.runs || 0) + 1, lastAt: Date.now(), lastCost: cum, ctx, limit: resumeLimit(model), ...(run && run.stopped ? { stopped: true } : {}) }; try { fs.writeFileSync(wf, JSON.stringify(wAll)); } catch { } }
+      else if (run && run.stopped && wAll[model]) { wAll[model].stopped = true; try { fs.writeFileSync(wf, JSON.stringify(wAll)); } catch { } }   // 멈춘 세션은 다음에 안 이어 씀
+      try { fs.appendFileSync(path.join(folder, 'claude_runs.log'), JSON.stringify({ at: new Date().toISOString(), code, model, resumed: !!rid, session: j && j.session_id, ids: picked.map(x => x.id), cost: +cost.toFixed(4), usage: j && j.usage, turns: j && j.num_turns, result: res.slice(0, 4000), err: etxt.slice(-2000) }) + '\n'); } catch { }
+      if (run && run.stopped) toast('Claude 를 멈췄어요 — 그때까지 고친 건 남아 있어요(메모별로 되돌릴 수 있음)', 5000);
+      else if (code === 0) toast('Claude가 끝냈어요 — ' + (res.split('\n')[0] || '메모 탭에서 확인해 보세요').slice(0, 120), 7000);
+      else if (/does not support this model|claude update/i.test(res + ' ' + etxt)) toast('명령줄 Claude Code 가 옛 버전이라 이 모델을 못 써요 — PowerShell 에서 「claude update」 를 한 번 실행한 뒤 다시 맡겨 주세요', 10000);   // 2026-12-21 Opus 5.5 는 2.1.280 이상 필요
+      else if (/authenticat|OAuth|log ?in/i.test(res + ' ' + etxt)) toast('명령줄 Claude Code 로그인이 풀렸어요 — PowerShell 에서 「claude auth login」 을 한 번 실행한 뒤 다시 맡겨 주세요', 10000);   // 데스크톱 앱 로그인과 따로라서 풀릴 수 있음
+      else toast('Claude 실행이 실패했어요 (' + code + ') ' + (etxt || res).trim().split('\n').pop().slice(0, 160), 8000);
+      renderMemoPane();
+    });
+    proc.stdin.write(prompt); proc.stdin.end();
+  };
+  const tick = setInterval(() => { if (claudeRun) renderMemoPane(); }, 1000);
+  start(resumeId);
+  if (!claudeRun) { clearInterval(tick); return; }
+  toast(`Claude(${CLAUDE_MODELS[model].name})에게 메모 ${n}개를 맡겼어요${resumeId ? ' — 지난 에이전트 이어서' : ''}. 끝나면 알려 드려요`, 3500);
+  renderMemoPane();
+}
+function stopClaude() {
+  if (!claudeRun) return; claudeRun.stopped = true;
+  try { if (process.platform === 'win32') spawn('taskkill', ['/pid', String(claudeRun.proc.pid), '/t', '/f'], { windowsHide: true }); else claudeRun.proc.kill(); } catch { }
+}
+function setEdArea(a) { memoEdArea = a; document.querySelectorAll('#memoPane .memo-areas .ma-chip').forEach(c => c.classList.toggle('on', c.dataset.area === a)); }
+function memoSave(id, text) {
+  const was = memoEdit; memoEdit = null;
+  if (was === 'new') { if (!text) { renderMemoPane(); return; } const n = { id: 'n' + uid(), t: +memoNewT.toFixed(3), ...(memoNewT2 ? { t2: +memoNewT2.toFixed(3) } : {}), text, done: false, reply: '', at: Date.now(), area: memoEdArea }; memoNewT2 = null; memoSel = n.id; memoCommit(() => { notesOf().push(n); notesOf().sort((a, b) => a.t - b.t); }); toast('메모를 남겼어요 — Claude에게 「메모 처리해」라고 하면 돼요', 3000); return; }
+  if (typeof was === 'string' && was.startsWith('rp:')) {   // 보고에 답 → 요청 칸 새 메모(같은 자리·구간), 보고는 완료로
+    const o = notesOf().find(x => x.id === was.slice(3)); if (!o || !text) { renderMemoPane(); return; }
+    const n = { id: 'n' + uid(), t: o.t, ...(o.t2 > o.t ? { t2: o.t2 } : {}), text, done: false, reply: '', at: Date.now(), area: memoEdArea, re: o.id };
+    memoSel = n.id; memoSide = 'req'; memoList = 'open';
+    memoCommit(() => { notesOf().push(n); notesOf().sort((a, b) => a.t - b.t); o.done = true; delete o.ask; });
+    toast('답을 요청 칸에 남겼어요 — 다음에 맡길 때 같이 가요', 3000); return;
+  }
+  const n = notesOf().find(x => x.id === id); if (!n || !text || (text === n.text && n.area === memoEdArea)) { renderMemoPane(); return; }
+  memoCommit(() => { n.text = text; n.area = memoEdArea; });
+}
 function showEditor() { homeOpen = false; $('#home').classList.add('hidden'); requestDraw(); ipcRenderer.send('win-mode', 'project'); }
-function showHome() { homeOpen = true; $('#home').classList.remove('hidden'); renderHome(); updateTitle(); ipcRenderer.send('win-mode', 'home'); }
+function showHome() { homeOpen = true; showBrief(false); $('#home').classList.remove('hidden'); renderHome(); updateTitle(); ipcRenderer.send('win-mode', 'home'); }
 // ── 홈 폴더 (작품별 정리) — userData/folders.json: { folders: [{id, name}], map: { 프로젝트id: 폴더id } } ──
-let homeFolder = null;          // 지금 보는 폴더 (null = 홈: 전부)
+let homeFolder = null;
+let homeReq = false;   // 홈 「요청 남은」 — 폴더 상관없이 요청 메모가 남은 프로젝트만 (2026-12-21 사용자)          // 지금 보는 폴더 (null = 홈: 전부)
 const foldersFile = () => path.join(PATHS.userData, 'folders.json');
 function loadFolders() { try { const d = JSON.parse(fs.readFileSync(foldersFile(), 'utf8')); return { folders: d.folders || [], map: d.map || {} }; } catch { return { folders: [], map: {} }; } }
 function saveFolders(d) { const f = foldersFile(), tmp = f + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(d, null, 1)); fs.renameSync(tmp, f); }
+// 하위 폴더 (2026-12-21 사용자 「랭킹 › 미완성, 드라마 › 미완성 › 작품」): folders[].parent = 위 폴더 id (없으면 맨 위). map 은 그대로(프로젝트 → 폴더 하나)
+const fParent = (d, id) => { const f = d.folders.find(x => x.id === id); return f && f.parent && d.folders.some(x => x.id === f.parent) ? f.parent : null; };
+const fKids = (d, id) => d.folders.filter(f => fParent(d, f.id) === (id || null));
+function fDesc(d, id) { const out = new Set([id]); for (let more = true; more;) { more = false; for (const f of d.folders) { const pa = fParent(d, f.id); if (pa && out.has(pa) && !out.has(f.id)) { out.add(f.id); more = true; } } } return out; }   // 자기 + 아래 폴더 전부
+function fPath(d, id) { const out = [], seen = new Set(); for (let cur = id; cur && !seen.has(cur); cur = fParent(d, cur)) { seen.add(cur); const f = d.folders.find(x => x.id === cur); if (!f) break; out.unshift(f); } return out; }
+const fOpen = () => { try { return new Set(JSON.parse(localStorage.getItem('homeFoldOpen') || '[]')); } catch { return new Set(); } };
+const setFOpen = (set) => localStorage.setItem('homeFoldOpen', JSON.stringify([...set]));
+let dragFolder = null;
 function putInFolder(projId, folderId) { const d = loadFolders(); if (folderId) d.map[projId] = folderId; else delete d.map[projId]; saveFolders(d); }
-async function newFolder() {
-  const n = await prompt2('새 폴더 이름 (예: 폭싹, 천강)', ''); if (!n) return;
-  const d = loadFolders(); const f = { id: 'f' + uid(), name: n }; d.folders.push(f); saveFolders(d);
-  homeFolder = f.id; renderHome();
+async function newFolder(parentId) {
+  const d0 = loadFolders(), parent = parentId === undefined ? homeFolder : parentId, pf = parent && d0.folders.find(x => x.id === parent);
+  const n = await prompt2(pf ? `「${pf.name}」 안에 새 폴더` : '새 폴더 이름 (예: 드라마, 랭킹)', ''); if (!n) return;
+  const d = loadFolders(); const f = { id: 'f' + uid(), name: n }; if (pf) f.parent = pf.id; d.folders.push(f); saveFolders(d);
+  if (pf) { const o = fOpen(); o.add(pf.id); setFOpen(o); }
+  homeFolder = f.id; homeReq = false; renderHome();
+}
+// 폴더를 다른 폴더 안으로(또는 맨 위로) 옮기기 — 자기 아래로는 못 감
+function moveFolder(id, parentId) {
+  const d = loadFolders(), f = d.folders.find(x => x.id === id); if (!f) return;
+  if (parentId && fDesc(d, id).has(parentId)) { toast('폴더를 자기 안으로는 못 옮겨요'); return; }
+  if (parentId) f.parent = parentId; else delete f.parent;
+  saveFolders(d);
+  if (parentId) { const o = fOpen(); o.add(parentId); setFOpen(o); }
+  const pf = parentId && d.folders.find(x => x.id === parentId);
+  toast(pf ? `「${f.name}」 폴더를 「${pf.name}」 안으로 옮겼어요` : `「${f.name}」 폴더를 맨 위로 꺼냈어요`, 2500); renderHome();
 }
 async function renameFolder(id) {
   const d = loadFolders(), f = d.folders.find(x => x.id === id); if (!f) return;
@@ -6122,20 +6471,25 @@ async function renameFolder(id) {
 }
 async function deleteFolder(id) {
   const d = loadFolders(), f = d.folders.find(x => x.id === id); if (!f) return;
-  const cnt = Object.values(d.map).filter(v => v === id).length;
-  const r = await ipcRenderer.invoke('confirm', { type: 'question', buttons: ['폴더 지우기', '취소'], defaultId: 1, cancelId: 1, message: `「${f.name}」 폴더를 지울까요?`, detail: cnt ? `안에 있던 프로젝트 ${cnt}개는 지워지지 않고 홈으로 나와요.` : '빈 폴더예요.' });
+  const cnt = Object.values(d.map).filter(v => v === id).length, kids = fKids(d, id), up = fParent(d, id), upf = up && d.folders.find(x => x.id === up);
+  const where = upf ? `위 폴더 「${upf.name}」(으)로` : '홈으로';
+  const r = await ipcRenderer.invoke('confirm', { type: 'question', buttons: ['폴더 지우기', '취소'], defaultId: 1, cancelId: 1, message: `「${f.name}」 폴더를 지울까요?`, detail: cnt || kids.length ? `안에 있던 ${[cnt ? `프로젝트 ${cnt}개` : '', kids.length ? `폴더 ${kids.length}개` : ''].filter(Boolean).join('·')}는 지워지지 않고 ${where} 나와요.` : '빈 폴더예요.' });
   if (r !== 0) return;
-  d.folders = d.folders.filter(x => x.id !== id); for (const k of Object.keys(d.map)) if (d.map[k] === id) delete d.map[k];
-  saveFolders(d); if (homeFolder === id) homeFolder = null; renderHome();
+  for (const k of kids) { if (up) k.parent = up; else delete k.parent; }   // 아래 폴더는 한 칸 위로
+  d.folders = d.folders.filter(x => x.id !== id); for (const k of Object.keys(d.map)) if (d.map[k] === id) { if (up) d.map[k] = up; else delete d.map[k]; }
+  saveFolders(d); if (homeFolder === id) homeFolder = up || null; renderHome();
 }
 function openFolderMenu(id, x, y) {
   const menu = $('#projMenu');
   const f0 = loadFolders().folders.find(x => x.id === id) || {};
-  menu.innerHTML = `<button data-m="rename">이름 바꾸기</button><button data-m="out">내보내기 위치 지정…</button>${f0.exportDir ? `<div class="mini" style="padding:2px 10px 6px;max-width:260px;overflow-wrap:anywhere">지금: ${escapeHtml(f0.exportDir)}</div><button data-m="outclr">내보내기 위치 지우기</button>` : ''}<hr><button data-m="del" class="danger">폴더 지우기 (프로젝트는 그대로)</button>`;
+  const hasUp = !!fParent(loadFolders(), id);
+  menu.innerHTML = `<button data-m="sub">안에 새 폴더 만들기</button>${hasUp ? '<button data-m="top">맨 위로 꺼내기</button>' : ''}<button data-m="rename">이름 바꾸기</button><button data-m="out">내보내기 위치 지정…</button>${f0.exportDir ? `<div class="mini" style="padding:2px 10px 6px;max-width:260px;overflow-wrap:anywhere">지금: ${escapeHtml(f0.exportDir)}</div><button data-m="outclr">내보내기 위치 지우기</button>` : ''}<hr><button data-m="del" class="danger">폴더 지우기 (프로젝트는 그대로)</button>`;
   menu.style.left = Math.min(x, innerWidth - 280) + 'px'; menu.style.top = Math.min(y, innerHeight - 190) + 'px'; menu.classList.remove('hidden');
   menu.querySelectorAll('button').forEach(b => b.onclick = async () => {
     menu.classList.add('hidden');
     if (b.dataset.m === 'rename') return renameFolder(id);
+    if (b.dataset.m === 'sub') return newFolder(id);
+    if (b.dataset.m === 'top') return moveFolder(id, null);
     if (b.dataset.m === 'del') return deleteFolder(id);
     const d = loadFolders(), f = d.folders.find(x => x.id === id); if (!f) return;
     if (b.dataset.m === 'outclr') { delete f.exportDir; saveFolders(d); renderHome(); toast(`「${f.name}」 내보내기 위치를 지웠어요`); return; }
@@ -6147,10 +6501,12 @@ function openFolderMenu(id, x, y) {
 let dragProj = null;
 // 프로젝트 카드를 끌어 놓을 수 있는 자리 (폴더 = 넣기, 홈 = 폴더에서 빼기)
 function dropTarget(el, folderId) {
-  el.addEventListener('dragover', (e) => { if (!dragProj) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; el.classList.add('drop'); });
+  el.addEventListener('dragover', (e) => { if (!dragProj && !dragFolder) return; if (dragFolder && dragFolder === folderId) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = dragFolder ? 'move' : 'copy'; el.classList.add('drop'); });
   el.addEventListener('dragleave', () => el.classList.remove('drop'));
   el.addEventListener('drop', (e) => {
-    el.classList.remove('drop'); if (!dragProj) return; e.preventDefault(); e.stopPropagation();
+    el.classList.remove('drop');
+    if (dragFolder) { e.preventDefault(); e.stopPropagation(); const id = dragFolder; dragFolder = null; document.body.classList.remove('proj-dragging'); if (id !== folderId) moveFolder(id, folderId || null); return; }   // 폴더를 끌어 놓음 = 그 안으로(홈이면 맨 위로)
+    if (!dragProj) return; e.preventDefault(); e.stopPropagation();
     const p = dragProj; dragProj = null;
     putInFolder(p.id, folderId);
     const d = loadFolders(), f = d.folders.find(x => x.id === folderId);
@@ -6160,17 +6516,32 @@ function dropTarget(el, folderId) {
 }
 function renderHomeSide(all, map) {
   const d = loadFolders(), box = $('#homeFolders'); box.innerHTML = '';
-  $('#homeAll').classList.toggle('on', !homeFolder);
-  for (const f of d.folders) {
-    const n = all.filter(p => map[p.id] === f.id).length;
-    const b = document.createElement('button'); b.className = 'hs-item hs-folder' + (homeFolder === f.id ? ' on' : ''); b.title = '누르면 열기 · 두 번 누르면 이름 바꾸기 · 오른쪽 클릭 = 메뉴 · 프로젝트를 끌어다 놓으면 넣기';
-    b.innerHTML = `${icon('folder')}<span class="hf-name">${escapeHtml(f.name)}</span>${f.exportDir ? `<span class="hf-out" title="내보내기 위치: ${escapeHtml(f.exportDir)}">↗</span>` : ''}<span class="hf-n">${n}</span>`;
-    b.onclick = () => { homeFolder = f.id; renderHome(); };
-    b.ondblclick = () => renameFolder(f.id);
+  $('#homeAll').classList.toggle('on', !homeFolder && !homeReq);
+  const rq = $('#homeReq'); if (rq) { const nr = all.filter(p => p.reqOpen).length; rq.classList.toggle('on', homeReq); rq.querySelector('.hf-n').textContent = nr || ''; }
+  const open = fOpen();
+  if (homeFolder) { let changed = false; for (const f of fPath(d, homeFolder).slice(0, -1)) if (!open.has(f.id)) { open.add(f.id); changed = true; } if (changed) setFOpen(open); }   // 보고 있는 폴더의 위 폴더는 펼침
+  const row = (f, lv, seen) => {
+    if (seen.has(f.id)) return; seen.add(f.id);
+    const kids = fKids(d, f.id), desc = fDesc(d, f.id);
+    const n = all.filter(p => desc.has(map[p.id])).length;   // 아래 폴더 것까지 셈
+    const b = document.createElement('button'); b.className = 'hs-item hs-folder' + (homeFolder === f.id ? ' on' : ''); b.title = '누르면 열기 · 두 번 누르면 이름 바꾸기 · 오른쪽 클릭 = 메뉴(안에 새 폴더 등) · 프로젝트나 폴더를 끌어다 놓으면 넣기';
+    b.style.paddingLeft = (10 + lv * 14) + 'px';
+    b.innerHTML = `<span class="hf-tw${kids.length ? '' : ' none'}${open.has(f.id) ? ' open' : ''}" title="${kids.length ? '펼치기·접기' : ''}">${kids.length ? '▸' : ''}</span>${icon('folder')}<span class="hf-name">${escapeHtml(f.name)}</span>${f.exportDir ? `<span class="hf-out" title="내보내기 위치: ${escapeHtml(f.exportDir)}">↗</span>` : ''}<span class="hf-n">${n}</span>`;
+    b.onclick = (e) => {
+      if (e.target.closest('.hf-tw') && kids.length) { const o = fOpen(); o.has(f.id) ? o.delete(f.id) : o.add(f.id); setFOpen(o); renderHome(); return; }
+      homeFolder = f.id; homeReq = false; if (kids.length) { const o = fOpen(); o.add(f.id); setFOpen(o); } renderHome();
+    };
+    b.ondblclick = (e) => { if (!e.target.closest('.hf-tw')) renameFolder(f.id); };
     b.oncontextmenu = (e) => { e.preventDefault(); openFolderMenu(f.id, e.clientX, e.clientY); };
+    b.draggable = true;   // 폴더도 끌어서 다른 폴더 안으로 (홈에 놓으면 맨 위로)
+    b.addEventListener('dragstart', (e) => { dragFolder = f.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', f.name); document.body.classList.add('proj-dragging'); });
+    b.addEventListener('dragend', () => { dragFolder = null; document.body.classList.remove('proj-dragging'); });
     dropTarget(b, f.id);
     box.appendChild(b);
-  }
+    if (open.has(f.id)) for (const k of kids) row(k, lv + 1, seen);
+  };
+  const seen = new Set();
+  for (const f of fKids(d, null)) row(f, 0, seen);
 }
 // 홈 정렬: 토글 없앰 — renderHome 안에서 고정 순서 (2026-12-19 사용자)
 function renderHome() {
@@ -6180,21 +6551,38 @@ function renderHome() {
   const all = listProjects().sort((a, b) => (isNew(b) - isNew(a)) || (isNew(a) ? (b.created || 0) - (a.created || 0) : b.name.localeCompare(a.name, 'ko', { numeric: true }))), fd = loadFolders(), map = fd.map;
   if (homeFolder && !fd.folders.some(f => f.id === homeFolder)) homeFolder = null;
   renderHomeSide(all, map);
-  const fname = homeFolder ? fd.folders.find(f => f.id === homeFolder).name : '';
-  $('#homeTitle').textContent = homeFolder ? fname : '프로젝트';
+  $('#homeTitle').innerHTML = homeReq ? '요청 남은 프로젝트' : homeFolder ? fPath(fd, homeFolder).map((f, i, a) => i < a.length - 1 ? `<span class="hp-crumb" data-f="${f.id}">${escapeHtml(f.name)}</span> › ` : escapeHtml(f.name)).join('') : '프로젝트';
+  $('#homeTitle').querySelectorAll('.hp-crumb').forEach(x => x.onclick = () => { homeFolder = x.dataset.f; renderHome(); });
+  const subs = homeFolder && !q ? fKids(fd, homeFolder) : [];
   const inFolder = (p) => map[p.id] && fd.folders.some(f => f.id === map[p.id]);
   // 홈 = 폴더에 안 넣은 프로젝트만 (2026-12-14 사용자) · 단, 검색할 때는 폴더 안 것까지 찾아 줌(폴더 이름 붙여서)
-  const list = all.filter(p => (homeFolder ? map[p.id] === homeFolder : (q || !inFolder(p))) && (!q || p.name.toLowerCase().includes(q)));
+  const list = all.filter(p => (homeReq ? p.reqOpen > 0 : homeFolder ? map[p.id] === homeFolder : (q || !inFolder(p))) && (!q || p.name.toLowerCase().includes(q)));
   const box = $('#projGrid'); box.innerHTML = '';
-  $('#projEmpty').classList.toggle('hidden', list.length > 0 || !!q);
-  $('#projEmpty').textContent = homeFolder ? '이 폴더는 비어 있어요. 홈에서 프로젝트를 끌어다 왼쪽 폴더에 놓으면 들어와요.' : all.length ? '모든 프로젝트가 폴더에 들어 있어요. 왼쪽 폴더를 눌러 보세요.' : '아직 프로젝트가 없어요. 위의 「프로젝트 만들기」를 눌러 시작하세요.';
+  $('#projEmpty').classList.toggle('hidden', list.length > 0 || subs.length > 0 || (!!homeFolder && !homeReq) || !!q);
+  $('#projEmpty').textContent = homeReq ? '요청 메모가 남은 프로젝트가 없어요.' : homeFolder ? '이 폴더는 비어 있어요. 홈에서 프로젝트를 끌어다 왼쪽 폴더에 놓으면 들어와요.' : all.length ? '모든 프로젝트가 폴더에 들어 있어요. 왼쪽 폴더를 눌러 보세요.' : '아직 프로젝트가 없어요. 위의 「프로젝트 만들기」를 눌러 시작하세요.';
   $('#projCount').textContent = list.length ? `${list.length}개` : '';
+  for (const sf of subs) {   // 하위 폴더 카드 — 누르면 들어감, 프로젝트를 끌어다 놓으면 넣기
+    const desc = fDesc(fd, sf.id), n = all.filter(p => desc.has(map[p.id])).length;
+    const el = document.createElement('div'); el.className = 'pcard fcard';
+    el.innerHTML = `<div class="pthumb">${icon('folder', 'big')}</div><div class="pname">${escapeHtml(sf.name)}</div><div class="pmeta">폴더 · ${n}개</div>`;
+    el.onclick = () => { homeFolder = sf.id; homeReq = false; renderHome(); };
+    el.oncontextmenu = (e) => { e.preventDefault(); openFolderMenu(sf.id, e.clientX, e.clientY); };
+    dropTarget(el, sf.id);
+    box.appendChild(el);
+  }
+  if (homeFolder && !q) {   // 이 폴더 안에 새 폴더
+    const el = document.createElement('div'); el.className = 'pcard fcard fnew'; el.title = `「${fPath(fd, homeFolder).pop().name}」 안에 새 폴더 만들기`;
+    el.innerHTML = `<div class="pthumb">${icon('plus', 'big')}</div><div class="pname">새 폴더</div><div class="pmeta">이 폴더 안에</div>`;
+    el.onclick = () => newFolder(homeFolder);
+    box.appendChild(el);
+  }
   for (const p of list) {
     const d = new Date(p.modified);
-    const el = document.createElement('div'); el.className = 'pcard';
-    el.innerHTML = `<div class="pthumb" style="${p.thumb ? `background-image:url('${fileUrl(p.thumb)}?${p.modified}')` : ''}">${p.thumb ? '' : icon('film', 'big')}<button class="pmore" title="메뉴">${icon('more')}</button></div>
-      <div class="pname" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</div>
-      <div class="pmeta">${fmt(p.duration, false)} · ${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}${!homeFolder && map[p.id] && fd.folders.find(f => f.id === map[p.id]) ? ` · <span class="pfold">${escapeHtml(fd.folders.find(f => f.id === map[p.id]).name)}</span>` : ''}</div>`;
+    const el = document.createElement('div'); el.className = 'pcard'; el.dataset.folder = p.folder;
+    const badge = p.notesOpen ? `<span class="pbadge open" title="완료로 표시 안 한 메모${p.reqOpen ? ` — 요청 ${p.reqOpen} · 보고 ${p.notesOpen - p.reqOpen}` : ''}">메모 ${p.notesOpen}개 남음</span>` : '';   // 다 본 프로젝트엔 표시 안 함 (2026-12-21 사용자)
+    el.innerHTML = `<div class="pthumb" style="${p.thumb ? `background-image:url('${fileUrl(p.thumb)}?${p.modified}')` : ''}">${p.thumb ? '' : icon('film', 'big')}${badge}<button class="pmore" title="메뉴">${icon('more')}</button></div>
+      <div class="pname" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</div>${p.brief ? `<div class="pbrief" title="시킨 일: ${escapeHtml(p.brief)}">${escapeHtml(p.brief)}</div>` : ''}
+      <div class="pmeta">${fmt(p.duration, false)} · ${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}${(!homeFolder || homeReq) && map[p.id] && fd.folders.find(f => f.id === map[p.id]) ? ` · <span class="pfold">${escapeHtml(fPath(fd, map[p.id]).map(f => f.name).join(' › '))}</span>` : ''}</div>`;
     el.draggable = true;
     el.addEventListener('dragstart', (e) => { dragProj = p; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.name); el.classList.add('dragging'); document.body.classList.add('proj-dragging'); });
     el.addEventListener('dragend', () => { dragProj = null; el.classList.remove('dragging'); document.body.classList.remove('proj-dragging'); });
@@ -6202,6 +6590,31 @@ function renderHome() {
     el.querySelector('.pmore').onclick = (e) => { e.stopPropagation(); openProjMenu(p, e.currentTarget); };
     box.appendChild(el);
   }
+  queueThumbs(list.filter(p => !p.thumb));
+}
+// D) 썸네일 없는 카드(쇼츠 도구가 파일로 넣은 프로젝트 등) — 영상 컷 한 장면을 ffmpeg 로 뽑아 270×480 thumb.jpg 로.
+// 한 번 열었다 나가면 앱이 그린 진짜 화면(자막·띠 포함)으로 바뀜. 고를 시각 = brief.thumbT 가 있으면 그 시각, 없으면 첫 영상 컷 0.5초
+const thumbTried = new Set();
+let thumbBusy = false;
+async function queueThumbs(list) {
+  if (thumbBusy) return; thumbBusy = true;
+  try {
+    for (const p of list) {
+      if (thumbTried.has(p.folder)) continue; thumbTried.add(p.folder);
+      try {
+        const d = JSON.parse(fs.readFileSync(p.file, 'utf8').replace(/^\uFEFF/, ''));
+        const leaf = R.leafClips(d).filter(c => c.type === 'video');
+        if (!leaf.length) continue;
+        const want = d.brief && isFinite(+d.brief.thumbT) ? +d.brief.thumbT : null;
+        const c = (want != null && leaf.find(x => want >= x.start && want < x.start + x.dur)) || leaf.sort((a, b) => a.start - b.start)[0];
+        const m = (d.media || []).find(x => x.id === c.mediaId); if (!m || !m.path || !fs.existsSync(m.path)) continue;
+        const lt = want != null && want >= c.start && want < c.start + c.dur ? want - c.start : Math.min(0.5, c.dur / 2);
+        const out = path.join(p.folder, 'thumb.jpg'), tmp = out + '.tmp.jpg';
+        const r = await run(['-hide_banner', '-loglevel', 'error', '-y', '-ss', (c.in + lt * (c.speed || 1)).toFixed(3), '-i', m.path, '-frames:v', '1', '-vf', 'scale=270:480:force_original_aspect_ratio=increase,crop=270:480', '-q:v', '4', tmp]);
+        if (r.code === 0 && fs.existsSync(tmp)) { fs.renameSync(tmp, out); if (homeOpen) { const el = [...document.querySelectorAll('#projGrid .pcard')].find(x => x.dataset.folder === p.folder); if (el) { const th = el.querySelector('.pthumb'); th.style.backgroundImage = `url('${fileUrl(out)}?${Date.now()}')`; const ic = th.querySelector('svg.ic.big'); if (ic) ic.remove(); } } }
+      } catch { }
+    }
+  } finally { thumbBusy = false; }
 }
 function showBackups(p) {
   const dir = path.join(p.folder, 'backups');
@@ -6269,6 +6682,17 @@ function importLegacyAutosave() {
   } catch (e) { console.warn(e); }
 }
 // 창 닫기(X): 편집 중이면 저장하고 프로젝트 고르는 화면(홈)으로 — 홈에서 누르면 앱을 끔 (캡컷처럼)
+// 강냉컷 다시 켜기 — 홈 왼쪽 아래 단추. 다른 창도 저장하고 닫힘(main.js relaunch-app)
+$('#homeRelaunch').onclick = () => {
+  if (exporting) { toast('내보내는 중이에요 — 끝난 뒤에 다시 켜 주세요'); return; }
+  toast('저장하고 다시 켜는 중…', 3000); ipcRenderer.send('relaunch-app');
+};
+ipcRenderer.on('save-and-close', async () => {
+  for (let i = 0; exporting && i < 70; i++) await new Promise(r => setTimeout(r, 100));   // 내보내는 중이면 조금 기다림 (8초 넘으면 main 이 끔)
+  try { exitAllCompounds(); } catch { }
+  try { if (projFolder) { writeProjectFiles(true); backupProject(true); } } catch (e) { try { reportError('relaunch-save', e); } catch { } }
+  ipcRenderer.send('really-close');
+});
 ipcRenderer.on('want-close', async () => {
   if (exporting) { toast('내보내는 중이에요'); return; }
   if (!homeOpen) {
@@ -6344,8 +6768,9 @@ function recordExport(name, out) {
 function exportDirFor() {
   const ok = (d) => d && fs.existsSync(d);
   if (ok(root.exportDir)) return { dir: root.exportDir, why: '이 프로젝트에서 고른 위치' };
-  const fd = loadFolders(), fid = projFolder && fd.map[path.basename(projFolder)], f = fid && fd.folders.find(x => x.id === fid);
-  if (f && ok(f.exportDir)) return { dir: f.exportDir, why: `「${f.name}」 폴더 기본 위치` };
+  const fd = loadFolders(), fid = projFolder && fd.map[path.basename(projFolder)];
+  const f = fid && fPath(fd, fid).reverse().find(x => ok(x.exportDir));   // 그 폴더에 없으면 위 폴더 것
+  if (f) return { dir: f.exportDir, why: `「${f.name}」 폴더 기본 위치` };
   const mine = loadExports()[root.name];
   if (ok(mine)) return { dir: mine, why: '이 프로젝트를 마지막으로 내보낸 곳' };
   const last = localStorage.getItem('lastExportDir');
@@ -6753,8 +7178,9 @@ $('#btnNew').onclick = async () => { await confirmDiscard(); newProjectFromHome(
 $('#btnHome').onclick = goHome; $('#btnHome2').onclick = goHome;
 $('#btnRename').onclick = async () => { const n = await prompt2('프로젝트 이름', root.name); if (n) { root.name = n; setDirty(); } };
 $('#homeCreate').onclick = newProjectFromHome;
-$('#homeAll').onclick = () => { homeFolder = null; renderHome(); };
-$('#homeNewFolder').onclick = newFolder;
+$('#homeAll').onclick = () => { homeFolder = null; homeReq = false; renderHome(); };
+$('#homeReq').onclick = () => { homeReq = !homeReq; homeFolder = null; renderHome(); };
+$('#homeNewFolder').onclick = () => newFolder(null);   // 왼쪽 「새 폴더」 = 맨 위. 폴더 안에 만들 땐 폴더 오른쪽 클릭 또는 폴더 안의 「새 폴더」 카드
 dropTarget($('#homeAll'), null);
 $('#homeOpen').onclick = () => openProject();
 $('#homeCapcut').onclick = showCapcutPicker;
@@ -6791,6 +7217,16 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tab-body').forEach(x => x.classList.toggle('hidden', x.id !== 'tab-' + b.dataset.tab));
   document.querySelectorAll('.subnav').forEach(x => x.classList.toggle('hidden', x.id !== 'subnav-' + b.dataset.tab));
 });
+$('#tab-memo').addEventListener('click', (e) => {   // 메모 탭 빈 곳을 누르면 고른 메모가 풀림 (글 쓰는 중엔 그대로) — 2026-12-21 사용자
+  if (!memoSel || memoEdit || e.target.closest('.memo-n, button, textarea, a, input, .memo-seg, .memo-split')) return;
+  memoSel = null; markPins(); renderMemoPane();
+});
+$('#tab-memo').addEventListener('wheel', (e) => {   // 메모 탭 안 Ctrl+휠 = 글씨 크게·작게 (크롬처럼)
+  if (!e.ctrlKey) return; e.preventDefault(); e.stopPropagation();
+  const part = e.target.closest && e.target.closest('.memo-top') ? 'top' : 'bot';   // 마우스가 있는 칸만
+  const z = memoZ(part), i = MEMO_Z.findIndex(v => Math.abs(v - z) < 1e-3), ni = clamp((i < 0 ? 2 : i) + (e.deltaY < 0 ? 1 : -1), 0, MEMO_Z.length - 1);
+  localStorage.setItem(part === 'top' ? 'memoZoomTop' : 'memoZoomBot', String(MEMO_Z[ni])); renderMemoPane();
+}, { passive: false });
 document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => {
   document.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('#tab-media .view').forEach(x => x.classList.toggle('hidden', x.id !== 'view-' + b.dataset.view));
@@ -7221,6 +7657,8 @@ bootWhenReady(async function boot() {
   afterLoad(); updateTitle();
   requestAnimationFrame(loop);
   importLegacyAutosave();
+  // 켤 때 마지막으로 연 프로젝트가 든 폴더로 (2026-12-21 사용자) — 폴더에 없거나 폴더가 지워졌으면 홈
+  try { const last = localStorage.getItem('lastProj'), fd = loadFolders(), fid = last && fd.map[last]; if (fid && fd.folders.some(f => f.id === fid)) homeFolder = fid; } catch { }
   showHome();
   if (PATHS.cli && (PATHS.cli.open || PATHS.cli.new)) setTimeout(() => handleCli(PATHS.cli), 300);
   if (PATHS.openFolder) { const h = listProjects().find(x => sameFolder(x.folder, PATHS.openFolder)); if (h) await openProjectFolder(h, true); }   // 클로드가 새 창으로 연 프로젝트

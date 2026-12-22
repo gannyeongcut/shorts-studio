@@ -120,4 +120,22 @@ npm run pack:win   dist\ShortsStudio-win32-x64\ 에 배포본
 ## 9. 사용자 응대 메모
 - 한국어로 대화하고, 짧고 바로 쓸 수 있게 답한다.
 - 사용자는 기능보다 **실제 작업 속도**를 중요하게 본다. 반복 작업을 버튼 하나로 줄이는 쪽을 우선한다.
-- 사용자 PC의 다른 폴더(`shorts-work`, `shorts-editing-skills`, `youtube-shorts-maker` 등)는 사용자가 따로 하는 작업이다. 허락 없이 건드리지 않는다.
+- 사용자 PC의 다른 작업 폴더는 허락 없이 건드리지 않는다.
+- **이 저장소는 공개다.** 개인 설정(설치 경로·작업 폴더·구독·비용·세션 운영), 실제 작품·프로젝트 이름, 내 템플릿 이름은 문서·주석·커밋 메시지에 적지 않는다(2026-12-22 사용자). 그런 인계는 `%APPDATA%\ShortsStudio\HANDOFF.private.md` 에 — 있으면 이 문서 다음에 읽는다.
+
+## 10. 2026-12-20~22 넣은 것
+
+- **새 재생기(시험)** — 설정 「새 재생기」(기본 꺼짐). 영상 `src/vplayer.js`(mediabunny `src/lib`, MPL-2.0 — 고치지 말 것), 소리 `src/vaudio.js`(컷마다 ffmpeg atempo → Web Audio 예약, 소리 시계). 두 재생기는 `sourceFor(clip)` 한 곳에서 갈림. 끌기 장면 모음 = 원본 화질, 한도 = 그래픽 메모리 1/6(설정 「새 재생기 — 그래픽카드 쓰는 양」). README 「새 재생기(시험)」 장.
+- **홈**: 하위 폴더(`folders.json` folders[].parent), 홈 카드 시킨 일 한 줄·「메모 N개 남음」·썸네일 자동, 「강냉컷 다시 켜기」 단추, 켤 때 마지막 프로젝트 폴더로.
+- **메모 탭**(왼쪽 「미디어·텍스트·효과·메모」): 위 칸 = 시킨 일(.ssp `brief`), 아래 칸 = 요청·보고 전환(요청 = 사용자 메모, 보고 = by claude·kind fix/decision) · 남은/완료 · 항목 3가지(area edit 자막·소리·화면 / narr 나레이션 / plan 전체 지시, 옛 sub·sound·screen·etc 는 읽을 때 묶음) · 구간 메모(눈금 줄 Shift+끌기, t2) · Q/E 이전·다음 · 오른쪽 단추 줄 · 처리 메모 접기·✕ 지우기 · 위/아래 칸 따로 Ctrl+휠·경계 끌기. 형식 = `SSP_FORMAT.md` 「타임라인 메모」·「시킨 일」·「메모별로 바뀐 것」.
+- **메모별 되돌리기**: Claude 고치기마다 `root.noteEdits[메모]`에 전·후(MCP edit 의 `note`), 완료 칸 「↶ 바뀐 것 되돌리기」(control.js revertNote).
+- **Claude에게 맡기기**(메모 탭 아래 단추, app.js askClaude): `claude -p` 를 창 없이 쇼츠 작업 폴더에서(없으면 홈 폴더). 고른 메모(ask)만 또는 전부, 모델 고르기(Sonnet 5.6·Opus 5.6·Fable 5.2 — 버전은 app.js `CLAUDE_MODELS` 한 곳), 항목별로 읽을 부분만(자막·소리·화면은 `mcp/memo_guide.md`만), 전체 지시는 설계 기록(brief.files) 읽고 맨 마지막, 이어 쓰기(`claude_worker.json`, 모델별, 마지막 실행 55분 안·쌓인 대화가 기준 안·20번까지. 기준은 앱이 재서 `userData/claude_base.json` 에. 둘 다 modelId 를 적어 버전이 바뀌면 옛 대화·잰 값을 안 씀), `--strict-mcp-config`(강냉컷 도구만, alwaysLoad) · `--tools Read,Grep,Glob,Bash,Write` · `--add-dir`(mcp 폴더) · `--disable-slash-commands` · `--max-budget-usd 5` · 허락 = 강냉컷 도구 + `python tools/tts.py` + tts 폴더 안 파일 쓰기만. 기록 `claude_runs.log`(이번 몫 비용). 옛 명령줄 버전이라 모델을 못 쓰면 앱이 「claude update」 를 안내. 명령줄 로그인이 풀리면 `claude auth login`.
+- **메모**: 보고에 「↪ 답하기」(요청 칸 새 메모, `re` = 답한 보고 id) · 구간 메모 띠 양끝 끌기(control.js noteBandDrag) · 홈 「요청 남은」(meta.reqOpen) · MCP edit 의 드문 값은 `mcp/edit_ops.md`.
+- **가로 16:9 썸네일**: 템플릿의 `w`·`h`, 사진 칸 `slot`, 글자 `fitHeight` — 형식은 `SSP_FORMAT.md` 「가로 화면과 사진 칸」. 가로 템플릿은 저장소에 없고 각자 `my-templates.json` 에.
+
+**작업 방법**
+- 시험: `SHORTS_TEST=<js> SHORTS_USERDATA=<따로 만든 폴더> [SHORTS_SHOT=<jpg>] timeout N npx electron .` — 실제 프로젝트는 사본으로. 「맡기기」 시험은 가짜 claude: `SHORTS_CLAUDE_CMD="node <가짜.js> <기록.json>"`(진짜는 켜진 강냉컷을 고치고 사용량을 씀).
+- **설치 폴더 복사는 바뀐 파일만 말고 저장소 전체와 비교해서 맞춘다** — 옛 `render.js` 가 남아 홈이 안 그려진 일이 있음. 맞춘 뒤 설치본 코드로 시험 창을 한 번 띄워 홈이 그려지는지 본다.
+- 켜진 강냉컷은 사용자가 끄거나 홈의 「다시 켜기」를 누르게 한다.
+
+**남은 것**: 내보낸 영상 bt601 색 표시 문제(초록 어두움)는 안 고침.

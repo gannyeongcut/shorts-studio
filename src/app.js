@@ -675,7 +675,8 @@ function paintLane(cv, c, laneH) {
   const m = mediaById(c.mediaId); if (!m) return;
   const wpx = Math.max(4, c.dur * pps), W = Math.min(Math.ceil(wpx), 16000), k = W / wpx;
   cv.width = W; cv.height = Math.max(4, laneH);
-  const g = cv.getContext('2d'), sp = c.speed || 1, src0 = c.in || 0;
+  // willReadFrequently = 그래픽카드 대신 보통 메모리에 그림. 조각마다 그래픽 층이 따로 생기면 조각이 수백 개일 때 재생 화면이 초당 10번 안팎으로 떨어짐 (2026-12-22, 소리 조각 800개에서 9 → 48번)
+  const g = cv.getContext('2d', { willReadFrequently: true }), sp = c.speed || 1, src0 = c.in || 0;
   const srcAt = (x) => src0 + (x / k / pps) * sp;
   if (c.type === 'video') {
     const st = stripOf(m);

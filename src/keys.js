@@ -138,23 +138,56 @@ const MENU_ACT = { '복사': 'copy', '잘라내기': 'cut', '붙여넣기': 'pas
 const menuKey = (label) => MENU_ACT[label] ? (keysFor(MENU_ACT[label])[0] || '') : null;
 
 // 오른쪽 「단축키」 안내 목록 (아무것도 안 골랐을 때)
+let keysQ = '';   // 안내 목록 검색어 — 오른쪽 칸을 다시 그려도 그대로
 function keysHelpHtml() {
-  const rows = KEY_ACTIONS.filter(a => keysFor(a.id).length).map(a => `<b>${escapeHtml(keyLabel(a.id))}</b><span>${escapeHtml(a.label)}</span>`);
-  const fixed = FIXED_KEYS.map(([k, l]) => `<b>${escapeHtml(macText(k))}</b><span>${escapeHtml(macText(l))}</span>`);
-  return rows.concat(fixed).join('\n') + `<span></span><span class="mini">바꾸기: 메뉴 → 설정 → 단축키</span>`;
+  const q = keysQ;
+  const rows = KEY_ACTIONS.filter(a => q ? keyHit(q, a.label, KEY_TAGS[a.id] || '', keysFor(a.id)) : keysFor(a.id).length).map(a => `<b>${escapeHtml(keysFor(a.id).length ? keyLabel(a.id) : '키 없음')}</b><span>${escapeHtml(a.label)}</span>`);
+  const fixed = FIXED_KEYS.filter(([k, l]) => !q || keyHit(q, l, '', [k])).map(([k, l]) => `<b>${escapeHtml(macText(k))}</b><span>${escapeHtml(macText(l))}</span>`);
+  return (rows.concat(fixed).join('\n') || '<span></span><span class="mini">맞는 단축키가 없어요</span>') + `<span></span><span class="mini">바꾸기: 메뉴 → 설정 → 단축키</span>`;
 }
 
+document.addEventListener('input', (e) => { if (e.target.id !== 'keysQ') return; keysQ = e.target.value.trim(); document.querySelector('#inspector .keys, .ibody .keys').innerHTML = keysHelpHtml(); });
+document.addEventListener('keydown', (e) => { if (e.target.id === 'keysQ' && e.key === 'Escape' && !e.isComposing) { e.stopPropagation(); e.target.value = ''; e.target.dispatchEvent(new Event('input', { bubbles: true })); } }, true);
+
 // ── 설정 창의 단축키 칸 ──
+// 단축키 검색: 이름에 없는 말로 찾아도 나오게 붙여 둔 비슷한 말 (2026-12-23 사용자: 「정렬」 치면 정렬 관련이 뜨게)
+const KEY_TAGS = {
+  play: '플레이 스탑 멈춤 일시정지 스페이스', split: '자르기 컷 나누기 쪼개기 커트', delete: '지우기 제거', undo: '실행취소 취소 뒤로', redo: '다시실행 앞으로',
+  copy: '카피', cut: '자르기 오려두기', paste: '붙이기', copyAttr: '속성 스타일 꾸밈', pasteAttr: '속성 스타일 꾸밈', pasteAttrPick: '속성 스타일 꾸밈',
+  selectAll: '전체 모두 선택', prevClip: '선택 이동 앞', nextClip: '선택 이동 뒤', keyframe: '애니메이션 움직임', fit: '정렬 맞추기 크기 확대 가운데 채움', note: '노트 표시 마커',
+  pull: '정렬 맞추기 붙이기 빈틈 간격 공백', push: '간격 이동 띄우기 벌리기', check: '확인 점검 오류', compound: '그룹 묶기 합치기', uncompound: '그룹 해제',
+  home: '시작 앞 이동', seekStart: '시작 앞 이동 홈', seekEnd: '마지막 뒤 이동', scrollStart: '이동 시작', scrollEnd: '이동 마지막', zoomFit: '정렬 맞추기 줌 축소 전체',
+  end: '마지막 뒤 이동', save: '세이브', saveAs: '세이브 복제', copyFile: '내보내기 백업', open: '불러오기', detach: '소리 음성 분리', merge: '붙이기 병합', scene: '자르기 컷 나누기', settings: '환경설정 옵션'
+};
+function keyHit(q, label, tags, combos) {
+  if (fontMatch(label, q) || tags.split(' ').some(w => fontMatch(w, q))) return true;
+  const k = q.toLowerCase().replace(/[\s+]/g, ''), last = (c) => c.split('+').pop().toLowerCase();
+  return combos.some(c => k.length === 1 ? last(c) === k : [c, keyText(c), c.replace('Ctrl', 'Cmd')].some(x => x.toLowerCase().replace(/[\s+]/g, '').includes(k)));   // 키로도: 「ctrl z」 「⌘Z」, 한 글자는 그 글자 키만
+}
 function keymapSectionHtml() {
-  return `<h3 style="margin:18px 0 8px;font-size:13px">단축키 <button class="kf-btn km-reset-all" style="float:right">전부 기본값</button></h3>
+  return `<h3 style="margin:18px 0 8px;font-size:13px">단축키 <input type="text" class="km-q" placeholder="검색 (예: 정렬, 자르기, ㅂㅅ, ⌘Z)"><button class="kf-btn km-reset-all" style="float:right">전부 기본값</button></h3>
     <div class="mini" style="margin-bottom:6px">「바꾸기」를 누르고 새 키를 누르세요. 한글 입력 상태여도 같은 자리 키로 동작해요. Esc = 취소 · Backspace = 비우기(그 동작은 키 없음)</div>
-    <div class="km-list">${KEY_ACTIONS.map(a => `<div class="km-row" data-act="${a.id}"><span class="km-l">${escapeHtml(a.label)}</span><span class="km-k">${keysFor(a.id).map(k => `<kbd>${escapeHtml(keyText(k))}</kbd>`).join(' ') || '<span class="mini">없음</span>'}</span><button class="kf-btn km-set">바꾸기</button><button class="kf-btn km-def" ${JSON.stringify(keysFor(a.id)) === JSON.stringify(a.keys) ? 'disabled' : ''}>기본값</button></div>`).join('')}</div>`;
+    <div class="km-list">${KEY_ACTIONS.map(a => `<div class="km-row" data-act="${a.id}"><span class="km-l">${escapeHtml(a.label)}</span><span class="km-k">${keysFor(a.id).map(k => `<kbd>${escapeHtml(keyText(k))}</kbd>`).join(' ') || '<span class="mini">없음</span>'}</span><button class="kf-btn km-set">바꾸기</button><button class="kf-btn km-def" ${JSON.stringify(keysFor(a.id)) === JSON.stringify(a.keys) ? 'disabled' : ''}>기본값</button></div>`).join('')}${FIXED_KEYS.map(([k, l], i) => `<div class="km-row km-fix" data-fix="${i}" hidden><span class="km-l">${escapeHtml(macText(l))}</span><span class="km-k"><kbd>${escapeHtml(macText(k))}</kbd></span><span class="mini">못 바꿈</span></div>`).join('')}<div class="km-none mini" hidden>맞는 단축키가 없어요</div></div>`;
 }
 function wireKeymapSection(box) {
+  let q = '';   // 키를 바꿔 목록을 다시 그려도 검색은 그대로
   const redraw = () => { const sec = box.querySelector('.km-wrap'); sec.innerHTML = keymapSectionHtml(); wire(); };
-  const wire = () => {
-    box.querySelector('.km-reset-all').onclick = () => { keymap = {}; for (const a of KEY_ACTIONS) keymap[a.id] = a.keys.slice(); saveKeymap(); redraw(); toast('단축키를 전부 기본값으로 돌렸어요'); };
+  const filter = () => {
+    let n = 0;
     box.querySelectorAll('.km-row').forEach(row => {
+      const a = KEY_ACTIONS.find(x => x.id === row.dataset.act), f = FIXED_KEYS[row.dataset.fix];
+      const hit = a ? !q || keyHit(q, a.label, KEY_TAGS[a.id] || '', keysFor(a.id)) : !!q && keyHit(q, f[1], '', [f[0]]);   // 못 바꾸는 키는 검색할 때만 보임
+      row.hidden = !hit; if (hit) n++;
+    });
+    box.querySelector('.km-none').hidden = n > 0;
+  };
+  const wire = () => {
+    const qi = box.querySelector('.km-q'); qi.value = q;
+    qi.oninput = () => { q = qi.value.trim(); filter(); };
+    qi.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape' && !e.isComposing) { qi.value = q = ''; filter(); } };
+    filter();
+    box.querySelector('.km-reset-all').onclick = () => { keymap = {}; for (const a of KEY_ACTIONS) keymap[a.id] = a.keys.slice(); saveKeymap(); redraw(); toast('단축키를 전부 기본값으로 돌렸어요'); };
+    box.querySelectorAll('.km-row[data-act]').forEach(row => {
       const id = row.dataset.act, act = KEY_ACTIONS.find(a => a.id === id);
       row.querySelector('.km-def').onclick = () => { keymap[id] = act.keys.slice(); for (const o of KEY_ACTIONS) if (o.id !== id) keymap[o.id] = keysFor(o.id).filter(k => !act.keys.includes(k)); saveKeymap(); redraw(); };
       row.querySelector('.km-set').onclick = () => {

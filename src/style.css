@@ -193,6 +193,8 @@ textarea.txt { width: 100%; height: 76px; resize: vertical; font-size: 13px; bac
 .tick span { position: absolute; left: 4px; bottom: 7px; white-space: nowrap; }
 .tick.minor { height: 4px; border-left-color: #3a3a3e; }
 .tick.limit { height: 26px; border-left: 2px solid #ff5a6a; }
+.pre-bar { position: absolute; top: 0; height: 3px; pointer-events: none; }
+.pre-bar.ok { background: #35c46a; } .pre-bar.heavy { background: #f0b429; } .pre-bar.busy { background: #f0b429; opacity: .45; }
 .trow { position: relative; }
 .trow.main { background: rgba(255,255,255,.025); }
 .trow.drop { background: rgba(34,211,223,.08); }
@@ -347,9 +349,6 @@ input[type=range]:hover::-webkit-slider-thumb { background: #e9fdff; }
 .pcard { cursor: pointer; min-width: 0; }
 .pthumb { position: relative; aspect-ratio: 1 / 1; border-radius: 6px; background: #1b1c1f center 30% / cover no-repeat; display: flex; align-items: center; justify-content: center; color: #4a4b50; border: 2px solid transparent; }
 .pcard:hover .pthumb { border-color: var(--accent); }
-.pmore { position: absolute; right: 5px; top: 5px; padding: 2px; background: rgba(0,0,0,.6); opacity: 0; }
-.pmore .ic { width: 16px; height: 16px; }
-.pcard:hover .pmore { opacity: 1; }
 .pname { margin-top: 6px; font-size: 12px; color: #e4e4e6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pmeta { font-size: 11px; color: #85868c; margin-top: 2px; }
 .proj-empty { color: var(--dim); padding: 40px 0; text-align: center; }
@@ -408,8 +407,8 @@ input[type=range]:hover::-webkit-slider-thumb { background: #e9fdff; }
 .clip.sel { border: none; box-shadow: 0 0 0 2px #fff; z-index: 2; }
 .clip.sel .h { background: transparent; width: 8px; }
 .clip.sel .h:hover, .clip .h:hover { background: transparent; }
-/* 길이 조절은 안쪽 칸이 아니라 경계에서: 손잡이 칸을 가장자리에 바짝 좁히고, 올리면 경계선만 하얗게 (2026-12-20 사용자) */
-.clip .h { width: 6px; }
+/* 길이 조절 손잡이: 가장자리 12px 안에서 잡힘, 올리면 경계선만 하얗게 (2026-12-20 사용자 — 6px 은 너무 좁아 넓힘) */
+.clip .h, .clip.sel .h { width: 12px; }
 .clip:has(.h.l:hover) { box-shadow: inset 2px 0 0 #fff; }
 .clip:has(.h.r:hover) { box-shadow: inset -2px 0 0 #fff; }
 .clip.sel:has(.h.l:hover) { box-shadow: 0 0 0 2px #fff, inset 2px 0 0 #fff; }
@@ -550,6 +549,11 @@ body.ph-drag, body.ph-drag * { cursor: ew-resize !important; user-select: none; 
 .km-row .km-l { flex: 1; } .km-row .km-k { min-width: 120px; text-align: right; }
 .km-row kbd { background: #333; border: 1px solid #555; border-radius: 4px; padding: 1px 6px; font-family: inherit; font-size: 11px; }
 .km-wait { color: #ffcf33; }
+.km-row[hidden], .km-none[hidden] { display: none; }
+.km-none { padding: 14px 8px; text-align: center; }
+.km-q { width: 230px; height: 26px; margin-left: 10px; padding: 0 8px; box-sizing: border-box; font: inherit; font-weight: 400; font-size: 12px; color: #e6e6e6; background: #1b1b1e; border: 1px solid #3a3a3e; border-radius: 5px; outline: none; vertical-align: middle; }
+.keys-h { display: flex; align-items: center; } .keys-h .km-q { flex: 1; width: auto; min-width: 0; }
+.km-q:focus { border-color: var(--accent); }
 .set-box { width: 560px; }
 
 /* 홈 폴더 */
@@ -787,6 +791,7 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .tr-none i:last-child { background: linear-gradient(90deg, transparent calc(50% - 1px), #111 calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)); }
 .tr-flash i:last-child { background: linear-gradient(90deg, transparent 42%, #fff 50%, transparent 80%); }
 .tr-white i:last-child { background: linear-gradient(90deg, transparent 8%, #fff 45% 55%, transparent 92%); }
+.tr-black i:last-child { background: linear-gradient(90deg, transparent 8%, #000 45% 55%, transparent 92%); }
 .tr-cross i:first-child { background: linear-gradient(90deg, #1f7f86 25%, #c0724d 75%); }
 .tr-blur i:first-child { background: linear-gradient(90deg, #1f7f86 25%, #c0724d 75%); }
 .tr-blur i:last-child { background: radial-gradient(circle at 35% 45%, rgba(255,255,255,.5), transparent 35%), radial-gradient(circle at 65% 60%, rgba(255,255,255,.4), transparent 30%); filter: blur(3px); }
@@ -921,6 +926,13 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 .lib-row .lib-db span { font-size: 10px; color: #8a8c93; padding: 0 5px 0 2px; }
 .lib-row .lib-add { flex: none; width: 22px; height: 22px; padding: 0; font-size: 15px; line-height: 1; color: #cfcfd3; }
 .lib-row .lib-add:hover { color: var(--accent); }
+
+/* 영상에 건 효과 (2026-12-20) */
+.clip .fxb { margin-left: 4px; padding: 0 3px; border-radius: 3px; background: #6a4c93; color: #fff; font-size: 9px; line-height: 12px; flex: none; }
+.clip.fx-drop { box-shadow: 0 0 0 2px #b48cff, inset 0 0 0 999px rgba(180,140,255,.18) !important; }
+.mk-chip.off { opacity: .5; text-decoration: line-through; }
+.cfx-add { flex-wrap: wrap; }
+.cfx-mask { margin-top: 12px; border-top: 1px solid #333; padding-top: 10px; }
 .memo-re { color: #a990ff; font-size: .92em; margin-top: .15em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .note-band .nb-h { position: absolute; top: -2px; bottom: -2px; width: 6px; cursor: ew-resize; }
 .note-band .nb-h.l { left: 0; }

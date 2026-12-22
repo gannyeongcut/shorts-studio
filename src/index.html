@@ -165,7 +165,7 @@
         <div class="view hidden lib-view" id="view-lib-bgm">
           <div class="lib-tools">
             <button id="libAdd-bgm" class="imp"><svg class="ic"><use href="#i-plus"/></svg>넣기</button>
-            <div class="search"><svg class="ic sm"><use href="#i-search"/></svg><input id="libSearch-bgm" placeholder="BGM 검색"></div>
+            <div class="search"><svg class="ic sm"><use href="#i-search"/></svg><input id="libSearch-bgm" placeholder="BGM 검색 · 유튜브 주소 넣으면 추가"></div>
             <button id="libFavOnly-bgm" class="lib-fav lib-favonly" title="즐겨찾기만 보기"><svg viewBox="0 0 24 24"><path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3L2.9 9.5l6.3-.9z"/></svg></button>
           </div>
           <div class="lib-cap">내 BGM · ▶ 미리 듣기 · 끌어서 타임라인에 놓거나 ＋로 재생 위치에</div>
@@ -259,6 +259,7 @@
     <button id="tSlowAudio" class="icon" title="슬로+원래 소리 — 슬로 영상 아래에 1배속 소리 깔기"><svg class="ic"><use href="#i-slow"/></svg></button>
     <button id="tCompound" class="icon" title="복합 클립 만들기 — 고른 클립을 하나로 묶기 (Alt+G)"><svg class="ic"><use href="#i-template"/></svg></button>
     <button id="tMatch" class="icon" title="길이 맞추기 — 영상과 나레이션을 함께 선택하면 영상 속도를 나레이션 길이에 맞춰요"><svg class="ic"><use href="#i-match"/></svg></button>
+    <button id="tPre" class="icon" title="미리 그리기 — 효과가 겹쳐 버벅이는 구간을 미리 그려 두고 가볍게 재생 (노랑 줄 = 버벅인 곳, 초록 줄 = 그려 둔 곳)"><svg class="ic"><use href="#i-film"/></svg></button>
     <span class="spacer"></span>
     <div id="scopeBar" class="hidden"><button id="scopeBack" title="복합 클립에서 나가기 (Esc)"><span class="bk">‹</span><span id="scopeName"></span></button></div>
     <button id="tMagnet" class="icon on" title="메인 트랙 자석 — 메인 영상을 빈틈 없이 붙이기"><svg class="ic"><use href="#i-magnet"/></svg></button>
@@ -358,6 +359,7 @@
 
 <script src="render.js"></script>
 <script src="app.js"></script>
+<script src="prerender.js"></script>
 <script src="tts.js"></script>
 <script src="control.js"></script>
 <script src="keys.js"></script>

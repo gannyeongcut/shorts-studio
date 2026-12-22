@@ -15,5 +15,10 @@ plutil -replace CFBundleExecutable -string ShortsStudio "$P"
 plutil -replace CFBundleName -string ShortsStudio "$P"
 plutil -replace CFBundleDisplayName -string ShortsStudio "$P"
 plutil -replace CFBundleIdentifier -string com.local.shortsstudio "$P"
+# 보이는 이름(독·Finder·메뉴)만 「강냉컷」. 폴더·실행 파일·앱 자료 이름은 ShortsStudio 그대로 (경로가 바뀌면 연결이 끊김)
+plutil -replace LSHasLocalizedDisplayName -bool true "$P"
+for l in ko en; do mkdir -p "$R/$l.lproj"; printf '"CFBundleDisplayName" = "강냉컷";\n"CFBundleName" = "강냉컷";\n' > "$R/$l.lproj/InfoPlist.strings"; done
 codesign --force --deep --sign - "$APP" 2>/dev/null || true   # 로컬용 임시 서명
+touch "$APP"   # 앱 날짜가 늘 1980년이면 맥이 바뀐 줄 모르고 독에 옛 아이콘을 계속 보여 줌
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$PWD/$APP" 2>/dev/null || true
 echo "만듦: $APP"

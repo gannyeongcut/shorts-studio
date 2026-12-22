@@ -245,6 +245,43 @@ const popS = (p) => p < 0.6 ? 0.3 + p / 0.6 * 0.95 : 1.25 - (p - 0.6) / 0.4 * 0.
   ['fadeCharsOut', { side: 'out', name: '흐리게', state: (k, { n }) => ({ fx: (i) => ({ a: 1 - charP(k, n, n - 1 - i, 3) }) }) }],
   ['dropChars', { side: 'out', name: '떨어지기', state: (k, { n }) => ({ fx: (i) => { const p = charP(k, n, n - 1 - i, 2); return { a: 1 - p, dy: p * 0.6 }; } }) }],
 ].forEach(([k, v]) => registerTextAnim(k, v));
+// 그림째 움직이는 등장 (2026-12-22 사용자) — 화면 픽셀 좌표, o.rect = 글자 둘레 칸(fontPx = 글자 크기)
+const easeOut3 = (x) => 1 - Math.pow(1 - clamp01(x), 3);
+const animBox = (o) => { const pad = o.rect.fontPx * 0.4; return [o.rect.x - pad, o.rect.y - pad, o.rect.w + pad * 2, o.rect.h + pad * 2]; };
+registerTextAnim('slideLeft', { side: 'in', name: '왼쪽에서 들어오기', inDur: 0.5, raster: (ctx, cv, amt, o) => {
+  const far = o.rect.x + o.rect.w, at = (k) => -far * (1 - easeOut3(k));
+  for (let j = 3; j >= 1; j--) { ctx.globalAlpha = 0.16; ctx.drawImage(cv, at(o.k - j * 0.035), 0); }   // 뒤따르는 잔상
+  ctx.globalAlpha = 1; ctx.drawImage(cv, at(o.k), 0);
+} });
+registerTextAnim('pushUp', { side: 'in', name: '밀어 올리기', inDur: 0.45, raster: (ctx, cv, amt, o) => {
+  const [x, y, w, h] = animBox(o);   // 글자 칸 아래에서 밀려 올라옴 (칸 밖은 안 보임)
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip(); ctx.drawImage(cv, 0, h * (1 - easeOut3(o.k)));
+} });
+registerTextAnim('flameIn', { side: 'in', name: '불꽃 튀며 등장', inDur: 0.8, raster: (ctx, cv, amt, o) => {
+  const k = o.k, { x, y, w, h, fontPx: f } = o.rect, cx = x + w / 2, cy = y + h / 2, heat = Math.pow(1 - k, 1.4);
+  const put = (img, s, dy) => ctx.drawImage(img, cx - cx * s, cy - cy * s + dy, img.width * s, img.height * s);
+  const s0 = 1 + 0.6 * (1 - easeOut3(k / 0.3));   // 크게 나타나 제자리로 꽂힘
+  ctx.globalAlpha = clamp01(k / 0.12); put(cv, s0, 0);
+  // 달아오른 글자: 불 색으로 물들인 글자를 위로 번지게 겹침
+  const hot = toneCanvases.pop() || document.createElement('canvas'); hot.width = cv.width; hot.height = cv.height;
+  const g = hot.getContext('2d'); g.drawImage(cv, 0, 0); g.globalCompositeOperation = 'source-in';
+  const gr = g.createLinearGradient(0, y, 0, y + h); gr.addColorStop(0, '#ff3c00'); gr.addColorStop(0.5, '#ff9a1a'); gr.addColorStop(1, '#fff0b0');
+  g.fillStyle = gr; g.fillRect(0, 0, hot.width, hot.height);
+  ctx.globalCompositeOperation = 'lighter';
+  for (let j = 0; j < 6; j++) { ctx.globalAlpha = heat * clamp01(k / 0.08) * 0.6 / (1 + j * 0.7); put(hot, s0 * (1 + j * 0.012), -j * f * 0.07 * (0.6 + 0.4 * o.rnd())); }
+  toneCanvases.push(hot);
+  // 불티: 글자에서 바깥·위로 튀고 아래로 떨어지며 식음 (클립마다 모양이 정해져 미리보기 = 내보내기)
+  const rnd = seeded(strHash(String((o.clip && o.clip.id) || '') + 'flame')), n = Math.min(140, Math.round(40 + w / f * 9));
+  ctx.lineCap = 'round';
+  for (let i = 0; i < n; i++) {
+    const ox = x + w * rnd(), oy = cy + (rnd() - 0.5) * h * 0.4, vx = (ox - cx) / w * f * 3 + (rnd() - 0.5) * f * 2.6, vy = -(0.3 + rnd() * 1.7) * f * (rnd() < 0.75 ? 1 : -0.6);
+    const t0 = 0.06 + rnd() * 0.22, life = 0.35 + rnd() * 0.37, lw = f * (0.012 + rnd() * 0.028), p = (k - t0) / life;
+    if (p <= 0 || p >= 1) continue;
+    const pos = (q) => { const e = 1 - (1 - q) * (1 - q); return [ox + vx * e, oy + vy * e + f * 1.1 * q * q]; }, a = pos(Math.max(0, p - 0.09)), b = pos(p);
+    ctx.globalAlpha = 1 - p * p; ctx.strokeStyle = p < 0.25 ? '#fff6d0' : p < 0.6 ? '#ffc23a' : '#ff6a10'; ctx.lineWidth = Math.max(0.6, lw * (1 - p * 0.6));
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+} });
 // 지금 시각에 걸리는 애니메이션 (없으면 null)
 function textAnimAt(clip, lt) {
   const a = clip.anim; if (!a || lt == null) return null;
@@ -386,6 +423,51 @@ function raysCanvas(w, h, color, angle, density, glow) {
   raysCache.set(key, cv);
   return cv;
 }
+// 글자 모양을 따라 비스듬히 뻗는 빛줄기 (clip.rays.shape = 'glyph', len = 뻗는 길이 · 글자 크기 배수) (2026-12-22 사용자)
+//   글자 그림을 angle 방향으로 번지게 한 뒤 같은 방향의 줄무늬로 깎음. 글자 크기 Q 로 한 번 만들어 두고 늘여 씀 → 크기 키프레임에도 다시 안 만듦
+const raysGlyphCache = new Map();
+function raysGlyphCanvas(clip, lines, px, ry) {
+  const Q = Math.max(32, Math.min(160, Math.ceil(px / 32) * 32)), family = clip.font || 'GmarketSansTTFMedium';
+  const font = `${Q}px "${family}", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif`;
+  const ang = ry.angle == null ? -15 : ry.angle, len = ry.len == null ? 1.1 : ry.len, density = ry.density == null ? 1 : ry.density, glow = ry.glow == null ? 0.45 : ry.glow, color = ry.color || '#ffffff';
+  const ready = typeof document === 'undefined' || !document.fonts || document.fonts.check(font);   // 글꼴이 늦게 열리면 다시 만들게
+  const key = JSON.stringify([lines.map(l => l.text), font, ready, ang, len, density, glow, color, clip.letterSpacing || 0, clip.lineSpacing || 0, clip.align, !!clip.italic, clip.bold || 0]);
+  const hit = raysGlyphCache.get(key); if (hit) return hit;
+  if (raysGlyphCache.size > 24) raysGlyphCache.clear();
+  const mk = (w, h) => (typeof OffscreenCanvas !== 'undefined') ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const setFont = (g) => { g.font = font; g.letterSpacing = ((clip.letterSpacing || 0) * Q) + 'px'; g.textBaseline = 'middle'; g.lineJoin = 'round'; };
+  const g0 = mk(1, 1).getContext('2d'); setFont(g0);
+  const ws = lines.map(l => g0.measureText(l.text).width), tw = Math.max(...ws, Q), lineH = Q * (1 + (clip.lineSpacing || 0)), pad = Math.ceil(Q * (len * 0.75 + 0.3));
+  const w = Math.ceil(tw + pad * 2), h = Math.ceil(lineH * lines.length + pad * 2);
+  let a = mk(w, h), b = mk(w, h), g = a.getContext('2d');
+  setFont(g); g.fillStyle = g.strokeStyle = color; g.lineWidth = Q * 0.05;
+  lines.forEach((l, i) => {
+    g.save(); g.translate(w / 2, pad + lineH * (i + 0.5)); if (clip.italic) g.transform(1, 0, -ITALIC_SKEW, 1, 0, 0);
+    const x = clip.align === 'left' ? -tw / 2 : clip.align === 'right' ? tw / 2 - ws[i] : -ws[i] / 2;
+    g.fillText(l.text, x, 0); g.strokeText(l.text, x, 0); g.restore();
+  });
+  const r = ang * Math.PI / 180, ux = -Math.sin(r), uy = Math.cos(r);
+  const mix = (d, al, side) => {   // 두 장을 d 만큼 벌려 겹침 (side = 줄에 수직으로)
+    const vx = side ? uy : ux, vy = side ? -ux : uy;
+    const c = b.getContext('2d'); c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, w, h); c.globalAlpha = al; c.globalCompositeOperation = 'lighter';
+    c.drawImage(a, vx * d / 2, vy * d / 2); c.drawImage(a, -vx * d / 2, -vy * d / 2); c.globalAlpha = 1; [a, b] = [b, a];
+  };
+  for (const L of [len * Q, len * Q * 0.4]) for (let d = L / 2; d > 0.7; d /= 2) mix(d, 0.5);
+  for (let d = 0.18 * Q; d > 0.7; d /= 2) mix(d, 0.5, true);   // 옆으로도 조금 번지게 — 글자 사이까지 빛이 이어짐
+  mix(0, 0.85); mix(0, 0.8);   // 번지며 옅어진 만큼 밝게
+  // 줄무늬: 줄에 수직인 방향으로만 바뀌는 밝기 한 줄을 길게 늘여 깎음
+  const n = Math.ceil(Math.hypot(w, h)), st = mk(n, 1), sg = st.getContext('2d'), im = sg.createImageData(n, 1), base = 0.12 + 0.6 * glow;
+  const sm = (x, s) => { const i = Math.floor(x), f = x - i, t = f * f * (3 - 2 * f); return hash01(i + s) * (1 - t) + hash01(i + 1 + s) * t; };
+  for (let i = 0; i < n; i++) {
+    const u = i / Q * density, v = 0.12 * sm(u * 7, 11) + 0.33 * sm(u * 34, 503) + 0.55 * sm(u * 110, 1709);
+    im.data[i * 4 + 3] = 255 * Math.min(1, base + (1 - base) * Math.pow(Math.max(0, Math.min(1, (v - 0.22) * 1.8)), 1.3));
+  }
+  sg.putImageData(im, 0, 0);
+  g = a.getContext('2d'); g.globalCompositeOperation = 'destination-in'; g.translate(w / 2, h / 2); g.rotate(r); g.drawImage(st, -n / 2, -n / 2, n, n);
+  const out = { cv: a, k: 1 / Q, tw: tw / Q };
+  raysGlyphCache.set(key, out);
+  return out;
+}
 function drawTextOnce(ctx, clip, tf, W, H) {
   const text = clip.text == null ? '' : String(clip.text);
   const px = fontPxOf(clip, W) * tf.scale;
@@ -437,9 +519,16 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   };
   // 배경(clip.bg = { color, alpha, padX, padY, radius, ox, oy, mode }) — 여백·오프셋은 글자 크기 배수, radius 0~1(1=알약)
   // mode 'block' = 글자 전체를 한 상자, 'lines' = 줄마다 글자 폭에 맞춘 상자(겹친 곳은 한 번만 칠해 진해지지 않음). 그림자 안 받음
-  // 빗살 빛(clip.rays = { color, alpha, w, h, angle, density, glow }) — 글자 뒤에 만화식 빗살 + 가운데 빛 번짐. w·h 는 글자 덩어리 폭·높이 배수
+  // 빗살 빛(clip.rays = { color, alpha, w, h, angle, density, glow }) — 글자 뒤에 만화식 빗살 + 가운데 빛 번짐. w·h 는 글자 덩어리 폭·높이 배수. shape:'glyph' 면 글자 모양을 따라 뻗음(len)
   const ry = clip.rays;
-  if (ry && lines.length && (ry.alpha == null || ry.alpha > 0)) {
+  if (ry && ry.shape === 'glyph' && lines.length && (ry.alpha == null || ry.alpha > 0)) {
+    const gc = raysGlyphCanvas(clip, lines, px, ry), k = gc.k * px, gw = gc.cv.width * k, gh = gc.cv.height * k;
+    const gx = clip.align === 'left' ? -maxW / 2 + gc.tw * px / 2 : clip.align === 'right' ? maxW / 2 - gc.tw * px / 2 : 0;
+    ctx.save();
+    ctx.globalAlpha *= ry.alpha == null ? 1 : ry.alpha;
+    ctx.drawImage(gc.cv, gx - gw / 2, -gh / 2, gw, gh);
+    ctx.restore();
+  } else if (ry && lines.length && (ry.alpha == null || ry.alpha > 0)) {
     const tw = Math.max(...lines.map(l => ctx.measureText(l.text).width), px);
     const rw = Math.round(tw * (ry.w || 1.6)), rh = Math.round(blockH * (ry.h || 3.4));
     if (rw > 4 && rh > 4) {
@@ -476,7 +565,7 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   if (stroke2W) passes.push('stroke2');
   if (strokeW) passes.push('stroke');
   passes.push('fill');
-  const sp = gl ? 1 : 0;   // 그림자는 글로우 다음 첫 단계(테두리가 있으면 테두리, 없으면 글자)에
+  const sp = (gl ? 1 : 0) + (sh && sh.over && stroke2W ? 1 : 0);   // 그림자는 글로우 다음 첫 단계(테두리가 있으면 테두리, 없으면 글자)에. shadow.over = 바깥 테두리 위에 그림자(안쪽 테두리에 붙음)
   const gRep = gl ? Math.max(1, Math.min(6, Math.round(1 + gl.strength / 20))) : 0;
   // clip.grad = { top, bottom } — 글자 위→아래 그라데이션 (CapCut 채우기 그라데이션, 각도 90). 부분 색(spans)이 없는 글자에만
   const gradFill = clip.grad ? (() => { const g = ctx.createLinearGradient(0, -px * 0.5, 0, px * 0.5); g.addColorStop(0, clip.grad.top || '#ffffff'); g.addColorStop(1, clip.grad.bottom || '#ffffff'); return g; })() : null;

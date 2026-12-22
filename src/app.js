@@ -268,7 +268,7 @@ function redo() {
   root = JSON.parse(redoStack.pop()); applyScope();
   afterLoad(); setDirty();
 }
-function setDirty() { dirty = true; updateTitle(); }
+function setDirty() { dirty = true; updateTitle(); if (typeof PRE !== 'undefined') PRE.stale(); }
 function updateTitle() {
   const nm = root ? root.name : '';
   { const el = $('#projName'); el.textContent = nm; if (dirty) { const d = document.createElement('span'); d.className = 'dirty'; d.textContent = ' •'; el.appendChild(d); } }   // 이름은 끌어서 골라 복사할 수 있게, 저장 표시 점은 안 골라지게
@@ -580,7 +580,8 @@ const proxyJobs = new Map();
 function needsAudioProxy(m) { return (m.type === 'video' || m.type === 'audio') && m.hasAudio && m.audioCodec && !PLAYABLE_AUDIO.test(m.audioCodec); }
 // ── 미리보기용 영상 사본: 화면 엔진이 못 여는 영상(ProRes·MPEG-2·XviD 등)은 720p H.264 사본을 한 번 만들어 그걸로 미리보기 (내보내기는 원본) ──
 const vproxyCache = new Map(), vproxyJobs = new Map(), vproxyNeeded = new Set();
-const vproxyPathFor = (file) => proxyPathFor(file).replace(/\.m4a$/, '_v.mp4');
+const proxyQ = () => localStorage.getItem('proxyQ') === '1080' ? 1080 : 720;   // 사본 화질 (설정, 짧은 쪽 px)
+const vproxyPathFor = (file) => proxyPathFor(file).replace(/\.m4a$/, proxyQ() === 1080 ? '_v1080.mp4' : '_v.mp4');
 // 미리보기에 사본을 쓸지: 바로 못 여는 형식(needProxy)이거나 무거운 영상일 때만. 예전 기준으로 만든 4K 사본은 안 씀
 function previewProxy(m) {
   const v = readyVideoProxy(m);
@@ -603,20 +604,20 @@ function isHeavyVideo(m) {
 }
 async function ensureVideoProxy(m) {
   const p = resolveMediaPath(m); if (!fs.existsSync(p)) return;
-  const out = vproxyPathFor(p);
+  const out = vproxyPathFor(p), Q = proxyQ();
   if (fs.existsSync(out) || vproxyJobs.has(out)) return;
   vproxyJobs.set(out, true);
   vproxyNeeded.add(p);
   const free = await ipcRenderer.invoke('free-space', PATHS.userData);
-  if (free >= 0 && free < (m.duration || 600) * 400000 + 300e6) { vproxyJobs.delete(out); toast('디스크 공간이 모자라서 미리보기용 영상을 못 만들어요 (내보내기는 정상)', 6000); return; }
+  if (free >= 0 && free < (m.duration || 600) * (Q === 1080 ? 900000 : 400000) + 300e6) { vproxyJobs.delete(out); toast('디스크 공간이 모자라서 미리보기용 영상을 못 만들어요 (내보내기는 정상)', 6000); return; }
   const job = (async () => {
     fs.mkdirSync(path.dirname(out), { recursive: true });
     const tmp = out + '.part.mp4';
     toast(isHeavyVideo(m) ? `「${m.name}」은(는) 무거운 영상(${m.w}×${m.h}${m.fps ? ' ' + Math.round(m.fps) + 'fps' : ''})이라 미리보기를 부드럽게 하려고 가벼운 사본을 만드는 중이에요. 내보내기는 원본으로 해요.` : `「${m.name}」은(는) 미리보기에서 바로 못 여는 형식이라 미리보기용 영상을 만드는 중이에요. 처음 한 번만 걸려요.`, 7000);
     renderMediaList();
-    const r = await run(['-hide_banner', '-loglevel', 'error', '-y', '-i', p, '-map', '0:v:0', '-map', '0:a:0?', ...((m.fps || 0) > 50 ? ['-r', '30'] : []), '-vf', "scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)'", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-g', '24', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-b:a', '160k', '-movflags', '+faststart', tmp]);
+    const r = await run(['-hide_banner', '-loglevel', 'error', '-y', '-i', p, '-map', '0:v:0', '-map', '0:a:0?', ...((m.fps || 0) > 50 ? ['-r', '30'] : []), '-vf', Q === 1080 ? "scale='if(gt(iw,ih),-2,trunc(min(1080,iw)/2)*2)':'if(gt(iw,ih),trunc(min(1080,ih)/2)*2,-2)'" : "scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)'", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-g', '24', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-b:a', '160k', '-movflags', '+faststart', tmp]);
     vproxyJobs.delete(out);
-    if (r.code === 0 && fs.existsSync(tmp)) { await renameRetry(tmp, out); vproxyCache.set(p, out); vproxyNeeded.delete(p); player.resetAll(); requestDraw(); toast(`「${m.name}」 미리보기 준비 끝`); }
+    if (r.code === 0 && fs.existsSync(tmp)) { await renameRetry(tmp, out); if (Q === proxyQ()) vproxyCache.set(p, out); vproxyNeeded.delete(p); player.resetAll(); requestDraw(); toast(`「${m.name}」 미리보기 준비 끝`); }
     else { try { fs.unlinkSync(tmp); } catch { } toast('미리보기용 영상을 만들지 못했어요 (내보내기는 원본으로 정상)', 5000); }
     renderMediaList();
   })();
@@ -1861,10 +1862,12 @@ function loop() {
     const fi = Math.floor(time * fps() + 1e-6);
     if (!newPlayerOn() || fi !== lastPlayFi || !player.playing) { needDraw = true; lastPlayFi = fi; }
   }
+  PRE.tick();
   if (needDraw) {
     needDraw = false;
     player.sync(false);
-    R.renderFrame(sctx, project, T(), sourceFor, { scale: PREVIEW_SCALE });
+    const pre = PRE.source();   // 미리 그려 둔 구간을 재생 중이면 그 영상 (prerender.js)
+    if (pre) sctx.drawImage(pre, 0, 0, stage.width, stage.height); else R.renderFrame(sctx, project, T(), sourceFor, { scale: PREVIEW_SCALE });
     drawOverlay();
     if (time !== lastUiTime) { updatePlayheadUI(); lastUiTime = time; }
   }
@@ -2618,6 +2621,7 @@ function renderRuler(dur) {
     tlRuler.appendChild(d);
   }
   const lim = document.createElement('div'); lim.className = 'tick limit'; lim.style.left = 60 * pps + 'px'; lim.title = '60초'; tlRuler.appendChild(lim);
+  if (typeof PRE !== 'undefined') PRE.paint();
 }
 // 타임라인 음량 선 (캡컷처럼): 소리 칸에 마우스를 올렸을 때만 흰 가로선. 위아래로 끌면 음량
 // 높이 비율은 캡컷 캡처 실측: 0dB 가 소리 칸 위에서 72% 아래, 위 끝 +20dB, 그 아래는 소리 크기(배율)에 비례해 맨 아래 = 무음
@@ -4490,6 +4494,7 @@ const P = {
   ryAlpha: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
   ryW: { min: 0.5, max: 4, step: 0.05, dec: 2, v: m => m, m: v => v },
   ryH: { min: 0.5, max: 8, step: 0.1, dec: 1, v: m => m, m: v => v },
+  ryLen: { min: 0.2, max: 3, step: 0.05, dec: 2, v: m => m, m: v => v },
   ryAngle: { min: -90, max: 90, step: 1, unit: '°', dec: 0, v: m => m, m: v => v },
   ryGlow: { min: 0, max: 1, step: 0.05, dec: 2, v: m => m, m: v => v },
   // 배경(clip.bg) — 캡컷 칸처럼 %: 높이·너비 = 여백(글자 크기 배수×100), 오프셋 50% = 가운데(±1 글자 크기)
@@ -4532,7 +4537,7 @@ for (const [k, a] of Object.entries(R.ADJ)) P['adj_' + k] = { min: a.min ?? -100
 const SUB_K = { bgAlpha: ['bg', 'alpha'], bgRadius: ['bg', 'radius'], bgPadY: ['bg', 'padY'], bgPadX: ['bg', 'padX'], bgOffY: ['bg', 'oy'], bgOffX: ['bg', 'ox'],
   shAlpha: ['shadow', 'alpha'], shBlur: ['shadow', 'blur'], shDist: ['shadow', 'dist'], shAngle: ['shadow', 'angle'],
   spW: ['shape', 'w'], spH: ['shape', 'h'], spRound: ['shape', 'round'], spPoints: ['shape', 'points'], spInner: ['shape', 'inner'], spLine: ['shape', 'line'],
-  st2W: ['stroke2', 'w'], st2Blur: ['stroke2', 'blur'], ryAlpha: ['rays', 'alpha'], ryW: ['rays', 'w'], ryH: ['rays', 'h'], ryAngle: ['rays', 'angle'], ryGlow: ['rays', 'glow'],
+  st2W: ['stroke2', 'w'], st2Blur: ['stroke2', 'blur'], ryAlpha: ['rays', 'alpha'], ryW: ['rays', 'w'], ryH: ['rays', 'h'], ryLen: ['rays', 'len'], ryAngle: ['rays', 'angle'], ryGlow: ['rays', 'glow'],
   glStrength: ['glow', 'strength'], glRange: ['glow', 'range'], glOffY: ['glow', 'oy'], glOffX: ['glow', 'ox'] };
 const SUB_DEF = {
   shape: R.SHAPE_DEF,
@@ -4540,7 +4545,7 @@ const SUB_DEF = {
   shadow: { color: '#000000', alpha: 0.53, blur: 0.047, dist: 8, angle: 0 },   // 사용자 기본값 (2026-12-19): 53% · 흐림 15% · 거리 8 · 0°
   glow: { color: '#a8a8a8', strength: 30, range: 20, oy: 0, ox: 0 },
   stroke2: { color: '#bdbdbd', w: 0.03, blur: 0 },   // 바깥 테두리 (blur = 흐림, 글자 크기 배수)
-  rays: { color: '#ffffff', alpha: 0.9, w: 1.6, h: 3.4, angle: -22, density: 1, glow: 0.45 },   // 빗살 빛
+  rays: { color: '#ffffff', alpha: 0.9, w: 1.6, h: 3.4, angle: -22, density: 1, glow: 0.45, len: 1.1 },   // 빗살 빛 (len = 글자 모양 따라 뻗는 길이)
 };
 const subv = (c, o, f) => c[o] && c[o][f] != null ? c[o][f] : SUB_DEF[o][f];
 const bgv = (c, f) => subv(c, 'bg', f);
@@ -4852,7 +4857,7 @@ function projectPane() {
       </div>
       <h3>한 번에</h3>
       <div class="row-btns" style="margin-bottom:16px"><button id="pFxAll">모든 자막에 등장 효과·「!」 떨림</button><button id="pSfxAll">효과음 음량 맞추기</button><button id="pPrune">빈 트랙 정리</button><button id="pGSpeed">전체 배속 바꾸기 (지금 ${globalSpeedNow()}×)</button></div>
-      <h3>단축키</h3>
+      <h3 class="keys-h">단축키 <input type="text" class="km-q" id="keysQ" placeholder="검색 (예: 정렬, 자르기, ⌘Z)" value="${typeof keysQ === 'string' ? escapeHtml(keysQ) : ''}"></h3>
       <div class="keys">
         ${typeof keysHelpHtml === "function" ? keysHelpHtml() : ""}
       </div>
@@ -4942,7 +4947,7 @@ function renderInspectorInner() {
         <label class="chkrow"><input type="checkbox" id="iFitW" ${c.fitWidth ? 'checked' : ''}> 제목 폭 맞추기 — 가장 긴 줄이 화면 폭 95%가 되게 글자 크기 자동</label>`) +
       sec('stroke', '테두리', c.stroke ? `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iStrokeC', c.stroke.color || '#000000')}</div></div>${prop('굵기', 'strokeW', c.stroke.w)}` : '', { check: !!c.stroke }) +
       sec('stroke2', '바깥 테두리', c.stroke2 ? `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iSt2C', subv(c, 'stroke2', 'color'))}</div></div>${prop('굵기', 'st2W', subv(c, 'stroke2', 'w'))}${prop('흐림', 'st2Blur', subv(c, 'stroke2', 'blur'))}<div class="mini">첫 테두리 바깥에 한 겹 더</div>` : '', { check: !!c.stroke2 }) +
-      sec('rays', '빗살 빛', c.rays ? `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iRyC', subv(c, 'rays', 'color'))}</div></div>${prop('불투명도', 'ryAlpha', subv(c, 'rays', 'alpha'))}${prop('가로', 'ryW', subv(c, 'rays', 'w'))}${prop('세로', 'ryH', subv(c, 'rays', 'h'))}${prop('각도', 'ryAngle', subv(c, 'rays', 'angle'))}${prop('빛 번짐', 'ryGlow', subv(c, 'rays', 'glow'))}<div class="mini">글자 뒤 만화식 빗살</div>` : '', { check: !!c.rays }) +
+      sec('rays', '빗살 빛', c.rays ? `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iRyC', subv(c, 'rays', 'color'))}</div></div>${prop('불투명도', 'ryAlpha', subv(c, 'rays', 'alpha'))}<label class="chkrow"><input type="checkbox" id="iRyGlyph" ${c.rays.shape === 'glyph' ? 'checked' : ''}> 글자 모양 따라 뻗기</label>${c.rays.shape === 'glyph' ? prop('길이', 'ryLen', subv(c, 'rays', 'len')) : prop('가로', 'ryW', subv(c, 'rays', 'w')) + prop('세로', 'ryH', subv(c, 'rays', 'h'))}${prop('각도', 'ryAngle', subv(c, 'rays', 'angle'))}${prop('빛 번짐', 'ryGlow', subv(c, 'rays', 'glow'))}<div class="mini">글자 뒤 만화식 빗살</div>` : '', { check: !!c.rays }) +
       sec('shadow', '그림자', c.shadow ? `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iShC', subv(c, 'shadow', 'color'))}</div></div>
         ${prop('불투명도', 'shAlpha', subv(c, 'shadow', 'alpha'))}${prop('흐림', 'shBlur', subv(c, 'shadow', 'blur'))}${prop('거리', 'shDist', subv(c, 'shadow', 'dist'))}${prop('각도', 'shAngle', subv(c, 'shadow', 'angle'))}` : '', { check: !!c.shadow }) +
       sec('glow', '글로우', c.glow ? `<div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iGlC', subv(c, 'glow', 'color'))}</div></div>
@@ -5285,6 +5290,7 @@ function bindInspector(c) {
     q('#iFxOff').onclick = () => removeTextFx(fxList());
     q('#iFitW').onchange = (e) => { const b = snapshot(); if (e.target.checked) { c.fitWidth = 0.95; fitTextWidth(c); } else delete c.fitWidth; commit(b); renderInspector(); requestDraw(); };
     act('[data-al]', (el) => { c.align = el.dataset.al; force(['align']); });
+    const rg = q('#iRyGlyph'); if (rg) rg.onchange = () => { const b = snapshot(); if (rg.checked) c.rays.shape = 'glyph'; else delete c.rays.shape; force(['rays', 'shape']); commit(b); renderInspector(); requestDraw(); };
     const sc = q('#iStrokeC'); if (sc) sc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.stroke.color || '#000000', { input: (col) => { c.stroke.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['stroke', 'color']); commit(b); renderInspector(); } } }); };
     const t2 = q('#iT2Color'); if (t2) t2.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.tone2.color || '#ffffff', { input: (col) => { c.tone2.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['tone2', 'color']); commit(b); renderInspector(); } } }); };
     for (const [sel, o] of [['#iBgC', 'bg'], ['#iShC', 'shadow'], ['#iGlC', 'glow'], ['#iSt2C', 'stroke2'], ['#iRyC', 'rays']]) {
@@ -7280,6 +7286,9 @@ function showSettings() {
       <div class="mini">${d.help}</div></div>`).join('')}
     <h3 style="margin:18px 0 8px;font-size:13px">켜고 끄기</h3>
     ${toggles.map(([k, l, d]) => `<label class="chkrow"><input type="checkbox" data-tog="${k}" ${on(k, d) ? 'checked' : ''}> ${l}</label>`).join('')}
+    <div class="set-row"><div class="set-l">미리보기 사본 화질</div>
+      <div class="set-c"><select id="proxyQ"><option value="720">720p — 가볍게</option><option value="1080">1080p — 선명하게</option></select></div>
+      <div class="mini">4K 넘는 영상과 바로 못 여는 영상의 미리보기 사본 화질. 바꾸면 사본을 새로 만들어요 (만들어 둔 다른 화질 사본은 남아 있어요). 내보내기는 늘 원본</div></div>
     <h3 style="margin:18px 0 8px;font-size:13px">새 재생기 — 그래픽카드 쓰는 양</h3>
     <div class="set-row"><div class="set-l">그래픽 메모리 (끌기용 장면 모음)</div>
       <div class="set-c"><input type="range" id="vpMem" min="256" max="${Math.round(vpMaxBytes() / 1e6)}" step="64" value="${Math.round(vpCacheBytes() / 1e6)}"><span class="set-v" id="vpMemV"></span><button class="kf-btn" id="vpMemAuto">자동</button></div>
@@ -7305,6 +7314,11 @@ function showSettings() {
   };
   vm.oninput = () => { localStorage.setItem('vpCacheMB', vm.value); VP.trimCache(); paintVp(); };
   m.querySelector('#vpMemAuto').onclick = () => { localStorage.removeItem('vpCacheMB'); VP.trimCache(); paintVp(); };
+  const pq = m.querySelector('#proxyQ'); pq.value = String(proxyQ());
+  pq.onchange = () => {
+    localStorage.setItem('proxyQ', pq.value); vproxyCache.clear(); vpPathMemo.clear(); player.resetAll(); requestDraw();
+    if (project) { for (const x of project.media) if (x.needProxy && !readyVideoProxy(x)) ensureVideoProxy(x); ensureAudioProxies(); }
+  };
   vl.value = vpLevel(); vl.onchange = () => { localStorage.setItem('vpLevel', vl.value); player.sync(true); requestDraw(); };
   paintVp();
   m.querySelector('.c').onclick = () => m.remove();

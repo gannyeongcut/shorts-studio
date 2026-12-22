@@ -6709,14 +6709,16 @@ function renderHome() {
     const d = new Date(p.modified);
     const el = document.createElement('div'); el.className = 'pcard'; el.dataset.folder = p.folder;
     const badge = p.notesOpen ? `<span class="pbadge open" title="완료로 표시 안 한 메모${p.reqOpen ? ` — 요청 ${p.reqOpen} · 보고 ${p.notesOpen - p.reqOpen}` : ''}">메모 ${p.notesOpen}개 남음</span>` : '';   // 다 본 프로젝트엔 표시 안 함 (2026-12-21 사용자)
-    el.innerHTML = `<div class="pthumb" style="${p.thumb ? `background-image:url('${fileUrl(p.thumb)}?${p.modified}')` : ''}">${p.thumb ? '' : icon('film', 'big')}${badge}<button class="pmore" title="메뉴">${icon('more')}</button></div>
+    el.innerHTML = `<div class="pthumb" style="${p.thumb ? `background-image:url('${fileUrl(p.thumb)}?${p.modified}')` : ''}">${p.thumb ? '' : icon('film', 'big')}${badge}</div>
       <div class="pname" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</div>${p.brief ? `<div class="pbrief" title="시킨 일: ${escapeHtml(p.brief)}">${escapeHtml(p.brief)}</div>` : ''}
       <div class="pmeta">${fmt(p.duration, false)} · ${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}${(!homeFolder || homeReq) && map[p.id] && fd.folders.find(f => f.id === map[p.id]) ? ` · <span class="pfold">${escapeHtml(fPath(fd, map[p.id]).map(f => f.name).join(' › '))}</span>` : ''}</div>`;
     el.draggable = true;
     el.addEventListener('dragstart', (e) => { dragProj = p; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.name); el.classList.add('dragging'); document.body.classList.add('proj-dragging'); });
     el.addEventListener('dragend', () => { dragProj = null; el.classList.remove('dragging'); document.body.classList.remove('proj-dragging'); });
-    el.onclick = (e) => { if (e.target.closest('.pmore')) return; openProjectFolder(p); };
-    el.querySelector('.pmore').onclick = (e) => { e.stopPropagation(); openProjMenu(p, e.currentTarget); };
+    el.onclick = (e) => { openProjectFolder(p); };
+    el.oncontextmenu = (e) => {   // 카드 아무 데나 오른쪽 클릭 = 메뉴. 점 3개 버튼은 없앰 (2026-12-23 사용자)
+      e.preventDefault(); openProjMenu(p, e.clientX, e.clientY);
+    };
     box.appendChild(el);
   }
   queueThumbs(list.filter(p => !p.thumb));
@@ -6762,11 +6764,11 @@ function showBackups(p) {
     m.remove(); renderHome();
   });
 }
-function openProjMenu(p, anchor) {
-  const r = anchor.getBoundingClientRect(), menu = $('#projMenu');
+function openProjMenu(p, x, y) {
+  const menu = $('#projMenu');
   menu.innerHTML = `<button data-m="open">열기</button><button data-m="rename">이름 바꾸기</button><button data-m="dup">복제</button><button data-m="copy">사본을 파일로 저장</button><button data-m="folder">폴더 열기</button><button data-m="restore">백업에서 되살리기</button>${loadFolders().map[p.id] ? '<button data-m="unfold">폴더에서 빼기</button>' : ''}<hr><button data-m="del" class="danger">삭제 (휴지통으로)</button>`;
-  menu.style.left = Math.min(r.left, innerWidth - 200) + 'px'; menu.style.top = Math.min(r.bottom + 4, innerHeight - 230) + 'px';
   menu.classList.remove('hidden');
+  menu.style.left = Math.min(x, innerWidth - 200) + 'px'; menu.style.top = Math.max(6, Math.min(y, innerHeight - menu.offsetHeight - 6)) + 'px';
   menu.querySelectorAll('button').forEach(b => b.onclick = async () => {
     menu.classList.add('hidden');
     const m = b.dataset.m;

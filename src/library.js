@@ -27,6 +27,38 @@ async function addToLib(kind, paths) {
   if (n) toast(`${LIB_KINDS[kind].label} ${n}개를 보관함에 넣었어요`, 2500);
   if (bad.length) toast(`소리가 없거나 못 읽는 파일: ${bad.slice(0, 3).join(', ')}`, 4000);
 }
+// BGM 검색 칸에 유튜브 주소를 넣으면 소리만 받아 보관함에 (2026-12-23 사용자) — yt-dlp 로 받고, 다시 인코딩하지 않고 원본 그대로
+const ytId = (s) => (/^\s*(?:https?:\/\/)?(?:(?:www|m|music)\.)?(?:youtube\.com\/(?:watch\?(?:\S*&)?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})(?![\w-])\S*\s*$/i.exec(s) || [])[1];
+let ytBusy = false;
+async function ytToLib(id) {
+  if (ytBusy) { toast('앞의 브금을 아직 받는 중이에요'); return; }
+  ytBusy = true;
+  const inp = $('#libSearch-bgm'), ph = inp.placeholder;
+  inp.value = ''; inp.disabled = true; inp.placeholder = '유튜브에서 받는 중…'; renderLib('bgm');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gangnaeng-bgm-'));
+  try {
+    const mac = process.platform === 'darwin', bins = ['/opt/homebrew/bin', '/usr/local/bin', path.join(os.homedir(), '.local/bin'), path.join(os.homedir(), '.deno/bin')];
+    const exe = (mac && bins.map(b => path.join(b, 'yt-dlp')).find(f => fs.existsSync(f))) || 'yt-dlp';
+    const args = ['--ignore-config', '--no-playlist', '--no-mtime', '--newline', '-f', 'ba[ext=m4a]/ba', '-o', path.join(dir, '%(title).70s.%(ext)s')];
+    if (path.isAbsolute(FFMPEG)) args.push('--ffmpeg-location', FFMPEG);
+    args.push('https://www.youtube.com/watch?v=' + id);
+    let err = '';
+    const code = await new Promise((res, rej) => {
+      const pr = spawn(exe, args, { windowsHide: true, env: mac ? { ...process.env, PATH: [...bins, process.env.PATH].join(':') } : process.env });   // 앱으로 켜면 PATH 에 homebrew 가 없음
+      pr.stdout.on('data', (b) => { const m = /(\d+)(?:\.\d+)?%/.exec(String(b)); if (m) inp.placeholder = `유튜브에서 받는 중… ${m[1]}%`; });
+      pr.stderr.on('data', (b) => { err = (err + b).slice(-3000); });
+      pr.on('error', rej); pr.on('close', res);
+    });
+    const files = fs.readdirSync(dir).filter(f => !/\.(part|ytdl)$/i.test(f)).map(f => path.join(dir, f));
+    if (code !== 0 || !files.length) throw new Error((err.match(/ERROR:.*/) || ['받은 파일이 없어요'])[0].slice(0, 160));
+    await addToLib('bgm', files);
+  } catch (e) {
+    toast(e.code === 'ENOENT' ? `yt-dlp가 있어야 받을 수 있어요 — 터미널에서 ${process.platform === 'win32' ? 'winget install yt-dlp' : 'brew install yt-dlp'}` : '브금을 못 받았어요: ' + e.message, 6000);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    inp.disabled = false; inp.placeholder = ph; ytBusy = false;
+  }
+}
 // 미리 듣기 (한 번에 하나)
 let libAudio = null, libPlaying = null;
 function stopLibPreview() { if (libAudio) { libAudio.pause(); libAudio = null; } libPlaying = null; document.querySelectorAll('.lib-row.playing').forEach(r => r.classList.remove('playing')); }
@@ -148,7 +180,7 @@ for (const kind of Object.keys(LIB_KINDS)) {
   if ($('#libDedup-' + kind)) $('#libDedup-' + kind).onclick = () => dedupLib(kind);
   $('#libFavOnly-' + kind).onclick = () => { const on = localStorage.getItem('libFavOnly-' + kind) === '1'; localStorage.setItem('libFavOnly-' + kind, on ? '0' : '1'); renderLib(kind); };
   $('#libAdd-' + kind).onclick = async () => addToLib(kind, await ipcRenderer.invoke('open-files', { title: LIB_KINDS[kind].label + ' 보관함에 넣기', properties: ['openFile', 'multiSelections'], filters: [{ name: '소리', extensions: ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus', 'mp4', 'mov', 'mkv', 'webm'] }] }));
-  $('#libSearch-' + kind).addEventListener('input', () => renderLib(kind));
+  $('#libSearch-' + kind).addEventListener('input', (e) => { const id = kind === 'bgm' && ytId(e.target.value); if (id) ytToLib(id); else renderLib(kind); });
   { const vb = $('#libVol-' + kind), vv = $('#libVolV-' + kind);
     if (vb) { vb.value = Math.round(libMaster(kind) * 100); vv.textContent = vb.value + '%'; if (typeof paintRange === 'function') paintRange(vb);
       vb.oninput = () => { localStorage.setItem('libVol-' + kind, String(+vb.value / 100)); vv.textContent = vb.value + '%'; if (typeof paintRange === 'function') paintRange(vb); applyLibVolume(); }; } }

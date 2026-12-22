@@ -3541,13 +3541,18 @@ function deleteGrabbedKf() {
 // ───────────────────────── 화면 전환 (그리기는 render.js 의 TRANS) ─────────────────────────
 // 컷 사이 경계에 걸림. 앞 컷·뒤 컷 어느 쪽을 골라도 되고, 재생 위치에서 가까운 쪽 경계에 들어감. 여러 개를 고르면 고른 컷 사이마다
 let selTrans = null;   // 타임라인에서 고른 전환 표시 (뒤 컷 id) — 이때 Delete 는 전환만 지움
-window.addEventListener('mousedown', (e) => { if (selTrans && !e.target.closest('.trb') && !e.target.closest('#inspector')) selTrans = null; }, true);
-const TRANS_SEG = 3;   // 동영상 탭 안 「전환」 칸 번호
+window.addEventListener('mousedown', (e) => { if (selTrans && !e.target.closest('.trb') && !e.target.closest('#inspector') && !e.target.closest('#tab-trans')) selTrans = null; }, true);
+const transOpen = () => !$('#tab-trans').classList.contains('hidden');   // 왼쪽 메뉴 「전환」 탭이 열려 있나
 const transOf = (b) => { const a = b && b.trans && R.TRANS[b.trans.type] && R.prevCut(project, b); return a && (!b.trans.with || b.trans.with === a.id) ? b.trans : null; };
 function remapTrans(clips, map) { for (const c of clips) if (c.trans && map[c.trans.with]) c.trans = { ...c.trans, with: map[c.trans.with] }; }
 // 전환이 들어갈 경계들 — 뒤 컷 목록
 function transTargets() {
-  const cs = selClips().filter(R.transClip); if (!cs.length) return [];
+  const cs = selClips().filter(R.transClip);
+  if (!cs.length) {   // 고른 컷이 없으면 재생 위치에서 가장 가까운 경계 (같은 거리면 메인 줄 먼저)
+    const far = (b) => Math.abs(time - b.start), main = (b) => (trackById(b.track) || {}).main ? 0 : 1;
+    const b = project.clips.filter(c => R.transClip(c) && !isLocked(c) && !(trackById(c.track) || {}).hidden).sort((x, y) => far(x) - far(y) || main(x) - main(y)).find(c => R.prevCut(project, c));
+    return b ? [b] : [];
+  }
   if (cs.length > 1) return cs.filter(b => cs.includes(R.prevCut(project, b)));
   const c = cs[0], nx = project.clips.find(b => b !== c && R.transClip(b) && !isLocked(b) && R.prevCut(project, b) === c), out = [];
   if (R.prevCut(project, c)) out.push([Math.abs(time - c.start), c]);
@@ -3575,22 +3580,22 @@ function previewTrans(b) {   // 「전환 보기」: 그 경계만 한 번 재�
 const transKey = (bs) => bs.map(b => b.id + JSON.stringify(transOf(b)) + b.start).join('|') + selection.join();
 function transPaneHtml() {
   const bs = transTargets(), multi = selClips().length > 1;
-  if (!bs.length) return `<div class="mini" style="margin-top:10px">${multi ? '고른 컷 중에 서로 바로 붙은 컷이 없어요.' : '이 컷 앞뒤에 바로 붙은 컷이 없어요.'} 전환은 같은 줄에서 빈틈 없이 붙은 두 컷 사이에 들어가요.</div>`;
-  const xs = bs.map(transOf), type = xs.every(x => (x && x.type) === (xs[0] && xs[0].type)) ? (xs[0] ? xs[0].type : '') : null;
+  const none = bs.length ? '' : (!selClips().some(R.transClip) ? '아직 서로 바로 붙은 컷이 없어요.' : multi ? '고른 컷 중에 서로 바로 붙은 컷이 없어요.' : '이 컷 앞뒤에 바로 붙은 컷이 없어요.') + ' 전환은 같은 줄에서 빈틈 없이 붙은 두 컷 사이에 들어가요.';
+  const xs = bs.map(transOf), type = none ? null : xs.every(x => (x && x.type) === (xs[0] && xs[0].type)) ? (xs[0] ? xs[0].type : '') : null;
   const nm = (c) => escapeHtml(c.name || (mediaById(c.mediaId) || {}).name || '컷');
-  const where = bs.length > 1 ? `고른 컷 사이 <b>${bs.length}곳</b>에 한 번에` : `<span class="tr-c" title="${nm(R.prevCut(project, bs[0]))}">${nm(R.prevCut(project, bs[0]))}</span><b>${fmtClock(bs[0].start)}</b><span class="tr-c" title="${nm(bs[0])}">${nm(bs[0])}</span>`;
+  const where = none ? '' : bs.length > 1 ? `고른 컷 사이 <b>${bs.length}곳</b>에 한 번에` : `<span class="tr-c" title="${nm(R.prevCut(project, bs[0]))}">${nm(R.prevCut(project, bs[0]))}</span><b>${fmtClock(bs[0].start)}</b><span class="tr-c" title="${nm(bs[0])}">${nm(bs[0])}</span>`;
   const tile = (k, name) => `<button class="an-tile ${type === k ? 'on' : ''}" data-tr="${k}"><span class="an-box tr-box tr-${k || 'none'}"><i></i><i></i></span><span class="an-nm">${name}</span></button>`;
   const first = xs.find(Boolean), eff = bs.length === 1 && first ? R.transPairs(project).find(p => p.b === bs[0]) : null;
   const dur = first ? +first.dur : 0, cut = eff && eff.half * 2 < dur - 1e-3;
-  return `<div class="tr-where">${where}</div>${!multi && bs.length ? '<div class="mini">재생 위치에서 가까운 쪽 경계예요. 다른 쪽에 넣으려면 재생 위치를 그쪽으로 옮겨요.</div>' : ''}
+  return `${none ? `<div class="mini" style="margin-top:10px">${none}</div>` : `<div class="tr-where">${where}</div>`}${bs.length === 1 && !multi ? '<div class="mini">재생 위치에서 가까운 쪽 경계예요. 다른 쪽에 넣으려면 재생 위치를 그쪽으로 옮겨요.</div>' : ''}
     <div class="an-grid">${tile('', '없음')}${Object.entries(R.TRANS).map(([k, x]) => tile(k, x.name)).join('')}</div>
     ${type ? `<div class="an-ctl">${R.TRANS[type].dir ? `<div class="prow inline"><div class="pl">방향</div><div class="pc"><div class="seg" style="flex:1">${TRANS_DIRS.map(([k, a, n]) => `<button data-trdir="${k}" title="화면이 ${n} 움직여요" class="${xs.every(x => (x.dir || 'left') === k) ? 'on' : ''}">${a}</button>`).join('')}</div></div></div>` : ''}<div class="prow inline"><div class="pl">길이</div><div class="pc"><input type="range" id="iTrDur" min="0.1" max="2" step="0.1" value="${dur}"><span class="an-v" id="iTrDurV">${dur.toFixed(1)}s</span></div></div>
       ${cut ? `<div class="mini">컷이 짧아서 ${(eff.half * 2).toFixed(1)}초로 걸려요.</div>` : ''}<div class="row-btns"><button id="iTrPlay">전환 보기</button></div></div>` : ''}`;
 }
 function bindTransPane() {
-  const pane = insp.querySelector('#transPane'); if (!pane) return;
+  const pane = $('#transPane');
   pane.dataset.key = transKey(transTargets());
-  pane.querySelectorAll('[data-tr]').forEach(el => el.onclick = () => applyTrans(transTargets(), el.dataset.tr));   // 넣기만 함 — 재생은 사용자가 (2026-12-19)
+  pane.querySelectorAll('[data-tr]').forEach(el => el.onclick = () => { const bs = transTargets(); if (bs.length) applyTrans(bs, el.dataset.tr); else toast('전환을 넣을 자리가 없어요. 같은 줄에 컷 두 개를 빈틈 없이 붙여 주세요'); });   // 넣기만 함 — 재생은 사용자가 (2026-12-19)
   pane.querySelectorAll('[data-trdir]').forEach(el => el.onclick = () => { const bs = transTargets().filter(transOf); if (bs.length) applyTrans(bs, bs[0].trans.type, +bs[0].trans.dur, el.dataset.trdir); });
   const d = pane.querySelector('#iTrDur');
   if (d) { d.oninput = () => { pane.querySelector('#iTrDurV').textContent = (+d.value).toFixed(1) + 's'; }; d.onchange = () => { const bs = transTargets().filter(transOf); if (bs.length) applyTrans(bs, bs[0].trans.type, +d.value); }; }
@@ -3599,14 +3604,14 @@ function bindTransPane() {
 }
 // 재생 위치가 바뀌어 들어갈 경계가 달라지면 칸과 타임라인 표시를 새로
 function refreshTransPane(force) {
-  const pane = insp.querySelector('#transPane'); if (!pane) return;
+  const pane = $('#transPane'); if (!transOpen()) return;
   if (!force && pane.dataset.key === transKey(transTargets())) return;
   pane.innerHTML = transPaneHtml(); bindTransPane(); transBadges();
 }
-// 타임라인: 전환이 걸린 경계에 표시, 전환 칸이 열려 있으면 들어갈 경계도 흐리게 표시
+// 타임라인: 전환이 걸린 경계에 표시, 전환 탭이 열려 있으면 들어갈 경계도 흐리게 표시
 function transBadges() {
   tlRows.querySelectorAll('.trb').forEach(e => e.remove());
-  const open = insp.querySelector('[data-segpane="3"]:not(.hidden) #transPane') && insp.querySelector('[data-pane="video"]:not(.hidden)'), tg = open ? transTargets() : [];
+  const tg = transOpen() ? transTargets() : [];
   const ps = new Map(R.transPairs(project).map(p => [p.b, p]));
   for (const row of tlRows.children) for (const b of clipsOn(row.dataset.track)) {
     const p = ps.get(b); if (!p && !tg.includes(b)) continue;
@@ -3618,7 +3623,7 @@ function transBadges() {
       if (e.button !== 0) return; e.stopPropagation(); e.preventDefault();
       if (isLocked(b)) return;
       if (player.playing) player.pause();
-      selection = [b.id]; selTrans = p ? b.id : null; inspTab[b.type] = 'video'; segSel[b.type] = TRANS_SEG;
+      selection = [b.id]; selTrans = p ? b.id : null; showLeftTab('trans');
       seek(b.start); renderTimeline(); renderInspector();
     });
     row.appendChild(el);
@@ -4789,7 +4794,7 @@ function renderInspector() {
   const body0 = insp.querySelector('.ibody'), st = body0 ? body0.scrollTop : 0;
   const tabKey = () => { const t = insp.querySelector('.itabs .on'); return selection.join(',') + '|' + (t ? t.textContent : ''); };
   const k0 = inspKey;
-  renderInspectorInner();
+  renderInspectorInner(); refreshTransPane(true);
   inspKey = tabKey();
   const b = insp.querySelector('.ibody');
   if (b && inspKey === k0) b.scrollTop = st;
@@ -4871,13 +4876,13 @@ function renderInspectorInner() {
     const cr = c.crop || {};
     const cropPane = c.type === 'compound' ? '<div class="mini" style="margin-top:10px">복합 클립은 자르기를 못 해요.</div>' : sec('crop', '자르기', `${prop('왼쪽', 'cropL', cr.l || 0)}${prop('오른쪽', 'cropR', cr.r || 0)}${prop('위', 'cropT', cr.t || 0)}${prop('아래', 'cropB', cr.b || 0)}
         <div class="row-btns"><button id="iCropCover">자른 화면으로 꽉 채우기</button></div><div class="mini">원본에서 잘라 낸 부분은 안 보이고, 남은 화면이 클립 크기가 돼요.</div>`, { reset: true });
-    panes.push(['video', c.shape ? '도형' : c.type === 'image' ? '이미지' : '동영상', segBar(c.type === 'compound' ? ['기본', '자르기', '마스크'] : ['기본', '자르기', '마스크', '전환'], segIdx) +
+    panes.push(['video', c.shape ? '도형' : c.type === 'image' ? '이미지' : '동영상', segBar(['기본', '자르기', '마스크'], segIdx) +
       `<div class="segpane ${segIdx === 0 ? '' : 'hidden'}" data-segpane="0">` + (c.shape ? shapeSec(c) : '') + transformSec() + blendSec() +
       (c.type !== 'compound' && !c.shape ? sec('bgblur', '배경 흐림 채우기', c.bgBlur ? `${prop('흐림', 'bgBlurAmt', c.bgBlur.amt == null ? 0.5 : c.bgBlur.amt)}${prop('어둡게', 'bgBlurDim', c.bgBlur.dim == null ? 0.15 : c.bgBlur.dim)}<div class="mini">같은 장면을 화면에 꽉 차게 키워 흐리게 뒤에 깔아요 — 영상을 억지로 늘리지 않고 빈칸을 채울 때. 클립 크기·위치는 그대로.</div>` : '<div class="mini">켜면 빈칸(검은 부분)을 같은 장면을 흐리게 키워 채워요.</div>', { check: !!c.bgBlur }) : '') +
       (c.type === 'compound' ? sec('cmp', '복합 클립', `<div class="row-btns"><button id="iEnter">안으로 들어가기</button><button id="iUnwrap">복합 클립 풀기</button><button id="iFitEnd">끝까지 늘리기</button></div>
         ${!scopePath.length ? `<label class="chkrow"><input type="checkbox" id="iAutoFit" ${c.autoFit ? 'checked' : ''}> 영상 길이에 자동으로 맞추기</label>` : ''}<div class="mini">안쪽 클립 ${c.clips.length}개 · 두 번 눌러도 들어가요 · 단축키 Alt+G 만들기, Alt+Shift+G 풀기</div>`) : '') +
       (c.type === 'image' && !c.shape ? sec('img', '이미지', `<div class="row-btns"><button id="iReplace">이미지 바꾸기</button></div><div class="mini">템플릿의 「작품 로고」 자리는 여기서 작품마다 바꿔 넣으세요.</div>`) : '') +
-      `</div><div class="segpane ${segIdx === 1 ? '' : 'hidden'}" data-segpane="1">${cropPane}</div><div class="segpane ${segIdx === 2 ? '' : 'hidden'}" data-segpane="2">${maskPane}</div>${c.type === 'compound' ? '' : `<div class="segpane ${segIdx === TRANS_SEG ? '' : 'hidden'}" data-segpane="3"><div id="transPane">${transPaneHtml()}</div></div>`}`]);
+      `</div><div class="segpane ${segIdx === 1 ? '' : 'hidden'}" data-segpane="1">${cropPane}</div><div class="segpane ${segIdx === 2 ? '' : 'hidden'}" data-segpane="2">${maskPane}</div>`]);
   }
   if (canAdj(c)) panes.push(['adj', '조정', adjPaneHtml(c)]);
   if (c.type === 'compound') {
@@ -4938,7 +4943,7 @@ function renderInspectorInner() {
     const na = $('#iNormAll'); if (na) na.onclick = () => normalizeClips();
     const sa = $('#iSfxAll'); if (sa) sa.onclick = () => normalizeSfx();
   }
-  bindInspector(c); bindTransPane(); transBadges();
+  bindInspector(c);
   if (c.type === 'text') bindAnimPane(c);
   if (c.type === 'effect') bindEffectRange(c);
   { const r = insp.querySelector('#iEfReset'); if (r) r.onclick = () => { const b = snapshot(); delete c.eff; commit(b); renderInspector(); requestDraw(); }; }
@@ -5036,7 +5041,7 @@ function bindInspector(c) {
   const act = (sel, fn) => insp.querySelectorAll(sel).forEach(el => el.onclick = () => { const b = snapshot(); fn(el); commit(b); renderInspector(); renderTimeline(); requestDraw(); });
   const eachSel = (fn) => { if (!multiCtx) return fn(c); multiCtx.ownAll = true; selClips().filter(o => !isLocked(o)).forEach(fn); };   // 여러 개: 저마다 자기 값으로
   act('[data-reset="tf"]', () => eachSel((c) => { if (c.kfs) { TF_GROUPS.forEach(g => delete c.kfs[g]); if (!Object.keys(c.kfs).length) delete c.kfs; } Object.assign(c, { x: 0, y: c.type === 'text' ? c.y : 0, rot: 0, scale: c.type === 'text' ? c.scale : defaultScale(c) }); }));
-  insp.querySelectorAll('[data-segi]').forEach(b => b.onclick = () => { segSel[c.type] = +b.dataset.segi; const pane = b.closest('.ipane'); pane.querySelectorAll('[data-segi]').forEach(x => x.classList.toggle('on', x === b)); pane.querySelectorAll('[data-segpane]').forEach(x => x.classList.toggle('hidden', x.dataset.segpane !== b.dataset.segi)); transBadges(); requestDraw(); });
+  insp.querySelectorAll('[data-segi]').forEach(b => b.onclick = () => { segSel[c.type] = +b.dataset.segi; const pane = b.closest('.ipane'); pane.querySelectorAll('[data-segi]').forEach(x => x.classList.toggle('on', x === b)); pane.querySelectorAll('[data-segpane]').forEach(x => x.classList.toggle('hidden', x.dataset.segpane !== b.dataset.segi)); requestDraw(); });
   // 마스크
   if (q('#iMaskOn')) q('#iMaskOn').onchange = (e) => { const b = snapshot(); if (e.target.checked) delete c.maskOff; else c.maskOff = true; commit(b); requestDraw(); };
   insp.querySelectorAll('[data-mkid]').forEach(el => el.onclick = (e) => {
@@ -6786,11 +6791,13 @@ $('#tSplit').onclick = splitAt; $('#tMerge').onclick = mergeClips; $('#tDelete')
 $('#tDetach').onclick = () => { const cs = selClips(); if (cs.length && !cs.some(c => c.type === 'video' && !c.noAudio) && canReattach(cs)) reattachAudio(); else detachAudio(false); }; $('#tSlowAudio').onclick = () => detachAudio(true);
 $('#tFit').onclick = () => fitSel('cover'); $('#tKey').onclick = () => toggleKeyframe(); $('#tMatch').onclick = matchLength;
 $('#tAddTrack').onclick = () => { const b = snapshot(); project.tracks.unshift({ id: 'tr' + uid(), name: '트랙 ' + (project.tracks.length + 1), fresh: true }); commit(b); renderTimeline(); };
-document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
-  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
-  document.querySelectorAll('.tab-body').forEach(x => x.classList.toggle('hidden', x.id !== 'tab-' + b.dataset.tab));
-  document.querySelectorAll('.subnav').forEach(x => x.classList.toggle('hidden', x.id !== 'subnav-' + b.dataset.tab));
-});
+function showLeftTab(tab) {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === tab));
+  document.querySelectorAll('.tab-body').forEach(x => x.classList.toggle('hidden', x.id !== 'tab-' + tab));
+  document.querySelectorAll('.subnav').forEach(x => x.classList.toggle('hidden', x.id !== 'subnav-' + tab));
+  refreshTransPane(true); transBadges();   // 전환 탭을 열고 닫으면 타임라인의 「들어갈 자리」 표시도 같이
+}
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showLeftTab(b.dataset.tab));
 document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => {
   document.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('#tab-media .view').forEach(x => x.classList.toggle('hidden', x.id !== 'view-' + b.dataset.view));

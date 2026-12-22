@@ -411,6 +411,32 @@ async function rpc(method, p) {
     case 'whoami': return ctlInfo();
     case 'find_project': { const h = findProjectHit(p); return { name: h.name, folder: h.folder }; }
     case 'new_window': { const h = findProjectHit(p); return { win: await ipcRenderer.invoke('new-window', h.folder), folder: h.folder }; }
+    case 'new_project': {   // 홈 화면인 창에서 새 프로젝트 만들고 엶: {name?}
+      if (!homeOpen) throw new Error('이 창은 프로젝트를 열고 있어요 — 홈 화면인 창에서만 만들 수 있어요');
+      createProject(null, p.name ? String(p.name) : undefined); showEditor(); afterLoad(); updateTitle(); ctlPublish();
+      return { name: root.name, folder: projFolder };
+    }
+    case 'import_media': {   // 파일을 미디어로 가져오고 타임라인 「영상」 줄에 차례로 놓기: {paths, timeline?(기본 true), start?(기본 영상 끝)}
+      needOpen();
+      const paths = (p.paths || []).map(x => path.resolve(String(x)));
+      const miss = paths.filter(x => !fs.existsSync(x));
+      if (!paths.length || miss.length) throw new Error('파일이 없어요: ' + (miss.join(', ') || '(paths 비었음)'));
+      await importFiles(paths);
+      const placed = [];
+      if (p.timeline !== false) {
+        let t = p.start != null ? +p.start : Math.max(0, ...project.clips.filter(c => c.type === 'video' || c.type === 'image').map(c => c.start + c.dur));
+        ctlSource = 'claude';
+        try {
+          for (const x of paths) {
+            const m = project.media.find(mm => mm.path === x);
+            if (!m) continue;
+            addMediaClip(m, null, t);
+            placed.push(selection[0]); t += m.type === 'image' ? 3 : (m.duration || 3);
+          }
+        } finally { ctlSource = null; }
+      }
+      return { imported: paths.length, clips: placed.map(id => clipSummary(project.clips.find(c => c.id === id))) };
+    }
     case 'claude_bind': { claudeFolder = projFolder; updateTitle(); ctlPublish(); return ctlInfo(); }
     case 'open': {
       const hit = findProjectHit(p);

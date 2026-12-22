@@ -52,8 +52,17 @@ async function openBound(params) {
   await rpc(w, 'claude_bind', {});
   return { ...r, window: w.win, windows: windows().length };
 }
+async function newBound(params) {   // 홈 화면인 창에서 새 프로젝트를 만들고 그 창에 연결
+  const w = windows().find(x => x.home);
+  if (!w) throw new Error('홈 화면인 강냉컷 창이 없어요 — 창 하나를 홈 화면으로 두거나 새 창을 열어 주세요');
+  const r = await rpc(w, 'new_project', params);
+  bound = { win: w.win, folder: r.folder };
+  await rpc(w, 'claude_bind', {});
+  return { ...r, window: w.win };
+}
 function call(method, params) {
   if (method === 'open') return openBound(params);
+  if (method === 'new_project') return newBound(params);
   let c; try { c = target(); } catch (e) { return Promise.reject(e); }
   return rpc(c, method, params).then(r => (method === 'state' && r && typeof r === 'object' && !Array.isArray(r)) ? { ...r, window: c.win, bound: !!bound, windows: windows().map(w => ({ win: w.win, name: w.name || null, home: !!w.home, claude: !!w.claude })) } : r);
 }
@@ -86,6 +95,8 @@ const TOOLS = [
   { name: 'note_done', desc: '메모를 처리 완료로 표시하고 무엇을 했는지 한 줄 남김(사용자가 핀을 열면 보임). done=false면 다시 할 일로.', props: { id: str, reply: str, done: { type: 'boolean' } }, req: ['id'] },
   { name: 'note_add', desc: '타임라인에 메모 남기기(사용자에게 확인을 부탁할 자리 등).', props: { t: num, text: str }, req: ['t', 'text'] },
   { name: 'edit_log', desc: '손봄 기록: 되돌리기 단계마다 바뀐 것(클립·필드·전→후). source="user"면 사용자가 직접 바꾼 것만, "claude"면 이 통로로 바꾼 것만.', props: { limit: num, source: { type: 'string', enum: ['user', 'claude'] } } },
+  { name: 'new_project', desc: '새 프로젝트 만들고 열기(홈 화면인 강냉컷 창에서). 이 뒤 도구는 그 창으로 감.', props: { name: str } },
+  { name: 'import_media', desc: '영상·소리·그림 파일(절대 경로)을 미디어로 가져오고, 기본으로 타임라인 「영상」 줄(메인 위)에 차례로 이어 놓음. timeline=false면 미디어 목록에만. start=놓기 시작 초(기본: 지금 영상 끝).', props: { paths: { type: 'array', items: str }, timeline: { type: 'boolean' }, start: num }, req: ['paths'] },
   { name: 'save', desc: '지금 프로젝트를 바로 저장(평소엔 앱이 몇 초마다 알아서 저장).', props: {} },
   { name: 'export_phone', desc: '강냉컷 폰 앱(안드로이드)용 파일 만들기 — 앱 「메뉴 → 폰으로 보내기」와 같음. 프로젝트 + 쓰는 구간만 720p로 줄인 영상·소리·그림·글꼴·내 효과를 .kangcut.zip 하나로(압축 없음). 끝날 때까지 기다리고 { file, mb } 를 돌려줌. out 없으면 사용자 동영상 폴더/<프로젝트 이름>.kangcut.zip. 폰 앱 「가져오기」로 엶.', props: { out: str } },
   { name: 'open', desc: '홈 화면의 프로젝트를 이름(일부도 됨)으로 열기. 사본을 만들지 않고 그 프로젝트를 그대로 다시 엶(이미 열려 있어도 저장 뒤 다시 읽음). 길이가 바뀐 소리·영상 파일은 다시 재서 refreshed 로 알려 줌. 강냉컷은 창이 여러 개일 수 있음: 그 프로젝트가 이미 어느 창에 열려 있으면(사용자가 편집 중이어도) 그 창을 같이 쓰고, 아니면 새 창을 띄워 엶 — 사용자 창의 프로젝트를 바꾸지 않음. 이 뒤 모든 도구는 그 창에만 감. 그 창이 닫히거나 다른 프로젝트로 바뀌면 도구가 실패하니 open 을 다시. 작업 시작 때 꼭 먼저 open.', props: { name: str }, req: ['name'] },

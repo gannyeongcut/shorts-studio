@@ -403,7 +403,13 @@ input[type=range]:hover::-webkit-slider-thumb { background: #e9fdff; }
 .clip.compound .cmp-body { background: #000; opacity: 1; }
 .clip.sel { border: none; box-shadow: 0 0 0 2px #fff; z-index: 2; }
 .clip.sel .h { background: transparent; width: 8px; }
-.clip.sel .h:hover, .clip .h:hover { background: rgba(255,255,255,.35); }
+.clip.sel .h:hover, .clip .h:hover { background: transparent; }
+/* 길이 조절은 안쪽 칸이 아니라 경계에서: 손잡이 칸을 가장자리에 바짝 좁히고, 올리면 경계선만 하얗게 (2026-12-20 사용자) */
+.clip .h { width: 6px; }
+.clip:has(.h.l:hover) { box-shadow: inset 2px 0 0 #fff; }
+.clip:has(.h.r:hover) { box-shadow: inset -2px 0 0 #fff; }
+.clip.sel:has(.h.l:hover) { box-shadow: 0 0 0 2px #fff, inset 2px 0 0 #fff; }
+.clip.sel:has(.h.r:hover) { box-shadow: 0 0 0 2px #fff, inset -2px 0 0 #fff; }
 #tlPlayhead { border-left-color: #fff; }
 
 /* 오디오 막대 (캡컷 캡처): 남색 몸통 + 왼쪽 위 이름표 + 세로 막대 파형 + 음량 선 */
@@ -444,7 +450,7 @@ body.space-panning, body.space-panning * { cursor: grabbing !important; user-sel
 .set-v { width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
 
 /* 하얀 선 몸통도 잡기 — 선 좌우 5px까지 */
-#tlPlayhead .grab { position: absolute; top: 0; bottom: 0; left: -6px; width: 11px; pointer-events: auto; cursor: ew-resize; }
+#tlPlayhead .grab { position: absolute; top: 0; bottom: 0; left: -6px; width: 11px; pointer-events: auto; cursor: ew-resize; }   /* 재생선 잡으면 좌우로 끌기 + 뒤에 클립이 있으면 그 클립도 골라짐 (2026-12-20 사용자) */
 body.ph-drag, body.ph-drag * { cursor: ew-resize !important; user-select: none; }
 
 /* 타임라인 메모 핀 */

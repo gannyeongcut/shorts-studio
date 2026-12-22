@@ -794,13 +794,18 @@ html.lay .phead { display: none; }   /* 플레이어 머리줄 없앰 — 그만
 #view-media { position: relative; }
 .media-marquee { position: absolute; z-index: 20; pointer-events: none; border: 1px solid #4fd1e0; background: rgba(79,209,224,.12); border-radius: 2px; }
 .media-item.sel .thumb { outline: 2px solid #4fd1e0; outline-offset: -2px; }   /* 고른 미디어 */
-html.lay #center { overflow: visible; position: relative; z-index: 4; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-html.lay #center > #transport { position: absolute; left: 0; right: 0; top: 100%; background: var(--panel); border-radius: 0 0 6px 6px; padding: 0 16px 1px; box-sizing: border-box;
-  }
+/* 재생 줄 없앰: 플레이어 칸이 타임라인 도구 줄(30px + 틈 5px) 자리까지 내려오고, 시간은 영상 왼쪽 · 단추는 오른쪽에 (2026-12-21 사용자)
+   재생·한 프레임 이동은 Space·←·→. 단추는 app.js 가 쓰므로 숨기기만 함 */
+html.lay #center { overflow: visible; position: relative; z-index: 4; margin-bottom: -35px; }
+html.lay #transport { position: absolute; left: 0; right: 0; bottom: 6px; height: auto; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 10px; pointer-events: none; z-index: 5; }
+html.lay #transport > * { pointer-events: auto; }
+html.lay #transport .tp-mid, html.lay #transport .rate, html.lay #transport .ratio { display: none; }
+html.lay #transport .tc { white-space: nowrap; gap: 4px; }
+html.lay #transport .tp-right { flex-direction: column; }
 html.lay #tlTools { height: 30px; }   /* 재생 줄 위아래 여백 줄임 — 줄인 만큼 미리보기 크게 (2026-12-19) */
 /* 맥: 칸 사이 틈 전부 같게 — 위·아래·양옆·칸 사이·재생 줄 둘레 모두 5px (2026-12-19 사용자) */
 html.lay #workspace { grid-template-columns: minmax(200px, var(--left-w)) 5px minmax(560px,1fr) 5px minmax(200px, var(--right-w)); }   /* 가운데 최소 560px (app.js CENTER_MIN) */
-html.lay #transport .tc { white-space: nowrap; }
+html.lay #transport .tc { white-space: nowrap; gap: 4px; }
 html.notop body { padding: 5px; grid-template-rows: minmax(0,1fr) 5px calc(var(--tl-h) - 18px); }   /* 도구 줄 18px 줄인 만큼 위 칸 키움 */
 /* 맥: 타임라인 칸을 실제로 ㄷ 모양으로 잘라 냄 (clip-path, app.js fitTransport) */
 #notchLine { display: none; position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 50; }
@@ -808,7 +813,8 @@ html.lay .hsplit:hover, html.lay .hsplit.drag { background: none; }
 html.lay .hsplit:hover + #notchLine, html.lay .hsplit.drag + #notchLine, html.lay .hsplit.hov + #notchLine { display: block; }
 .notch-grab { display: none; position: fixed; z-index: 51; cursor: row-resize; }
 html.lay .notch-grab { display: block; }
-html.lay #stageWrap { padding-bottom: 0; }
+html.lay #stageWrap { padding: 6px 112px; }   /* 양옆 = 시간·단추 자리 */
+html.lay #stageWrap:fullscreen { padding: 0; }
 .sel-text { user-select: text; cursor: text; }
 .sn-grp { cursor: pointer; }
 .sn-grp:hover { color: #fff; }

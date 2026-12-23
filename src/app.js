@@ -1147,6 +1147,8 @@ function renderTextPresets() {
       sb.insertAdjacentHTML('beforeend', `<span class="tp-font">${escapeHtml(tp.fontName || fontLabel((tp.p && tp.p.font) || TEXT_BASE.font))}</span>`);   // 글꼴명은 그림 구석에 작게 (이름에 붙이면 어수선함)
       b.insertAdjacentHTML('beforeend', `<div class="desc">${escapeHtml(tp.name)}</div>`);
       dragToTimeline(b, (t, tid) => addTextClip(tp, t, tid), { kind: 'text', type: 'text', label: tp.text || tp.name, span: (t) => [t, tp.dur || 2] });
+      b.onclick = () => addTextClip(tp);   // 누르면 재생 위치에 바로 넣기 (끌어 놓기도 그대로, 2026-12-20 사용자)
+      b.title = b.title.replace('타임라인에 끌어다 놓으세요', '누르면 재생 위치에 넣기 · 끌어다 놓아도 됨');
       box.appendChild(b);
       const draw = () => { try { presetSample(tp, cv); } catch (e) { console.warn(e); } };
       draw(); ensureFont((tp.p && tp.p.font) || TEXT_BASE.font).then(draw);

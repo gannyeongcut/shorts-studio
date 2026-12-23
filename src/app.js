@@ -332,17 +332,20 @@ function compactMain() {
 }
 
 // 겹치면 빈 트랙 찾아서 옮기기
+// 겹칠 때 옮겨 갈 줄: 안 겹치면 undefined, 빈 줄이 없으면 null (새 줄을 만들어야 함)
+function overlapTrack(clip, start) {
+  if (!overlaps(clip, clip.track)) return undefined;
+  const trs = project.tracks, order = [];
+  for (let d = 1; d < trs.length; d++) { if (start + d < trs.length) order.push(start + d); if (start - d >= 0) order.push(start - d); }
+  for (const i of order) if (!trs[i].main && !trs[i].locked && !overlaps(clip, trs[i].id)) return trs[i];
+  return null;
+}
 function resolveOverlap(clip, preferIndex) {
   if (!overlaps(clip, clip.track)) return;
   const trs = project.tracks;
   const start = preferIndex != null ? preferIndex : trs.findIndex(t => t.id === clip.track);
-  const order = [];
-  for (let d = 1; d < trs.length; d++) { if (start + d < trs.length) order.push(start + d); if (start - d >= 0) order.push(start - d); }
-  for (const i of order) {
-    const tr = trs[i];
-    if (tr.main || tr.locked) continue;
-    if (!overlaps(clip, tr.id)) { clip.track = tr.id; return; }
-  }
+  const to = overlapTrack(clip, start);
+  if (to) { clip.track = to.id; return; }
   const nt = { id: 'tr' + uid(), name: clip.type === 'audio' ? '오디오' : clip.type === 'text' ? '글자' : '영상' };
   trs.splice(Math.max(0, start), 0, nt);
   clip.track = nt.id;
@@ -580,7 +583,8 @@ const proxyJobs = new Map();
 function needsAudioProxy(m) { return (m.type === 'video' || m.type === 'audio') && m.hasAudio && m.audioCodec && !PLAYABLE_AUDIO.test(m.audioCodec); }
 // ── 미리보기용 영상 사본: 화면 엔진이 못 여는 영상(ProRes·MPEG-2·XviD 등)은 720p H.264 사본을 한 번 만들어 그걸로 미리보기 (내보내기는 원본) ──
 const vproxyCache = new Map(), vproxyJobs = new Map(), vproxyNeeded = new Set();
-const proxyQ = () => localStorage.getItem('proxyQ') === '1080' ? 1080 : 720;   // 사본 화질 (설정, 짧은 쪽 px)
+const proxy4kOn = () => localStorage.getItem('proxy4k') === '1';   // 4K 도 사본으로 (설정, 기본 꺼짐 — 2026-12-24 사용자 「처음에 기다려도 나중에 편하게」)
+const proxyQ = () => { const q = localStorage.getItem('proxyQ'); return q === '1080' || (!q && proxy4kOn()) ? 1080 : 720; };   // 사본 화질 (설정, 짧은 쪽 px)
 const vproxyPathFor = (file) => proxyPathFor(file).replace(/\.m4a$/, proxyQ() === 1080 ? '_v1080.mp4' : '_v.mp4');
 // 미리보기에 사본을 쓸지: 바로 못 여는 형식(needProxy)이거나 무거운 영상일 때만. 예전 기준으로 만든 4K 사본은 안 씀
 function previewProxy(m) {
@@ -600,8 +604,9 @@ const heavyProxyOn = () => localStorage.getItem('heavyProxy') !== '0';
 function isHeavyVideo(m) {
   if (!m || m.type !== 'video') return false;
   const long = Math.max(m.w || 0, m.h || 0), short = Math.min(m.w || 0, m.h || 0);
-  return long > 4000 || /prores|dnxhd|dnxhr/i.test(m.vcodec || '');
+  return long > (proxy4kOn() ? 2000 : 4000) || /prores|dnxhd|dnxhr/i.test(m.vcodec || '');
 }
+let proxyTurn = Promise.resolve();
 async function ensureVideoProxy(m) {
   const p = resolveMediaPath(m); if (!fs.existsSync(p)) return;
   const out = vproxyPathFor(p), Q = proxyQ();
@@ -615,7 +620,10 @@ async function ensureVideoProxy(m) {
     const tmp = out + '.part.mp4';
     toast(isHeavyVideo(m) ? `「${m.name}」은(는) 무거운 영상(${m.w}×${m.h}${m.fps ? ' ' + Math.round(m.fps) + 'fps' : ''})이라 미리보기를 부드럽게 하려고 가벼운 사본을 만드는 중이에요. 내보내기는 원본으로 해요.` : `「${m.name}」은(는) 미리보기에서 바로 못 여는 형식이라 미리보기용 영상을 만드는 중이에요. 처음 한 번만 걸려요.`, 7000);
     renderMediaList();
-    const r = await run(['-hide_banner', '-loglevel', 'error', '-y', '-i', p, '-map', '0:v:0', '-map', '0:a:0?', ...((m.fps || 0) > 50 ? ['-r', '30'] : []), '-vf', Q === 1080 ? "scale='if(gt(iw,ih),-2,trunc(min(1080,iw)/2)*2)':'if(gt(iw,ih),trunc(min(1080,ih)/2)*2,-2)'" : "scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)'", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-g', '24', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-b:a', '160k', '-movflags', '+faststart', tmp]);
+    let done; const turn = proxyTurn;
+    if (proxy4kOn()) { proxyTurn = new Promise(ok => done = ok); await turn; }   // 4K 사본은 한 번에 하나씩 — 여러 개를 한꺼번에 만들면 편집이 버벅임
+    const r = await run(['-hide_banner', '-loglevel', 'error', '-y', ...(proxy4kOn() && IS_MAC ? ['-hwaccel', 'videotoolbox'] : []), '-i', p, '-map', '0:v:0', '-map', '0:a:0?', ...((m.fps || 0) > 50 ? ['-r', '30'] : []), '-vf', Q === 1080 ? "scale='if(gt(iw,ih),-2,trunc(min(1080,iw)/2)*2)':'if(gt(iw,ih),trunc(min(1080,ih)/2)*2,-2)'" : "scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)'", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-g', proxy4kOn() ? '6' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-b:a', '160k', '-movflags', '+faststart', tmp]);
+    if (done) done();
     vproxyJobs.delete(out);
     if (r.code === 0 && fs.existsSync(tmp)) { await renameRetry(tmp, out); if (Q === proxyQ()) vproxyCache.set(p, out); vproxyNeeded.delete(p); player.resetAll(); requestDraw(); toast(`「${m.name}」 미리보기 준비 끝`); }
     else { try { fs.unlinkSync(tmp); } catch { } toast('미리보기용 영상을 만들지 못했어요 (내보내기는 원본으로 정상)', 5000); }
@@ -2269,7 +2277,7 @@ function dragEffectRange(h, e) {
       c.kfs.range = k0.map(f); if (b0) c.range = f({ x: +b0.x || 0, y: +b0.y || 0, w: b0.w == null ? 1 : +b0.w, h: b0.h == null ? 1 : +b0.h });
     } else if (k0) { c.kfs.range = clone(k0); setRangeVal(c, nv); }
     else if (!c.range || typeof c.range !== 'object') c.range = nv; else setRangeVal(c, nv);   // 칸 키프레임이 있으면 재생 위치 키프레임으로
-    moved = true; requestDraw();
+    moved = true; syncKfDots(c); requestDraw();
   };
   const up = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', up); if (moved) { commit(before); renderInspector(); } };
   window.addEventListener('mousemove', mm); window.addEventListener('mouseup', up);
@@ -2410,6 +2418,11 @@ overlay.addEventListener('wheel', (e) => {
   e.preventDefault();
   if (!wheelBefore) wheelBefore = snapshot();
   const tf = R.transformAt(c, T());
+  if (feelOn()) for (const o of selClips()) {   // 고른 것 전부 같은 비율·각도만큼
+    if (o === c || o.type === 'audio' || isLocked(o) || !R.isActive(o, T())) continue;
+    const q = R.transformAt(o, T());
+    setTf(o, e.shiftKey ? { rot: q.rot + (e.deltaY > 0 ? 1 : -1) } : { scale: clamp(q.scale * (e.deltaY > 0 ? 0.97 : 1.03), 0.02, 30) });
+  }
   if (e.shiftKey) setTf(c, { rot: tf.rot + (e.deltaY > 0 ? 1 : -1) });
   else setTf(c, { scale: clamp(tf.scale * (e.deltaY > 0 ? 0.97 : 1.03), 0.02, 30) });
   requestDraw(); refreshInspectorKf();
@@ -2577,7 +2590,8 @@ function toggleKeyframe(c, groups) {
   groups = groups || (c.type === 'audio' ? ['volume'] : TF_GROUPS);
   const before = snapshot();
   const allOn = groups.every(g => hasKfAt(c, g));
-  for (const g of groups) toggleGroupKf(c, g, !allOn);
+  const cs = feelOn() && selection.includes(c.id) ? selClips().filter(o => o.type === c.type && !isLocked(o) && R.isActive(o, T())) : [c];
+  for (const o of cs.length ? cs : [c]) for (const g of groups) toggleGroupKf(o, g, !allOn);
   commit(before); renderTimeline(); renderInspector(); requestDraw();
 }
 function clearKf(c, groups) {
@@ -2647,15 +2661,16 @@ function addVolLine(d, c) {
   const z = document.createElement('div'); z.className = 'volz' + (c.type === 'video' ? ' v' : '');
   const vl = document.createElement('div'); vl.className = 'vol'; z.appendChild(vl);
   const place = (v) => { vl.style.top = (volToF(v) * 100) + '%'; const db = v <= 0.0001 ? null : 20 * Math.log10(v); vl.dataset.db = db == null ? '-∞dB' : (db > 0.05 ? '+' : '') + db.toFixed(1) + 'dB'; };
-  place(c.muted ? 0 : (c.volume ?? 1));
+  const now = () => place(c.muted ? 0 : kfList(c, 'volume').length ? R.volumeAt(c, clamp(T(), c.start, clipEnd(c))) : (c.volume ?? 1));   // 음량 키프레임이 있으면 재생 위치 값
+  now(); if (kfList(c, 'volume').length) { z.classList.add('kv'); z._now = now; }
   vl.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || isLocked(c)) return; e.stopPropagation(); e.preventDefault();
     const before = snapshot(), r = z.getBoundingClientRect();
     let moved = false; z.classList.add('drag');
     const mm = (ev) => {
       let f = clamp((ev.clientY - r.top) / r.height, 0, 1); if (Math.abs(f - VOL_F0) < 0.03) f = VOL_F0;   // 0dB 에 살짝 붙음
-      const v = fToVol(f); c.volume = v <= 0.0001 ? 0 : +v.toFixed(4); c.muted = false;
-      place(c.volume); moved = true; player.sync && player.sync(true);
+      const v = fToVol(f), nv = v <= 0.0001 ? 0 : +v.toFixed(4); setProp(c, { volume: nv }); c.muted = false;   // 음량 키프레임이 있으면 재생 위치 키프레임을 고침 (오른쪽 칸과 같게)
+      place(nv); moved = true; player.sync && player.sync(true);
       const cv = d.querySelector('canvas.lane'); if (cv) try { paintLane(cv, c, cv.height); } catch { }   // 끄는 동안 파형 높이도 같이
     };
     const up = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', up); z.classList.remove('drag'); if (moved) { commit(before); renderInspector(); renderTimeline(); } };
@@ -2885,6 +2900,7 @@ function clipEl(c) {
     openClipMenu(e.clientX, e.clientY);
   });
   d.addEventListener('dblclick', () => { if (performance.now() - clipDbl.done > 600) clipDblAction(c); });
+  d.dataset.kfs = kfSig(c);   // 키프레임이 바뀌면 syncKfDots 가 이 클립만 다시 그림
   return d;
 }
 const clipDbl = { id: null, t: 0, x: 0, y: 0, done: 0 };
@@ -2950,7 +2966,7 @@ function startClipDrag(e, c, mode) {
     selection = selection.includes(c.id) ? selection.filter(i => i !== c.id) : [...selection, c.id];
     selAnchor = c.id;
   } else { if (!selection.includes(c.id)) selection = [c.id]; selAnchor = c.id; }
-  renderTimeline(); renderInspector(); requestDraw();
+  renderSel(); renderInspector(); requestDraw();
   const before = snapshot();
   const x0 = e.clientX, y0 = e.clientY, sl0 = tlScroll.scrollLeft, st0 = tlScroll.scrollTop;
   let lastEv = null;
@@ -2990,15 +3006,16 @@ function startClipDrag(e, c, mode) {
   let multi = null;   // 여러 줄 끌기: { d(줄 수), shifting, from(원래 줄 번호) }
   let changed = false;
   const snap = (t) => {
-    if (!snapOn) return [t, null];
+    if (!snapOn || (lastEv && modKey(lastEv))) return [alignT(t), null];   // ⌘ 누르는 동안은 안 붙음 — 재생선 끌기와 같게 (2026-12-24 사용자)
     let best = null, bd = SNAP_PX / pps;
     for (const p of pts) { const d = Math.abs(p - t); if (d < bd) { bd = d; best = p; } }
-    return best == null ? [t, null] : [best, best];
+    return best == null ? [alignT(t), null] : [best, best];
   };
   const mm = (ev) => {
     lastEv = ev;
     const dt = (ev.clientX - x0 + tlScroll.scrollLeft - sl0) / pps;   // 화면이 넘어간 만큼도 더함
-    if (Math.abs(ev.clientX - x0) < 2 && Math.abs(ev.clientY - y0) < 2 && !changed) return;
+    const slop = feelOn() ? 5 : 2;   // 이만큼은 움직여야 끌기
+    if (Math.abs(ev.clientX - x0) < slop && Math.abs(ev.clientY - y0) < slop && !changed) return;
     if (!changed && mode === 'move') {
       const ir = tlInner.getBoundingClientRect();
       dragFloat = { els: [], minDx: -Math.min(...moving.map(m => orig.get(m.id).start)) * pps };
@@ -3023,7 +3040,7 @@ function startClipDrag(e, c, mode) {
       const lead = c, o = orig.get(lead.id);
       let [s1, l1] = snap(o.start + delta), [s2, l2] = snap(o.start + o.dur + delta);
       let line = null;
-      if (l1 != null) { delta = s1 - o.start; line = l1; } else if (l2 != null) { delta = s2 - o.start - o.dur; line = l2; }
+      if (l1 != null) { delta = s1 - o.start; line = l1; } else if (l2 != null) { delta = s2 - o.start - o.dur; line = l2; } else delta = s1 - o.start;
       const minStart = Math.min(...moving.map(m => orig.get(m.id).start));
       delta = Math.max(delta, -minStart);
       for (const m of moving) m.start = orig.get(m.id).start + delta;
@@ -3045,7 +3062,14 @@ function startClipDrag(e, c, mode) {
           const ok = !tr2.locked && moving.every(m => m.track === tr2.id || fitsTrack(m.type, tr2));   // 잠긴 줄·다른 종류 줄(글자↔영상 등)로는 안 들어감
           for (const m of moving) m.track = ok ? tr2.id : orig.get(m.id).track;
         }
-        showInsBar(insAt == null ? null : (insAt < rowRects.length ? rowRects[insAt].top : last.bottom) - rowsTop0);
+        // 다른 클립과 겹치면 놓았을 때 실제로 갈 줄(resolveOverlap)을 끄는 동안 미리 보여 줌. 빈 줄이 없으면 새 줄 자리 막대 (2026-12-24 사용자)
+        let barAt = insAt;
+        if (insAt == null) for (const m of moving) {
+          const tr = trackById(m.track); if (tr.main && tr.magnet) continue;
+          const at = project.tracks.indexOf(tr), to = overlapTrack(m, at);
+          if (to) m.track = to.id; else if (to === null) barAt = Math.max(0, at);
+        }
+        showInsBar(barAt == null ? null : (barAt < rowRects.length ? rowRects[barAt].top : last.bottom) - rowsTop0);
       } else if (rowRects.length) {   // 여러 줄에 걸쳐 고른 클립: 줄 간격 그대로 같이 위·아래로 (새 줄 만들기는 없음, 묶여 따라온 소리는 줄 그대로)
         const vy = ev.clientY + (tlScroll.scrollTop - st0);
         const tIdx = (id) => project.tracks.findIndex(t => t.id === id);
@@ -3143,7 +3167,8 @@ function startClipDrag(e, c, mode) {
     window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu);
     showSnap(null); speedTip(null); showInsBar(null);
     if (peek && changed) time = time0;   // 아래 그리기에서 미리보기도 원래 재생선 자리로
-    dragPh.clear(); if (dragFloat) { for (const [cl] of dragFloat.els) cl.remove(); dragFloat = null; }
+    const from = mode === 'move' && changed ? clipRects() : null;
+    dragPh.clear(); if (dragFloat) { for (const [cl] of dragFloat.els) { if (from) from.set(cl.dataset.id, cl.getBoundingClientRect()); cl.remove(); } dragFloat = null; }
     if (mode === 'move' && changed && insAt != null) {   // 새 줄을 만들어 거기로
       const nt = { id: 'tr' + uid(), name: c.type === 'audio' ? '오디오' : c.type === 'text' ? '글자' : '영상' };
       project.tracks.splice(insAt, 0, nt);
@@ -3161,7 +3186,7 @@ function startClipDrag(e, c, mode) {
         shifting.forEach((m, i) => { m.track = nts[rows.indexOf(from[i])].id; });
       }
     }
-    if (!changed) { if (mode === 'move' && !e.shiftKey && !modKey(e)) { selection = [c.id]; renderTimeline(); renderInspector(); } return; }
+    if (!changed) { if (mode === 'move' && !e.shiftKey && !modKey(e)) { selection = [c.id]; renderSel(); renderInspector(); } return; }
     if (mode === 'r' && isSfxClip(c) && c.dur < orig.get(c.id).dur - 1e-3 && !c.fadeOut) c.fadeOut = +Math.min(0.2, c.dur / 2).toFixed(3);   // 효과음 꼬리는 뚝 자르지 않고 0.2초 페이드
     if (mode === 'move') {
       for (const m of moving) {
@@ -3178,7 +3203,7 @@ function startClipDrag(e, c, mode) {
       }
     }
     compactMain();
-    commit(before); renderTimeline(); renderInspector(); requestDraw();
+    commit(before); renderTimeline(); if (from) glideClips(from); renderInspector(); requestDraw();
   };
   window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
 }
@@ -3212,6 +3237,34 @@ function renderTimelineFast() {
   }
   transBadges();
 }
+// 값을 바꾸자마자 타임라인 마름모도 (2026-12-23 사용자): 고른 클립의 키프레임 시각이 바뀌었으면 그 클립 칸만 다시 만듦
+const kfSig = (c) => selection.includes(c.id) ? kfTimes(c).join() : '';
+const clipElOf = (id) => tlRows.querySelector(`.clip[data-id="${CSS.escape(id)}"]`);
+function refreshClipEl(c) { const el = clipElOf(c.id); if (el) el.replaceWith(clipEl(c)); }
+function syncKfDots(c) {
+  if (!c) return;
+  const el = clipElOf(c.id);
+  if (el && el.dataset.kfs !== kfSig(c)) el.replaceWith(clipEl(c));
+}
+// 고른 표시만 바뀔 때: 타임라인 전체 말고 표시가 달라진 클립 칸만 다시 만듦 (2026-12-24 사용자)
+function renderSel() {
+  for (const el of tlRows.querySelectorAll('.clip')) {
+    const c = clipById(el.dataset.id); if (!c) continue;
+    if (el.classList.contains('sel') !== selection.includes(c.id) || el.classList.contains('spd') !== speedHandleOn(c) || el.dataset.kfs !== kfSig(c)) el.replaceWith(clipEl(c));
+  }
+  transBadges();
+}
+// 클립이 자리를 옮기면 순간이동 대신 옛 자리에서 짧게 미끄러져 옴 (2026-12-24 사용자)
+const clipRects = () => new Map([...tlRows.querySelectorAll('.clip')].map(el => [el.dataset.id, el.getBoundingClientRect()]));
+function glideClips(from) {
+  const vr = tlScroll.getBoundingClientRect();
+  for (const el of tlRows.querySelectorAll('.clip')) {
+    const a = from.get(el.dataset.id); if (!a) continue;
+    const b = el.getBoundingClientRect(), dx = a.left - b.left, dy = a.top - b.top;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1 || b.left > vr.right && a.left > vr.right || b.right < vr.left && a.right < vr.left) continue;
+    el.animate([{ transform: `translate(${dx}px, ${dy}px)`, zIndex: 5 }, { transform: 'none', zIndex: 5 }], { duration: 130, easing: 'ease-out' });
+  }
+}
 // 재생선이 올라간 키프레임 마름모만 채워 보이기
 function markKfDots() {
   const f = frame() / 2, now = T();
@@ -3219,6 +3272,7 @@ function markKfDots() {
     const c = clipById(dot.parentElement.dataset.id); if (!c) continue;
     dot.classList.toggle('on', Math.abs(now - (c.start + +dot.dataset.t)) < f);
   }
+  for (const z of tlRows.querySelectorAll('.volz.kv')) if (!z.classList.contains('drag')) z._now();
 }
 document.querySelector('.tc').addEventListener('click', () => {
   localStorage.setItem('timeFmt', timeFrames() ? 'sec' : 'frames'); updatePlayheadUI();
@@ -3231,9 +3285,38 @@ function updatePlayheadUI() {
   $('#timeTotal').textContent = fmtClock(R.projectDuration(project));
   if (player.playing && player.follow) {
     const x = time * pps, sl = tlScroll.scrollLeft, w = tlScroll.clientWidth;
-    if (x > sl + w - 60 || x < sl) { tlScroll.scrollLeft = x - 80; autoSL = tlScroll.scrollLeft; }
+    if (feelOn() && x >= sl && x <= sl + w) { if (x > sl + w * 0.7) { tlScroll.scrollLeft = sl + (x - w * 0.7 - sl) * 0.1; autoSL = tlScroll.scrollLeft; } }   // 한 화면씩 넘기지 않고 따라 흐름
+    else if (x > sl + w - 60 || x < sl) { tlScroll.scrollLeft = x - 80; autoSL = tlScroll.scrollLeft; }
   }
 }
+// 클립 경계: 테두리 위나 바로 바깥 빈자리(EDGE_OUT px)에서도 길이 조절 — 전에는 안쪽 손잡이에서만 됐음 (2026-12-24 사용자)
+// 재생선이 경계에 겹쳐 있어도(자른 직후) 경계가 먼저 — 재생선은 맨 위 손잡이·눈금·다른 줄에서 잡음. 이웃 클립 안쪽은 그 클립 손잡이가 맡음
+const EDGE_OUT = 8, EDGE_IN = 4;
+function clipEdgeAt(e) {
+  const t = e.target, grab = t.classList && t.classList.contains('grab');
+  if (!grab && !tlRows.contains(t)) return null;
+  if (!grab && t.closest('.kfd, .h, .vol, .volz')) return null;
+  const row = [...tlRows.children].find(r => { const b = r.getBoundingClientRect(); return e.clientY >= b.top && e.clientY < b.bottom; });
+  if (!row) return null;
+  let best = null, bd = Infinity;
+  for (const el of row.querySelectorAll('.clip')) {
+    const r = el.getBoundingClientRect(); if (e.clientX < r.left - EDGE_OUT || e.clientX > r.right + EDGE_OUT) continue;
+    const inside = e.clientX >= r.left && e.clientX < r.right, lim = inside ? Math.min(grab ? 12 : EDGE_IN, r.width / 4) : EDGE_OUT;
+    for (const [mode, x] of [['l', r.left], ['r', r.right]]) {
+      const d = Math.abs(e.clientX - x) + (inside ? 0 : 0.5);   // 맞붙은 경계에선 마우스가 올라가 있는 쪽 클립
+      if (d <= lim + 0.5 && d < bd) { bd = d; best = { el, mode }; }
+    }
+  }
+  const c = best && clipById(best.el.dataset.id);
+  return c && !isLocked(c) ? { c, mode: best.mode } : null;
+}
+tlInner.addEventListener('mousemove', (e) => { if (!e.buttons) tlInner.classList.toggle('edge', !!clipEdgeAt(e)); });
+tlInner.addEventListener('mouseleave', () => tlInner.classList.remove('edge'));
+tlInner.addEventListener('mousedown', (e) => {
+  if (e.button !== 0) return;
+  const h = clipEdgeAt(e); if (!h) return;
+  e.preventDefault(); e.stopPropagation(); startClipDrag(e, h.c, h.mode);
+}, true);
 // 눈금/빈곳 누르면 재생 위치 이동
 // 재생 위치(하얀 선) 끌기 — 눈금 줄·맨 위 손잡이·선 몸통 어디서든.
 // 스냅 켜짐이면 컷 시작·끝에 붙음(Ctrl 누르면 안 붙음), 화면 양 끝으로 가면 타임라인이 저절로 넘어감
@@ -3275,7 +3358,8 @@ $('#tlPlayhead .grab').addEventListener('mousedown', (e) => {   // 재생선: �
   if (e.button === 0) {
     const under = document.elementsFromPoint(e.clientX, e.clientY).map(el => el.closest && el.closest('.clip[data-id]')).find(Boolean);
     const c = under && project.clips.find(x => x.id === under.dataset.id);
-    if (c && !isLocked(c) && !(selection.length === 1 && selection[0] === c.id)) { selection = [c.id]; renderTimeline(); renderInspector(); requestDraw(); }
+    if (c && !isLocked(c) && selection.length < 2 && selection[0] !== c.id) {   // 여러 개 골라 둔 건 그대로 (2026-12-24 사용자)
+      selection = [c.id]; renderTimeline(); renderInspector(); requestDraw(); }
   }
   rulerScrub(e);
 });
@@ -3436,13 +3520,21 @@ tlScroll.addEventListener('wheel', (e) => {
     e.preventDefault(); tlScroll.scrollLeft += e.deltaY;
   }
 }, { passive: false });
-$('#tZoom').addEventListener('input', (e) => { pps = zToPps(+e.target.value); renderTimeline(); });
+$('#tZoom').addEventListener('input', (e) => {
+  // 새 편집 손맛: 재생선(화면 밖이면 화면 가운데)이 제자리에 있고 양옆이 벌어지게
+  const w = tlScroll.clientWidth, px = time * pps - tlScroll.scrollLeft, x = px >= 0 && px <= w ? px : w / 2, t = (tlScroll.scrollLeft + x) / pps;
+  pps = zToPps(+e.target.value); renderTimeline();
+  if (feelOn()) tlScroll.scrollLeft = t * pps - x;
+});
 $('#tZoom').value = ppsToZ(pps);
 
 // ───────────────────────── 편집 동작 ─────────────────────────
+// 「새 편집 손맛(시험)」 — 설정, 기본 꺼짐. 켜야만 아래 동작들이 바뀜 (2026-12-24 사용자: 켜 보고 정하기)
+const feelOn = () => localStorage.getItem('feelNew') === '1';
+const alignT = (t) => feelOn() ? Math.round(t * fps()) / fps() : t;   // 끌 때 프레임 칸에 맞춤
 function splitAt() {
   let targets = selClips().filter(c => time > c.start + 1e-3 && time < clipEnd(c) - 1e-3);
-  if (!selection.length) targets = project.clips.filter(c => { const tr = trackById(c.track); return tr && tr.main && !tr.locked && time > c.start + 1e-3 && time < clipEnd(c) - 1e-3; });
+  if (!selection.length) targets = project.clips.filter(c => { const tr = trackById(c.track); return tr && (tr.main || feelOn()) && !tr.locked && time > c.start + 1e-3 && time < clipEnd(c) - 1e-3; });
   if (!targets.length) { toast('재생 위치에 자를 클립이 없어요 (클립을 선택하거나 메인 영상 위에서)'); return; }
   const before = snapshot();
   const newSel = [];
@@ -3723,11 +3815,11 @@ function deleteSel() {
   if (selKf && deleteGrabbedKf()) return;
   if (selTrans && selection.length === 1 && selection[0] === selTrans && (clipById(selTrans) || {}).trans) { applyTrans([clipById(selTrans)], null); selTrans = null; return; }   // 전환 표시를 고른 채 Delete = 컷이 아니라 전환만 지움
   if (!selection.length) return;
-  const before = snapshot();
+  const before = snapshot(), from = clipRects();
   project.clips = project.clips.filter(c => !selection.includes(c.id));
   selection = [];
   compactMain();
-  commit(before); renderTimeline(); renderInspector(); requestDraw();
+  commit(before); renderTimeline(); glideClips(from); renderInspector(); requestDraw();
 }
 function detachAudio(slowMode) {
   const cs = selClips().filter(c => c.type === 'video');
@@ -3789,7 +3881,7 @@ function fitSel(mode) {
     const s = mode === 'contain' ? 1 : coverScale(m, c);
     setTf(c, { scale: s, x: 0, y: 0 });
   }
-  commit(before); renderInspector(); requestDraw();
+  commit(before); cs.forEach(syncKfDots); renderInspector(); requestDraw();
 }
 // 메인 트랙 클립 길이가 바뀌면, 그 뒤에 있던 클립(다른 트랙 포함)을 같은 만큼 당기거나 밂
 const rippleOn = () => localStorage.getItem('ripple') !== '0';
@@ -5104,7 +5196,10 @@ function bindInspector(c) {
       for (const o of selClips()) shiftPos(o, k === 'x' ? d : 0, k === 'y' ? d : 0);
       requestDraw(); return;
     }
-    if (GROUP_OF[k]) setProp(c, { [k]: mv });
+    if (GROUP_OF[k]) {
+      if (feelOn() && multiCtx && kfList(c, GROUP_OF[k]).length) for (const o of selClips()) if (o !== c && o.type === c.type && !isLocked(o) && R.isActive(o, T())) { setProp(o, { [k]: mv }); syncKfDots(o); }   // 키프레임이 있는 값도 고른 것 전부
+      setProp(c, { [k]: mv });
+    }
     else if (k === 'strokeW') { if (c.stroke) c.stroke.w = mv; }
     else if (SUB_K[k]) { const [o, f] = SUB_K[k]; if (c[o]) c[o][f] = mv; }
     else if (k.startsWith('ef_')) { c.eff = c.eff || {}; c.eff[k.slice(3)] = +mv; }
@@ -5124,6 +5219,8 @@ function bindInspector(c) {
     else c[k] = mv;
     if (k === 'fadeIn' || k === 'fadeOut') c[k] = clamp(mv, 0, c.dur / 2);
     if (multiCtx && before) { const kp = kPath(k); mirrorMulti(before, kp ? [kp] : []); if (kp) force(kp); }   // 끄는 동안에도 나머지가 같이, 놓을 때도 확실히
+    if (k === 'volume') (multiCtx ? selClips() : [c]).forEach(refreshClipEl);   // 음량 선·파형 높이도 바로 (2026-12-24 사용자)
+    syncKfDots(c);
     requestDraw();
   };
   const sync = (k, mv, except) => insp.querySelectorAll(`[data-k="${k}"]`).forEach(o => { if (o !== except) { o.value = o.type === 'range' ? +P[k].v(mv) : fmtV(k, mv); if (o.type === 'range') paintRange(o); } });
@@ -5284,7 +5381,7 @@ function bindInspector(c) {
   if (c.type === 'text') {
     const ta = q('#iText');
     let tb = null, oldText = c.text;
-    ta.addEventListener('input', () => { if (!tb) tb = snapshot(); c.spans = adjustSpans(c.spans || [], oldText, ta.value); c.text = ta.value; oldText = ta.value; if (c.fitWidth) fitTextWidth(c); requestDraw(); });
+    ta.addEventListener('input', () => { if (!tb) tb = snapshot(); c.spans = adjustSpans(c.spans || [], oldText, ta.value); c.text = ta.value; oldText = ta.value; if (c.fitWidth) fitTextWidth(c); const nm = (clipElOf(c.id) || insp).querySelector('.clip .nm'); if (nm) nm.textContent = c.text.replace(/\n/g, ' '); requestDraw(); });
     ta.addEventListener('change', () => { if (tb) { commit(tb); tb = null; renderTimeline(); } });
     ta.addEventListener('keydown', (e) => e.stopPropagation());
     // 다른 색: 고르는 동안 바로 보이고, 창을 닫을 때 되돌리기 한 번으로
@@ -7666,6 +7763,12 @@ $('#mediaEmpty').onclick = () => $('#btnImport').click();
   setTlH = (y) => save('--tl-h', clamp(innerHeight - y - 4, 180, innerHeight - 300) + 'px');
   drag($('#hsplit'), (ev) => setTlH(ev.clientY));
 })();
+// 새 편집 손맛: 오른쪽 숫자 칸에 커서가 있어도 ⌘ 단축키(자르기 등)는 먹게 — 복사·붙여넣기·되돌리기처럼 글자 칸이 쓰는 것은 그대로
+window.addEventListener('keydown', (e) => {
+  if (!feelOn() || homeOpen || pickerClose || !modKey(e) || !e.target.matches || !e.target.matches('#inspector input[data-k]') || /^(Key[ACVXZ]|Meta.*|Control.*|Arrow.*)$/.test(e.code)) return;
+  if (document.querySelector('.modal:not(.hidden):not(.check-modal)')) return;
+  e.stopPropagation(); e.target.blur(); runShortcut(e);   // 칸에 치던 값부터 넣고 실행
+}, true);
 window.addEventListener('keydown', (e) => {
   if (pickerClose) { if (e.key === 'Escape') { pickerClose(); return; } }   // 색 고르기 창이 떠 있으면 Esc 는 창만 닫음
   if (homeOpen) { if (e.key === 'F12') ipcRenderer.send('toggle-devtools'); return; }
@@ -7723,6 +7826,8 @@ function showSettings() {
     ['heavyProxy', '4K 넘는 영상(8K 등)은 가벼운 미리보기 사본으로', true],
     ['preloadAll', '프로젝트를 열 때 모든 컷을 미리 열어 두기 (켤 때 무겁지만 편집 중 로딩 없음)', true],
     ['moveAllKf', '미리보기에서 끌 때 위치 키프레임 모두 함께 옮기기', false],
+    ['proxy4k', '4K 영상도 1080p 미리보기 사본 만들기 — 프로젝트를 처음 열 때 기다리는 대신 재생선 끌기·컷 넘기기가 부드러움 (내보내기는 원본)', false],
+    ['feelNew', '새 편집 손맛(시험) — 프레임 칸에 맞춰 끌기 · 손떨림 무시 · 확대할 때 재생선 고정 · 재생 중 부드럽게 따라가기 · 아무것도 안 고르고 자르면 재생선 위 전부 · 여러 클립에 키프레임·휠 같이', false],
     ['newPlayer', '새 재생기(시험) — 영상·소리를 강냉컷이 직접 풀어서 짧은 컷이 많아도 안 끊기게 (끄면 기본 재생기)', false]
   ];
   const on = (k, def) => { const v = localStorage.getItem(k); return v == null ? def : v === '1'; };
@@ -7749,7 +7854,7 @@ function showSettings() {
   wireKeymapSection(m);
   m.querySelectorAll('[data-set]').forEach(r => { paintRange(r); r.oninput = () => { localStorage.setItem('set.' + r.dataset.set, r.value); m.querySelector(`[data-v="${r.dataset.set}"]`).textContent = r.value + SETTINGS_DEF[r.dataset.set].unit; paintRange(r); }; });
   m.querySelectorAll('[data-def]').forEach(b => b.onclick = () => { const k = b.dataset.def, r = m.querySelector(`[data-set="${k}"]`); r.value = SETTINGS_DEF[k].def; r.oninput(); });
-  m.querySelectorAll('[data-tog]').forEach(cb => cb.onchange = () => { localStorage.setItem(cb.dataset.tog, cb.checked ? '1' : '0'); if (cb.dataset.tog === 'linkage') updateLinkBtn(); if (cb.dataset.tog === 'newPlayer') { player.pause(); VA.clear(); player.resetAll(); player.sync(true); requestDraw(); } if (!homeOpen) renderInspector(); });
+  m.querySelectorAll('[data-tog]').forEach(cb => cb.onchange = () => { localStorage.setItem(cb.dataset.tog, cb.checked ? '1' : '0'); if (cb.dataset.tog === 'linkage') updateLinkBtn(); if (cb.dataset.tog === 'proxy4k') { vproxyCache.clear(); vpPathMemo.clear(); player.resetAll(); requestDraw(); if (root) ensureAudioProxies(); } if (cb.dataset.tog === 'newPlayer') { player.pause(); VA.clear(); player.resetAll(); player.sync(true); requestDraw(); } if (!homeOpen) renderInspector(); });
   // 새 재생기 그래픽카드 쓰는 양 — 바로 적용 (다시 켤 필요 없음)
   const vm = m.querySelector('#vpMem'), vmv = m.querySelector('#vpMemV'), vmh = m.querySelector('#vpMemHelp'), vl = m.querySelector('#vpLevel');
   const paintVp = () => {

@@ -938,3 +938,5 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 .note-band .nb-h.l { left: 0; }
 .note-pin.has-band { width: 10px; } .note-band .nb-h.r { right: -3px; }
 .note-band .nb-h:hover { background: rgba(255,255,255,.35); border-radius: 2px; }
+/* 클립 경계 바깥에서도 길이 조절 (app.js clipEdgeAt) */
+#tlInner.edge, #tlInner.edge * { cursor: ew-resize !important; }

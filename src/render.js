@@ -1203,7 +1203,7 @@ function drawMasked(ctx, blit, dw, dh, masks) {
 // 한 프레임 합성.
 // getSource(clip) → { src, w, h } 또는 null
 // ── 효과 클립: 놓인 줄보다 아래 줄들(이미 그린 그림)에만 걸림 ──
-// 효과 자체는 저장소에 없음 — userData/my-effects.js 같은 개인 파일이 registerEffect 로 넣음 (없으면 효과 클립은 아무것도 안 그림)
+// 새 효과는 여기 아래에 registerEffect(builtin: true)로 넣음(모두가 씀). 「내 전용」만 userData/my-effects.js 개인 파일 (그 컴퓨터에 없는 효과의 클립은 아무것도 안 그림)
 // spec = { name, dur, def: {값: 기본}, draw(ctx, clip, lt), ui: [{ title, props: [{ key, label, min, max, step?, unit?, pct?, int?, dec? }] }], note? }
 const EFFECTS = {};
 function registerEffect(key, spec) { EFFECTS[key] = spec; }

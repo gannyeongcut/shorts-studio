@@ -416,7 +416,7 @@ function readFontNames(file) {
   } finally { fs.closeSync(fd); }
 }
 function scanFonts() {
-  const dirs = [];
+  const dirs = [path.join(ASSETS, 'fonts')];   // 앱에 든 글꼴(나눠 줘도 되는 것만 — assets/fonts/LICENSE.md). 컴퓨터에 깐 같은 이름 글꼴이 있으면 뒤에서 그걸로 바뀜
   if (process.env.WINDIR) dirs.push(path.join(process.env.WINDIR, 'Fonts'));
   if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Windows', 'Fonts'));
   if (process.platform === 'darwin') dirs.push('/System/Library/Fonts', '/System/Library/Fonts/Supplemental', '/Library/Fonts', path.join(os.homedir(), 'Library', 'Fonts'));   // 맥 글꼴 폴더
@@ -995,10 +995,22 @@ function presetSample(tp, cv) {
   // 실제 자막 그리기(render.js)로 미리보기 — 글꼴·테두리·그림자·두 가지 색이 그대로 보임
   const W = 1080, H = 1920, k = cv.width / W, g = cv.getContext('2d');
   g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#0b0b0c'; g.fillRect(0, 0, cv.width, cv.height);
-  const c = Object.assign(clone(TEXT_BASE), clone(tp.p), { text: (tp.text || '').split('\n')[0] });
-  const sc = Math.min(1.6, 0.9 / Math.max(0.2, (c.size || 14) * (c.scale || 1) * (c.text.length || 1) / 14 / 8));   // 칸에 들어가게
-  g.setTransform(k, 0, 0, k, 0, 0); g.translate(0, -H / 2 + cv.height / k / 2);
-  R.drawText(g, c, { x: 0, y: 0, scale: (c.scale || 1) * sc, rot: 0, opacity: 1 }, W, H);
+  const c = Object.assign(clone(TEXT_BASE), clone(tp.p), { text: (tp.text || '').split('\n')[0], maxWidth: 50 });   // 견본은 늘 한 줄로
+  // 크기 맞추기 (2026-12-23 사용자 「카드형 강조 정도 크기가 좋은데」): 장식을 뺀 글자만 그려 실제 크기를 재고, 높이는 모두 같게 · 긴 글은 칸 너비까지
+  const draw = (g, c, sc, dx, dy) => { g.setTransform(k, 0, 0, k, dx, dy); g.translate(0, -H / 2 + cv.height / k / 2); R.drawText(g, c, { x: 0, y: 0, scale: sc, rot: 0, opacity: 1 }, W, H); };
+  const plain = Object.assign(clone(c), { color: '#ffffff', spans: [], stroke: null, stroke2: null, rays: null, glow: null, shadow: null, bg: null, underline: null, tone2: null, vfx: null });
+  const m = document.createElement('canvas'); m.width = cv.width; m.height = cv.height;
+  const mg = m.getContext('2d', { willReadFrequently: true });
+  let sc = 9 / ((c.size || 14) * Math.max(4, c.text.length || 1)), dx = 0, dy = 0;   // 처음엔 칸 밖으로 안 나가게 작게
+  for (let pass = 0; pass < 3; pass++) {   // 작게 재면 오차가 커서, 맞춘 크기로 다시 재며 자리를 잡음
+    mg.setTransform(1, 0, 0, 1, 0, 0); mg.clearRect(0, 0, m.width, m.height); draw(mg, plain, sc, dx, dy);
+    const px = mg.getImageData(0, 0, m.width, m.height).data; let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1;
+    for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (px[(y * m.width + x) * 4 + 3] > 60) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 < 0) break;
+    const f = Math.min(cv.height * 0.6 / (y1 - y0 + 1), cv.width * 0.86 / (x1 - x0 + 1));
+    dx = (dx - ((x0 + x1 + 1) / 2 - cv.width / 2)) * f; dy = (dy - ((y0 + y1 + 1) / 2 - cv.height / 2)) * f; sc *= f;
+  }
+  draw(g, c, sc, dx, dy);
 }
 const DRAG_ADD = [];
 // 끌 때 따라다니는 카드 그림 없앰 — 마우스를 가려서 (2026-12-19 사용자). 놓일 자리는 타임라인에 흐린 클립으로 보임
@@ -1160,9 +1172,10 @@ function renderTextPresets() {
     for (const tp of list) {
       const b = document.createElement('button'); b.className = 'preset-btn';
       b.title = tp.desc || '';
-      const cv = document.createElement('canvas'); cv.width = 260; cv.height = 110; cv.className = 'sample-cv';
+      const cv = document.createElement('canvas'); cv.width = 356; cv.height = 124; cv.className = 'sample-cv';
       const sb = document.createElement('div'); sb.className = 'sample-box'; sb.appendChild(cv); b.appendChild(sb);
       if (MINE.has(tp)) { sb.insertAdjacentHTML('beforeend', mineBadge); b.title = (b.title ? b.title + ' — ' : '') + '내 전용(개인 파일 my-text-presets.json)'; }
+      sb.insertAdjacentHTML('beforeend', `<span class="tp-font">${escapeHtml(tp.fontName || fontLabel((tp.p && tp.p.font) || TEXT_BASE.font))}</span>`);   // 글꼴명은 그림 구석에 작게 (이름에 붙이면 어수선함)
       b.insertAdjacentHTML('beforeend', `<div class="desc">${escapeHtml(tp.name)}</div>`);
       dragToTimeline(b, (t, tid) => addTextClip(tp, t, tid), { kind: 'text', type: 'text', label: tp.text || tp.name, span: (t) => [t, tp.dur || 2] });
       box.appendChild(b);

@@ -3333,7 +3333,8 @@ const EDGE_OUT = 8, EDGE_IN = 4;
 function clipEdgeAt(e) {
   const t = e.target, grab = t.classList && t.classList.contains('grab');
   if (!grab && !tlRows.contains(t)) return null;
-  if (!grab && t.closest('.kfd, .h, .vol, .volz')) return null;
+  if (!grab && t.closest('.kfd, .h, .vol, .volz, .trb')) return null;   // .trb = 컷 경계 한가운데의 전환 표시 — 누르면 전환 고르기가 먼저
+  if (grab && document.elementsFromPoint(e.clientX, e.clientY).some(el => el.closest('.trb'))) return null;   // 재생선이 전환 표시에 겹쳐 있으면 길이 조절 대신 재생선 끌기
   const row = [...tlRows.children].find(r => { const b = r.getBoundingClientRect(); return e.clientY >= b.top && e.clientY < b.bottom; });
   if (!row) return null;
   let best = null, bd = Infinity;

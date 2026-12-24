@@ -340,6 +340,22 @@ function overlapTrack(clip, start) {
   for (const i of order) if (!trs[i].main && !trs[i].locked && !overlaps(clip, trs[i].id)) return trs[i];
   return null;
 }
+// 끌던 클립이 옆 클립에 살짝(30픽셀, 자기 길이의 절반까지) 겹치면 새 줄로 튕기지 않고 옆 클립 끝에 딱 붙임. 붙인 자리를 돌려줌 (2026-12-24 사용자)
+function nudgeToFit(moving, on) {
+  if (!on || !moving.some(m => overlaps(m, m.track))) return null;
+  const ids = moving.map(m => m.id), tol = Math.min(30 / pps, ...moving.map(m => m.dur / 2));
+  let best = null;
+  for (const m of moving) for (const o of clipsOn(m.track)) {
+    if (ids.includes(o.id)) continue;
+    for (const [d, line] of [[o.start - clipEnd(m), o.start], [clipEnd(o) - m.start, clipEnd(o)]]) {
+      if (Math.abs(d) > tol || (best && Math.abs(d) >= Math.abs(best.d))) continue;
+      if (moving.every(x => x.start + d >= -1e-6 && !overlaps(x, x.track, x.start + d, x.dur, ids))) best = { d, line };
+    }
+  }
+  if (!best) return null;
+  for (const m of moving) m.start = Math.max(0, m.start + best.d);
+  return best.line;
+}
 function resolveOverlap(clip, preferIndex) {
   if (!overlaps(clip, clip.track)) return;
   const trs = project.tracks;
@@ -584,8 +600,12 @@ function needsAudioProxy(m) { return (m.type === 'video' || m.type === 'audio') 
 // ── 미리보기용 영상 사본: 화면 엔진이 못 여는 영상(ProRes·MPEG-2·XviD 등)은 720p H.264 사본을 한 번 만들어 그걸로 미리보기 (내보내기는 원본) ──
 const vproxyCache = new Map(), vproxyJobs = new Map(), vproxyNeeded = new Set();
 const proxy4kOn = () => localStorage.getItem('proxy4k') === '1';   // 4K 도 사본으로 (설정, 기본 꺼짐 — 2026-12-24 사용자 「처음에 기다려도 나중에 편하게」)
-const proxyQ = () => { const q = localStorage.getItem('proxyQ'); return q === '1080' || (!q && proxy4kOn()) ? 1080 : 720; };   // 사본 화질 (설정, 짧은 쪽 px)
-const vproxyPathFor = (file) => proxyPathFor(file).replace(/\.m4a$/, proxyQ() === 1080 ? '_v1080.mp4' : '_v.mp4');
+// 모든 영상을 사본으로 (설정, 기본 꺼짐 — 2026-12-24 사용자): 받은 영상은 키프레임이 4~6초에 하나라 재생선을 왔다갔다 하면 멈칫함. 사본은 6장마다 하나. 10분 넘는 영상은 만드는 데 오래 걸려 뺌
+const proxyAllOn = () => localStorage.getItem('proxyAll') === '1';
+const denseProxy = () => proxy4kOn() || proxyAllOn();
+const proxyNoAlpha = new Set();   // 투명 배경 영상: 사본을 만들면 배경이 검게 나와서 안 만듦
+const proxyQ = () => { const q = localStorage.getItem('proxyQ'); return q === '1080' || (!q && denseProxy()) ? 1080 : 720; };   // 사본 화질 (설정, 짧은 쪽 px)
+const vproxyPathFor = (file) => proxyPathFor(file).replace(/\.m4a$/, (proxyQ() === 1080 ? '_v1080' : '_v') + (proxyAllOn() ? 's' : '') + '.mp4');
 // 미리보기에 사본을 쓸지: 바로 못 여는 형식(needProxy)이거나 무거운 영상일 때만. 예전 기준으로 만든 4K 사본은 안 씀
 function previewProxy(m) {
   const v = readyVideoProxy(m);
@@ -600,11 +620,12 @@ function readyVideoProxy(m) {
   return v;
 }
 // 무거운 원본(4K 넘는 것, ProRes·DNxHD)은 미리보기를 가벼운 사본으로 (내보내기는 원본). 4K까지는 원본으로 선명하게 (2026-12-20 사용자)
-const heavyProxyOn = () => localStorage.getItem('heavyProxy') !== '0';
+const heavyProxyOn = () => localStorage.getItem('heavyProxy') !== '0' || proxyAllOn();
 function isHeavyVideo(m) {
   if (!m || m.type !== 'video') return false;
   const long = Math.max(m.w || 0, m.h || 0), short = Math.min(m.w || 0, m.h || 0);
-  return long > (proxy4kOn() ? 2000 : 4000) || /prores|dnxhd|dnxhr/i.test(m.vcodec || '');
+  if (proxyAllOn() && long && (m.duration || 0) <= 600 && /^(h264|hevc|av1|vp9|vp8)?$/i.test(m.vcodec || '') && !proxyNoAlpha.has(resolveMediaPath(m))) return true;
+  return long > (denseProxy() ? 2000 : 4000) || /prores|dnxhd|dnxhr/i.test(m.vcodec || '');
 }
 let proxyTurn = Promise.resolve();
 async function ensureVideoProxy(m) {
@@ -612,20 +633,22 @@ async function ensureVideoProxy(m) {
   const out = vproxyPathFor(p), Q = proxyQ();
   if (fs.existsSync(out) || vproxyJobs.has(out)) return;
   vproxyJobs.set(out, true);
+  if (proxyAllOn() && !m.needProxy && /\.webm$/i.test(p) && /alpha_mode/i.test((await run(['-hide_banner', '-i', p])).stderr || '')) { proxyNoAlpha.add(p); vproxyJobs.delete(out); return; }
+  const dense = denseProxy(), all = proxyAllOn();
   vproxyNeeded.add(p);
   const free = await ipcRenderer.invoke('free-space', PATHS.userData);
-  if (free >= 0 && free < (m.duration || 600) * (Q === 1080 ? 900000 : 400000) + 300e6) { vproxyJobs.delete(out); toast('디스크 공간이 모자라서 미리보기용 영상을 못 만들어요 (내보내기는 정상)', 6000); return; }
+  if (free >= 0 && free < (m.duration || 600) * (all ? 2000000 : Q === 1080 ? 900000 : 400000) + 300e6) { vproxyJobs.delete(out); toast('디스크 공간이 모자라서 미리보기용 영상을 못 만들어요 (내보내기는 정상)', 6000); return; }
   const job = (async () => {
     fs.mkdirSync(path.dirname(out), { recursive: true });
     const tmp = out + '.part.mp4';
-    toast(isHeavyVideo(m) ? `「${m.name}」은(는) 무거운 영상(${m.w}×${m.h}${m.fps ? ' ' + Math.round(m.fps) + 'fps' : ''})이라 미리보기를 부드럽게 하려고 가벼운 사본을 만드는 중이에요. 내보내기는 원본으로 해요.` : `「${m.name}」은(는) 미리보기에서 바로 못 여는 형식이라 미리보기용 영상을 만드는 중이에요. 처음 한 번만 걸려요.`, 7000);
+    toast(all && !m.needProxy ? `「${m.name}」 재생선이 부드럽게 따라오게 미리보기 사본을 만드는 중이에요. 처음 한 번만 걸리고, 내보내기는 원본으로 해요.` : isHeavyVideo(m) ? `「${m.name}」은(는) 무거운 영상(${m.w}×${m.h}${m.fps ? ' ' + Math.round(m.fps) + 'fps' : ''})이라 미리보기를 부드럽게 하려고 가벼운 사본을 만드는 중이에요. 내보내기는 원본으로 해요.` : `「${m.name}」은(는) 미리보기에서 바로 못 여는 형식이라 미리보기용 영상을 만드는 중이에요. 처음 한 번만 걸려요.`, 7000);
     renderMediaList();
     let done; const turn = proxyTurn;
-    if (proxy4kOn()) { proxyTurn = new Promise(ok => done = ok); await turn; }   // 4K 사본은 한 번에 하나씩 — 여러 개를 한꺼번에 만들면 편집이 버벅임
-    const r = await run(['-hide_banner', '-loglevel', 'error', '-y', ...(proxy4kOn() && IS_MAC ? ['-hwaccel', 'videotoolbox'] : []), '-i', p, '-map', '0:v:0', '-map', '0:a:0?', ...((m.fps || 0) > 50 ? ['-r', '30'] : []), '-vf', Q === 1080 ? "scale='if(gt(iw,ih),-2,trunc(min(1080,iw)/2)*2)':'if(gt(iw,ih),trunc(min(1080,ih)/2)*2,-2)'" : "scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)'", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-g', proxy4kOn() ? '6' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-b:a', '160k', '-movflags', '+faststart', tmp]);
+    if (dense) { proxyTurn = new Promise(ok => done = ok); await turn; }   // 사본은 한 번에 하나씩 — 여러 개를 한꺼번에 만들면 편집이 버벅임
+    const r = await run(['-hide_banner', '-loglevel', 'error', '-y', ...(dense && IS_MAC ? ['-hwaccel', 'videotoolbox'] : []), '-i', p, '-map', '0:v:0', '-map', '0:a:0?', ...((m.fps || 0) > 50 && !(all && Math.max(m.w || 0, m.h || 0) <= 2000) ? ['-r', '30'] : []), '-vf', Q === 1080 ? "scale='if(gt(iw,ih),-2,trunc(min(1080,iw)/2)*2)':'if(gt(iw,ih),trunc(min(1080,ih)/2)*2,-2)'" : "scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)'", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', all ? '20' : '23', '-g', dense ? '6' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-b:a', '160k', '-movflags', '+faststart', tmp]);
     if (done) done();
     vproxyJobs.delete(out);
-    if (r.code === 0 && fs.existsSync(tmp)) { await renameRetry(tmp, out); if (Q === proxyQ()) vproxyCache.set(p, out); vproxyNeeded.delete(p); player.resetAll(); requestDraw(); toast(`「${m.name}」 미리보기 준비 끝`); }
+    if (r.code === 0 && fs.existsSync(tmp)) { await renameRetry(tmp, out); if (out === vproxyPathFor(p)) vproxyCache.set(p, out); vproxyNeeded.delete(p); player.resetAll(); requestDraw(); toast(`「${m.name}」 미리보기 준비 끝`); }
     else { try { fs.unlinkSync(tmp); } catch { } toast('미리보기용 영상을 만들지 못했어요 (내보내기는 원본으로 정상)', 5000); }
     renderMediaList();
   })();
@@ -3059,11 +3082,13 @@ function startClipDrag(e, c, mode) {
           let idx = rowRects.findIndex(r => vy < r.bottom);
           if (idx < 0) idx = rowRects.length - 1;
           const tr2 = project.tracks[clamp(idx, 0, project.tracks.length - 1)];
-          const ok = !tr2.locked && moving.every(m => m.track === tr2.id || fitsTrack(m.type, tr2));   // 잠긴 줄·다른 종류 줄(글자↔영상 등)로는 안 들어감
+          const openMain = tr2.main && !tr2.magnet;   // 자석을 끈 메인 줄은 저절로 당겨지지 않으니 영상·이미지·복합 클립을 받음 (2026-12-24 사용자)
+          const ok = !tr2.locked && moving.every(m => m.track === tr2.id || fitsTrack(m.type, tr2) || (openMain && ['video', 'image', 'compound'].includes(m.type)));   // 잠긴 줄·다른 종류 줄(글자↔영상 등)로는 안 들어감
           for (const m of moving) m.track = ok ? tr2.id : orig.get(m.id).track;
         }
         // 다른 클립과 겹치면 놓았을 때 실제로 갈 줄(resolveOverlap)을 끄는 동안 미리 보여 줌. 빈 줄이 없으면 새 줄 자리 막대 (2026-12-24 사용자)
         let barAt = insAt;
+        if (insAt == null) { const l = nudgeToFit(moving, snapOn && !modKey(ev)); if (l != null) showSnap(l); }
         if (insAt == null) for (const m of moving) {
           const tr = trackById(m.track); if (tr.main && tr.magnet) continue;
           const at = project.tracks.indexOf(tr), to = overlapTrack(m, at);
@@ -7827,6 +7852,7 @@ function showSettings() {
     ['preloadAll', '프로젝트를 열 때 모든 컷을 미리 열어 두기 (켤 때 무겁지만 편집 중 로딩 없음)', true],
     ['moveAllKf', '미리보기에서 끌 때 위치 키프레임 모두 함께 옮기기', false],
     ['proxy4k', '4K 영상도 1080p 미리보기 사본 만들기 — 프로젝트를 처음 열 때 기다리는 대신 재생선 끌기·컷 넘기기가 부드러움 (내보내기는 원본)', false],
+    ['proxyAll', '모든 영상 미리보기 사본 만들기 (1080p도) — 재생선을 빠르게 왔다갔다 할 때 멈칫하지 않음. 처음 한 번 기다리고 디스크를 더 씀 (10분 넘는 영상은 빼고, 내보내기는 원본)', false],
     ['feelNew', '새 편집 손맛(시험) — 프레임 칸에 맞춰 끌기 · 손떨림 무시 · 확대할 때 재생선 고정 · 재생 중 부드럽게 따라가기 · 아무것도 안 고르고 자르면 재생선 위 전부 · 여러 클립에 키프레임·휠 같이', false],
     ['newPlayer', '새 재생기(시험) — 영상·소리를 강냉컷이 직접 풀어서 짧은 컷이 많아도 안 끊기게 (끄면 기본 재생기)', false]
   ];
@@ -7854,7 +7880,7 @@ function showSettings() {
   wireKeymapSection(m);
   m.querySelectorAll('[data-set]').forEach(r => { paintRange(r); r.oninput = () => { localStorage.setItem('set.' + r.dataset.set, r.value); m.querySelector(`[data-v="${r.dataset.set}"]`).textContent = r.value + SETTINGS_DEF[r.dataset.set].unit; paintRange(r); }; });
   m.querySelectorAll('[data-def]').forEach(b => b.onclick = () => { const k = b.dataset.def, r = m.querySelector(`[data-set="${k}"]`); r.value = SETTINGS_DEF[k].def; r.oninput(); });
-  m.querySelectorAll('[data-tog]').forEach(cb => cb.onchange = () => { localStorage.setItem(cb.dataset.tog, cb.checked ? '1' : '0'); if (cb.dataset.tog === 'linkage') updateLinkBtn(); if (cb.dataset.tog === 'proxy4k') { vproxyCache.clear(); vpPathMemo.clear(); player.resetAll(); requestDraw(); if (root) ensureAudioProxies(); } if (cb.dataset.tog === 'newPlayer') { player.pause(); VA.clear(); player.resetAll(); player.sync(true); requestDraw(); } if (!homeOpen) renderInspector(); });
+  m.querySelectorAll('[data-tog]').forEach(cb => cb.onchange = () => { localStorage.setItem(cb.dataset.tog, cb.checked ? '1' : '0'); if (cb.dataset.tog === 'linkage') updateLinkBtn(); if (cb.dataset.tog === 'proxy4k' || cb.dataset.tog === 'proxyAll') { vproxyCache.clear(); vpPathMemo.clear(); player.resetAll(); requestDraw(); if (root) ensureAudioProxies(); } if (cb.dataset.tog === 'newPlayer') { player.pause(); VA.clear(); player.resetAll(); player.sync(true); requestDraw(); } if (!homeOpen) renderInspector(); });
   // 새 재생기 그래픽카드 쓰는 양 — 바로 적용 (다시 켤 필요 없음)
   const vm = m.querySelector('#vpMem'), vmv = m.querySelector('#vpMemV'), vmh = m.querySelector('#vpMemHelp'), vl = m.querySelector('#vpLevel');
   const paintVp = () => {

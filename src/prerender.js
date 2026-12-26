@@ -16,7 +16,7 @@ const PRE = (() => {
   function keyOf(k) {
     if (dirtyKeys || keyProj !== project) { keys = new Map(); keyProj = project; dirtyKeys = false; }
     if (keys.has(k)) return keys.get(k);
-    if (!codeStamp) codeStamp = String(fs.statSync(path.join(__dirname, 'render.js')).mtimeMs);
+    if (!codeStamp) codeStamp = [path.join(__dirname, 'render.js'), R.stickersFile()].map(f => fs.statSync(f).mtimeMs).join();
     const [a, b] = range(k), ids = new Set();
     const clips = project.clips.filter(c => c.type !== 'audio' && c.start < b + 2 && c.start + c.dur > a - 2);
     const json = JSON.stringify([codeStamp, stageScale(), project.width, project.height, fps(), a, b, project.tracks.map(t => [t.id, !!t.hidden]), clips],

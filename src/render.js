@@ -48,6 +48,7 @@ function migrateKf(clip) {
 }
 function transformAt(clip, t) {
   const tf = { x: clip.x || 0, y: clip.y || 0, scale: clip.scale == null ? 1 : clip.scale, rot: clip.rot || 0, opacity: clip.opacity == null ? 1 : clip.opacity };
+  if (clip.shape && clip.shape.kind === 'sticker') tf.st = t - clip.start + (clip.shape.t0 || 0);   // 움직이는 그림: 처음부터 몇 초째 (t0 = 자른 뒤 조각이 이어서 움직이게)
   if (clip.fxs && clip.fxs.length) tf.t = t;   // 클립에 건 효과 (drawVisual)
   if (Array.isArray(clip.kf) && clip.kf.length) migrateKf(clip);
   const k = clip.kfs; if (!k) { if (clip.masks || clip.mask) tf.masks = masksAt(clip, t); return tf; }
@@ -1054,6 +1055,8 @@ function adjusted(src, w, h, a, px, st = 1) {
 }
 // ── 도형: type 'image' 클립에 mediaId 대신 shape 가 있음 → 사진이 들어가는 일(자리·키프레임·마스크·전환)은 그대로 되고 그림만 여기서 그림
 // shape = { kind: 'rect'|'circle'|'star', w, h (화면 가로에 대한 비율), fill, noFill, line (테두리 두께, 화면 가로 비율 · 안쪽으로), lineColor, round 0~1, points (별 꼭짓점 수), inner (별 안쪽 깊이 0~1) }
+// shape.kind 'sticker' = 움직이는 손그림 { key, w, h, speed?, t0?, color?, color2? } — 그림은 assets/stickers, 움직임은 stickers.js
+const ST = typeof require === 'function' ? require('./stickers.js') : { STICKERS: {}, ready: () => false, stickerCanvas: () => null };   // 폰 앱(브라우저)에는 render.js 만 있어서 그 그림만 안 보임
 const SHAPES = { rect: '네모', circle: '동그라미', star: '별' };
 const SHAPE_DEF = { kind: 'rect', w: 0.4, h: 0.4, fill: '#ffffff', line: 0, lineColor: '#000000', round: 0, points: 5, inner: 0.4 };
 const shapeSize = (sh, W) => ({ w: Math.max(1, (sh.w ?? SHAPE_DEF.w) * W), h: Math.max(1, (sh.h ?? SHAPE_DEF.h) * W) });   // 100% 일 때 화면 px
@@ -1094,7 +1097,10 @@ function shapeCanvas(sh, pw, ph, pW) {
 // 화면 자르기: clip.crop = { l, r, t, b } (원본 가로·세로에 대한 비율 0~0.9)
 function cropOf(clip) { const c = clip.crop; if (!c) return null; const l = c.l || 0, r = c.r || 0, t = c.t || 0, b = c.b || 0; return (l || r || t || b) ? { l, r, t, b } : null; }
 function drawVisual(ctx, src, sw, sh, clip, tf, W, H, sub) {
-  if (clip.shape) { const M = ctx.getTransform(), q = Math.abs(tf.scale) * (Math.hypot(M.a, M.b) || 1); src = shapeCanvas(clip.shape, sw * q, sh * q, W * q); }
+  let stk = null;
+  if (clip.shape) { const M = ctx.getTransform(), q = Math.abs(tf.scale) * (Math.hypot(M.a, M.b) || 1);
+    if (clip.shape.kind === 'sticker') { if (clip.fxs && clip.fxs.length && clipFxOn(clip)) src = ST.ready() ? {} : null; else { stk = ST.stickerCanvas(clip.shape, sw * q, sh * q, tf.st || 0); src = stk && stk.cv; } }
+    else src = shapeCanvas(clip.shape, sw * q, sh * q, W * q); }
   if (!src || !sw || !sh) return;
   if (clip.fxs && clip.fxs.length && typeof document !== 'undefined' && clipFxOn(clip)) { drawVisualFx(ctx, src, sw, sh, clip, tf, W, H, sub); return; }
   const cr = cropOf(clip), W0 = sw, H0 = sh;   // 원본 전체 크기
@@ -1102,7 +1108,11 @@ function drawVisual(ctx, src, sw, sh, clip, tf, W, H, sub) {
   let sx = 0, sy = 0, sW = nw, sH = nh;
   if (cr) { sx = nw * cr.l; sy = nh * cr.t; sW = Math.max(1, nw * (1 - cr.l - cr.r)); sH = Math.max(1, nh * (1 - cr.t - cr.b)); sw = sw * (1 - cr.l - cr.r); sh = sh * (1 - cr.t - cr.b); }
   // sub = 내보내기에서 원본 일부만 받아 왔을 때 그 부분(원본 px) → 전체 그림 자리 중 그 칸에만 그림
-  const blit = sub && !cr
+  const blit = stk ? (g, x, y, w, h) => {   // 움직이는 그림은 상자 밖으로도 튀어나감 (자르기를 했으면 남긴 칸 안에서만)
+      const c = cr || { l: 0, t: 0, r: 0, b: 0 }, fw = w / (1 - c.l - c.r), fh = h / (1 - c.t - c.b), X = x - c.l * fw, Y = y - c.t * fh;
+      g.save(); if (cr) { g.beginPath(); g.rect(x, y, w, h); g.clip(); }
+      g.drawImage(stk.cv, X + stk.x * fw, Y + stk.y * fh, stk.w * fw, stk.h * fh); g.restore();
+    } : sub && !cr
     ? (g, x, y, w, h) => g.drawImage(src, 0, 0, nw, nh, x + sub.x / sw * w, y + sub.y / sh * h, sub.w / sw * w, sub.h / sh * h)
     : (g, x, y, w, h) => g.drawImage(src, sx, sy, sW, sH, x, y, w, h);
   const fit = fitOf(clip, sw, sh, W, H);
@@ -1726,4 +1736,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: clip.boxW ? Math.max(mw, w) : w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { SHAPES, SHAPE_DEF, shapeSize, shapeCanvas, ADJ, HSL_BANDS, parseCube, lutOf, lutCache, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, ANIM_FULL, animLen, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { STICKERS: ST.STICKERS, loadStickers: ST.load, stickersReady: ST.ready, stickersFile: ST.file, stickerColors: ST.colorsOf, stickerShape: ST.stickerShape, stickerCanvas: ST.stickerCanvas, SHAPES, SHAPE_DEF, shapeSize, shapeCanvas, ADJ, HSL_BANDS, parseCube, lutOf, lutCache, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, ANIM_FULL, animLen, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

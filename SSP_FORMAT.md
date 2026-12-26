@@ -97,6 +97,7 @@
   align: 'left'|'center'|'right',
   stroke: { color: '#000000', w: 0.06 } | null,
   shadow: { color, alpha, dist, blur, angle } | null,
+  // bg.lineW?: 0.05, bg.lineColor?, bg.lineAlpha?, bg.lineStyle?: 'solid'|'dashed'|'double'   // 배경 상자 테두리(굵기 = 글자 px 배수, 상자 바깥으로 두름). 강냉컷 전용
   special?: true                   // 특수 자막 (등장 효과 안 넣음)
   underline?: { w: 0.04, gap: 0.64, color? }   // 밑줄: 줄마다 글자 폭만큼. w = 굵기, gap = 줄 가운데→선 가운데, 둘 다 글자 px 배수. 색 없으면 글자 색. 글자와 같은 그림자(빛 번짐)를 받음. 강냉컷 전용(CapCut 내보내기는 무시)
   // shadow.repeat?: 2               // 그림자를 그 횟수만큼 겹쳐 빛 번짐을 진하게(최대 6). 겹친 뒤 글자는 한 번 더 그림자 없이 그려 글자 위가 물들지 않음. 강냉컷 전용

@@ -944,3 +944,4 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 .preset-btn .an-mine ~ .tp-font { max-width: calc(100% - 58px); }
 #textPresetList .sample-box { height: 74px; align-items: flex-end; }   /* 위 12px = 글꼴명 자리 */
 #textPresetList .sample-cv { object-fit: contain; }   /* 칸 너비가 달라도 글자가 찌그러지지 않게 */
+#exportModal .row.exoff { opacity: .5; }

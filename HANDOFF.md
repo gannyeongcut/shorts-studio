@@ -140,7 +140,7 @@ npm run pack:win   dist\ShortsStudio-win32-x64\ 에 배포본
 
 **남은 것**: 내보낸 영상 bt601 색 표시 문제(초록 어두움)는 기존 방식에만 남음 — 「그래픽카드로 빠르게 뽑기」는 bt709로 만들고 표시도 적음.
 
-- **그래픽카드로 빠르게 뽑기**(2026-12-26, app.js `gpuReady`·`GpuEncoder`·`exportVideo`→`exportOnce`): 그린 캔버스를 `getImageData` 없이 WebCodecs `VideoEncoder`(하드웨어)로 바로 H.264 → ffmpeg는 소리만 붙임(`-c:v copy`). 원본은 NV12로 읽음(투명 원본만 RGBA). 쓰기 전에 24장을 뽑아 도로 풀어 장수·차례·색을 확인하고, 안 맞거나 뽑다가 실패하면 기존 방식으로 처음부터 다시. 설정 = `localStorage.exFast`(기본 켬), 명령줄 `--encoder classic` = 기존 방식. 시험용 환경변수 `SSP_NO_GPU=1`(카드 없는 척)·`SSP_GPU_FAIL_AT=60`(그 장에서 실패). NVIDIA 윈도우에서만 확인했고 인텔·AMD·맥은 아직 안 해 봄.
+- **그래픽카드로 빠르게 뽑기**(2026-12-26, app.js `gpuReady`·`GpuEncoder`·`exportVideo`→`exportOnce`): 그린 캔버스를 `getImageData` 없이 WebCodecs `VideoEncoder`(하드웨어)로 바로 H.264 → ffmpeg는 소리만 붙임(`-c:v copy`). 원본은 NV12로 읽음(투명 원본만 RGBA). 쓰기 전에 24장을 뽑아 도로 풀어 장수·차례·색을 확인하고, 안 맞거나 뽑다가 실패하면 기존 방식으로 처음부터 다시. 설정 = `localStorage.exFast`(기본 켬), 명령줄 `--encoder classic` = 기존 방식. 시험용 환경변수 `SSP_NO_GPU=1`(카드 없는 척)·`SSP_GPU_FAIL_AT=60`(그 장에서 실패). **NVIDIA 윈도우에서만 확인했음. 인텔·AMD·맥에서는 확실하지 않으니, 그 컴퓨터를 쓰는 사람이 따로 시험하고 쓴다**: 같은 프로젝트를 체크를 켜고 한 번, 끄고 한 번 뽑아서 ① 완료 카드에 「그래픽카드로 뽑음」이라고 나오나 ② 색 · 자막 · 효과 · 전환이 같나 ③ 길이와 끝 장면, 소리 맞음이 같나 ④ 걸린 시간이 줄었나를 본다. 이상하면 체크를 끄고 쓰고, 어느 컴퓨터에서 무엇이 달랐는지 여기에 적는다.
   - 잰 값(2026-12-26, 윈도우 · RTX 3080 Ti · 코어 20개, 하나씩 따로 뽑음):
 
     | 영상 | 기존 방식 | 빠른 방식 | |

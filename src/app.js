@@ -7100,7 +7100,11 @@ class ClipDecoder {
     this.p.stderr.on('data', (d) => {
       this.errBuf += d.toString();
       const lines = this.errBuf.split(/\r?\n/); this.errBuf = lines.pop();
-      for (const l of lines) { const m = / n:\s*\d+ .*?pts_time:(-?[\d.]+)/.exec(l); if (m) this.pts.push(+m[1]); }
+      // pts_time 은 여섯 자리까지만 적혀서(100초부터 소수 셋째 자리) 30fps 원본의 세 장에 한 장이 「아직」으로 밀려 앞 장이 되풀이됐음 → 정수 pts × time_base 로 정확한 시각을 씀
+      for (const l of lines) {
+        const tb = /config in time_base:\s*(\d+)\/(\d+)/.exec(l); if (tb && +tb[1] && +tb[2]) this.tb = tb[1] / tb[2];
+        const m = / n:\s*\d+ pts:\s*(-?\d+)\s+pts_time:(-?[\d.]+)/.exec(l); if (m) this.pts.push(this.tb ? m[1] * this.tb : +m[2]);
+      }
       this.wake();
     });
   }

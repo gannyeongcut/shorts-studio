@@ -4532,6 +4532,7 @@ const P = {
   // 배경(clip.bg) — 캡컷 칸처럼 %: 높이·너비 = 여백(글자 크기 배수×100), 오프셋 50% = 가운데(±1 글자 크기)
   bgAlpha: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
   bgRadius: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
+  bgLineW: { min: 0, max: 30, step: 0.5, unit: '%', dec: 1, v: m => m * 100, m: v => v / 100 },
   bgPadY: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
   bgPadX: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 },
   bgOffY: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 50 + 50, m: v => (v - 50) / 50 },
@@ -4566,14 +4567,14 @@ const P = {
 };
 for (const [k, a] of Object.entries(R.ADJ)) P['adj_' + k] = { min: a.min ?? -100, max: 100, step: 1, dec: 0, v: m => m, m: v => clamp(Math.round(v), a.min ?? -100, 100) };
 // 배경·그림자·글로우 칸: 속성 키 → [clip 안 객체, 값 이름]. 기본값은 캡컷 기본값
-const SUB_K = { bgAlpha: ['bg', 'alpha'], bgRadius: ['bg', 'radius'], bgPadY: ['bg', 'padY'], bgPadX: ['bg', 'padX'], bgOffY: ['bg', 'oy'], bgOffX: ['bg', 'ox'],
+const SUB_K = { bgLineW: ['bg', 'lineW'], bgAlpha: ['bg', 'alpha'], bgRadius: ['bg', 'radius'], bgPadY: ['bg', 'padY'], bgPadX: ['bg', 'padX'], bgOffY: ['bg', 'oy'], bgOffX: ['bg', 'ox'],
   shAlpha: ['shadow', 'alpha'], shBlur: ['shadow', 'blur'], shDist: ['shadow', 'dist'], shAngle: ['shadow', 'angle'],
   spW: ['shape', 'w'], spH: ['shape', 'h'], spRound: ['shape', 'round'], spPoints: ['shape', 'points'], spInner: ['shape', 'inner'], spLine: ['shape', 'line'],
   st2W: ['stroke2', 'w'], st2Blur: ['stroke2', 'blur'], ryAlpha: ['rays', 'alpha'], ryW: ['rays', 'w'], ryH: ['rays', 'h'], ryLen: ['rays', 'len'], ryAngle: ['rays', 'angle'], ryGlow: ['rays', 'glow'],
   glStrength: ['glow', 'strength'], glRange: ['glow', 'range'], glOffY: ['glow', 'oy'], glOffX: ['glow', 'ox'] };
 const SUB_DEF = {
   shape: R.SHAPE_DEF,
-  bg: { color: '#000000', alpha: 1, radius: 0, padY: 0.14, padX: 0.14, oy: 0, ox: 0, mode: 'block' },
+  bg: { color: '#000000', alpha: 1, radius: 0, padY: 0.14, padX: 0.14, oy: 0, ox: 0, mode: 'block', lineW: 0, lineColor: '#ffffff' },
   shadow: { color: '#000000', alpha: 0.53, blur: 0.047, dist: 8, angle: 0 },   // 사용자 기본값 (2026-12-19): 53% · 흐림 15% · 거리 8 · 0°
   glow: { color: '#a8a8a8', strength: 30, range: 20, oy: 0, ox: 0 },
   stroke2: { color: '#bdbdbd', w: 0.03, blur: 0 },   // 바깥 테두리 (blur = 흐림, 글자 크기 배수)
@@ -4986,7 +4987,7 @@ function renderInspectorInner() {
         ${prop('채도', 'glStrength', subv(c, 'glow', 'strength'))}${prop('범위', 'glRange', subv(c, 'glow', 'range'))}${prop('Y-오프셋', 'glOffY', subv(c, 'glow', 'oy'))}${prop('X-오프셋', 'glOffX', subv(c, 'glow', 'ox'))}` : '', { check: !!c.glow }) +
       sec('bg', '배경', c.bg ? `<div class="bgmodes"><button data-bgmode="block" class="${bgv(c, 'mode') !== 'lines' ? 'on' : ''}" title="글자 전체를 한 상자로"><span class="bgm-ico blk">ABC<br>AB</span></button><button data-bgmode="lines" class="${bgv(c, 'mode') === 'lines' ? 'on' : ''}" title="줄마다 글자 폭에 맞춰"><span class="bgm-ico">ABC<br><i>AB</i></span></button></div>
         <div class="prow inline"><div class="pl">색상</div><div class="pc">${colorBtn('iBgC', bgv(c, 'color'))}</div></div>
-        ${prop('불투명도', 'bgAlpha', bgv(c, 'alpha'))}${prop('둥근 직사각형', 'bgRadius', bgv(c, 'radius'))}${prop('높이', 'bgPadY', bgv(c, 'padY'))}${prop('너비', 'bgPadX', bgv(c, 'padX'))}${prop('Y-오프셋', 'bgOffY', bgv(c, 'oy'))}${prop('X-오프셋', 'bgOffX', bgv(c, 'ox'))}` : '', { check: !!c.bg }) +
+        ${prop('불투명도', 'bgAlpha', bgv(c, 'alpha'))}${prop('둥근 직사각형', 'bgRadius', bgv(c, 'radius'))}${prop('높이', 'bgPadY', bgv(c, 'padY'))}${prop('너비', 'bgPadX', bgv(c, 'padX'))}${prop('Y-오프셋', 'bgOffY', bgv(c, 'oy'))}${prop('X-오프셋', 'bgOffX', bgv(c, 'ox'))}${prop('상자 테두리', 'bgLineW', bgv(c, 'lineW'))}<div class="prow inline"><div class="pl">테두리 색</div><div class="pc">${colorBtn('iBgLC', bgv(c, 'lineColor'))}</div></div>` : '', { check: !!c.bg }) +
       sec('tone2', '두 가지 색 (위·아래)', c.tone2 ? `<div class="prow inline"><div class="pl">다른 색</div><div class="pc">${colorBtn('iT2Color', c.tone2.color || '#ffffff')} <select id="iT2Side"><option value="bottom" ${c.tone2.side !== 'top' ? 'selected' : ''}>아래쪽에</option><option value="top" ${c.tone2.side === 'top' ? 'selected' : ''}>위쪽에</option></select></div></div>
         <div class="prow inline"><div class="pl">경계 위치</div><div class="pc"><input type="range" id="iT2Line" ${c.tone2.em ? 'min="-0.6" max="0.6" step="0.01"' : 'min="-0.06" max="0.06" step="0.002"'} value="${c.tone2.line || 0}"></div></div>
         <div class="prow inline"><div class="pl">흐림</div><div class="pc"><input type="range" id="iT2Feather" ${c.tone2.em ? 'min="0" max="3" step="0.05"' : 'min="0" max="0.5" step="0.01"'} value="${c.tone2.feather || 0}"></div></div>
@@ -5325,6 +5326,7 @@ function bindInspector(c) {
     const rg = q('#iRyGlyph'); if (rg) rg.onchange = () => { const b = snapshot(); if (rg.checked) c.rays.shape = 'glyph'; else delete c.rays.shape; force(['rays', 'shape']); commit(b); renderInspector(); requestDraw(); };
     const sc = q('#iStrokeC'); if (sc) sc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.stroke.color || '#000000', { input: (col) => { c.stroke.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['stroke', 'color']); commit(b); renderInspector(); } } }); };
     const t2 = q('#iT2Color'); if (t2) t2.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, c.tone2.color || '#ffffff', { input: (col) => { c.tone2.color = col; requestDraw(); }, done: (ch) => { if (ch) { force(['tone2', 'color']); commit(b); renderInspector(); } } }); };
+    const blc = q('#iBgLC'); if (blc) blc.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, bgv(c, 'lineColor'), { input: (col) => { c.bg.lineColor = col; requestDraw(); }, done: (ch) => { if (ch) { force(['bg', 'lineColor']); commit(b); renderInspector(); } } }); };
     for (const [sel, o] of [['#iBgC', 'bg'], ['#iShC', 'shadow'], ['#iGlC', 'glow'], ['#iSt2C', 'stroke2'], ['#iRyC', 'rays']]) {
       const el = q(sel); if (el) el.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, subv(c, o, 'color'), { input: (col) => { c[o].color = col; requestDraw(); }, done: (ch) => { if (ch) { force([o, 'color']); commit(b); renderInspector(); } } }); };
     }

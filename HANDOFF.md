@@ -138,7 +138,10 @@ npm run pack:win   dist\ShortsStudio-win32-x64\ 에 배포본
 - **설치 폴더 복사는 바뀐 파일만 말고 저장소 전체와 비교해서 맞춘다** — 옛 `render.js` 가 남아 홈이 안 그려진 일이 있음. 맞춘 뒤 설치본 코드로 시험 창을 한 번 띄워 홈이 그려지는지 본다.
 - 켜진 강냉컷은 사용자가 끄거나 홈의 「다시 켜기」를 누르게 한다.
 
-**남은 것**: 내보낸 영상 bt601 색 표시 문제(초록 어두움)는 안 고침.
+**남은 것**: 내보낸 영상 bt601 색 표시 문제(초록 어두움)는 기존 방식에만 남음 — 「그래픽카드로 빠르게 뽑기」는 bt709로 만들고 표시도 적음.
+
+- **그래픽카드로 빠르게 뽑기**(2026-12-26, app.js `gpuReady`·`GpuEncoder`·`exportVideo`→`exportOnce`): 그린 캔버스를 `getImageData` 없이 WebCodecs `VideoEncoder`(하드웨어)로 바로 H.264 → ffmpeg는 소리만 붙임(`-c:v copy`). 원본은 NV12로 읽음(투명 원본만 RGBA). 쓰기 전에 24장을 뽑아 도로 풀어 장수·차례·색을 확인하고, 안 맞거나 뽑다가 실패하면 기존 방식으로 처음부터 다시. 설정 = `localStorage.exFast`(기본 켬), 명령줄 `--encoder classic` = 기존 방식. 시험용 환경변수 `SSP_NO_GPU=1`(카드 없는 척)·`SSP_GPU_FAIL_AT=60`(그 장에서 실패). NVIDIA 윈도우에서만 확인했고 인텔·AMD·맥은 아직 안 해 봄.
+- **내보낼 때 원본 시각은 `showinfo` 의 정수 `pts` × `time_base`** 로 읽음. `pts_time` 은 여섯 자리까지만 적혀 100초 뒤로 30fps 원본의 세 장에 한 장이 앞 장으로 되풀이됐음.
 
 ## 11. 효과 작업 (브랜치 feat/effects-wip, 2026-12-20~23)
 

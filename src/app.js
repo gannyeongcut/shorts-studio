@@ -401,7 +401,7 @@ function scanFonts() {
   if (process.env.WINDIR) dirs.push(path.join(process.env.WINDIR, 'Fonts'));
   if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Windows', 'Fonts'));
   if (process.platform === 'darwin') dirs.push('/System/Library/Fonts', '/System/Library/Fonts/Supplemental', '/Library/Fonts', path.join(os.homedir(), 'Library', 'Fonts'));   // 맥 글꼴 폴더
-  dirs.push(path.join(PATHS.userData, 'fonts'));
+  dirs.push(path.join(PATHS.mine || PATHS.userData, 'fonts'));
   if (process.env.SHORTS_FONT_DIR) dirs.push(process.env.SHORTS_FONT_DIR);
   const cacheFile = path.join(PATHS.userData, 'fontnames.json');
   if (!fontNameCache) { try { fontNameCache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch { fontNameCache = {}; } }
@@ -6111,11 +6111,12 @@ async function runHeadlessExport(a) {
     if (missing.length) log('없는 파일(검게 나옴): ' + missing.join(', '));
     let lastLog = 0;
     const cliRate = a.fps === 'auto' ? (await sourceRate()).rate : (a.fps || root.fps || 30);
-    const r = await exportVideo(a.exportOut, { scale: a.res || 1, fps: cliRate, crf: a.crf || 18, encoder: a.encoder || 'auto', loudness: !a.noLoud, speed: a.speed || 1 },
+    const xo = { scale: a.res || 1, fps: cliRate, crf: a.crf || 18, encoder: a.encoder === 'classic' ? 'auto' : a.encoder || 'auto', fast: a.encoder !== 'classic', loudness: !a.noLoud, speed: a.speed || 1 };
+    const r = await exportVideo(a.exportOut, xo,
       (p, msg) => { if (Date.now() - lastLog > 1000) { lastLog = Date.now(); log(Math.round(p * 100) + '% ' + msg); } });
     if (r === 'ok') recordExport(root.name, a.exportOut);
     log(r === 'ok' ? '완료: ' + a.exportOut : '취소됨');
-    done(r === 'ok', { missing, duration: R.projectDuration(root) / (a.speed || 1) });
+    done(r === 'ok', { used: xo.used, fellBack: xo.fellBack, missing, duration: R.projectDuration(root) / (a.speed || 1) });
   } catch (e) { log('실패: ' + (e.message || e)); done(false, { error: String(e.message || e) }); }
 }
 
@@ -6850,6 +6851,16 @@ ipcRenderer.on('want-close', async () => {
 
 // ───────────────────────── 내보내기 ─────────────────────────
 let exporting = false, exportCancel = null;
+const fastOn = () => { const v = localStorage.getItem('exFast'); return v == null ? localStorage.getItem('exEnc') !== 'cpu' : v !== '0'; };   // 기본 켬. 전에 「CPU」를 골라 둔 사람은 꺼진 채로
+async function fillFastInfo() {
+  const s = +$('#exRes').value || 1, W = Math.round(project.width * s / 2) * 2, H = Math.round(project.height * s / 2) * 2;
+  const g = await gpuReady(W, H, $('#exFps').value === '60' ? 60 : 30).catch(() => null), c = $('#exFast');
+  const name = g && ({ h264_nvenc: 'NVIDIA', h264_qsv: '인텔', h264_amf: 'AMD', h264_videotoolbox: '맥' })[await hwEncoder()];
+  c.disabled = !g; c.closest('.row').classList.toggle('exoff', !g); if (!g) c.checked = false; else c.checked = c.dataset.now ? c.dataset.now === '1' : fastOn();
+  $('#exEncInfo').textContent = !g ? '이 컴퓨터에서는 쓸 수 없어서 기존 방식으로 뽑아요' : c.checked ? `이 컴퓨터: ${name ? name + ' ' : ''}사용 가능 · 문제가 생기면 저절로 기존 방식으로 뽑아요` : '꺼짐 — 기존 방식으로 뽑아요';
+}
+$('#exFast').onchange = () => { $('#exFast').dataset.now = $('#exFast').checked ? '1' : '0'; fillFastInfo(); };
+$('#exRes').addEventListener('change', fillFastInfo); $('#exFps').addEventListener('change', fillFastInfo);
 $('#btnExport').onclick = () => {
   if (!project.clips.length) { toast('타임라인이 비어 있어요'); return; }
   const d = R.projectDuration(project);
@@ -6857,7 +6868,7 @@ $('#btnExport').onclick = () => {
   exMissing = missing.length;
   setExSpeed(+localStorage.getItem('exSpeed') || 1);   // 지난번 내보낸 배속
   $('#exProg').classList.add('hidden'); $('#exGo').disabled = false; $('#exCancel').textContent = '닫기';
-  $('#exEnc').value = localStorage.getItem('exEnc') || 'auto';
+  delete $('#exFast').dataset.now; $('#exFast').checked = fastOn(); $('#exFast').disabled = false; $('#exEncInfo').textContent = '그래픽카드 확인하는 중…';
   $('#exRes').value = localStorage.getItem('exRes') || '1'; if (!$('#exRes').value) $('#exRes').value = '1';   // 지난번 내보낸 해상도
   $('#exLoud').checked = localStorage.getItem('exLoud') !== '0';
   $('#exRenameProj').checked = localStorage.getItem('exRenameProj') !== '0';   // 기본 켬 (2026-12-20 사용자)
@@ -6879,7 +6890,7 @@ $('#btnExport').onclick = () => {
     b.disabled = false; b.textContent = '스크린카피 켜기'; showPhone(d);
     if (d) { $('#exPhone').checked = true; toast(`${d.model} 연결됐어요`); } else toast('아직 폰이 안 잡혀요 — 폰에서 USB 디버깅 허용 창이 떴는지 봐 주세요', 4000);
   };
-  hwEncoder().then(e => { $('#exEncInfo').textContent = e ? `이 PC: ${({ h264_nvenc: 'NVIDIA', h264_qsv: '인텔', h264_amf: 'AMD', h264_videotoolbox: '맥(VideoToolbox)' })[e]} 그래픽카드 인코더 사용 가능` : '그래픽카드 인코더 없음 — CPU로 만들어요'; });
+fillFastInfo();
 };
 // 내보내기 배속: 1~3배. 목록·직접 입력·원하는 길이(초) 셋 중 무엇을 바꿔도 나머지가 따라옴
 let exMissing = 0;
@@ -6964,14 +6975,15 @@ $('#exGo').onclick = async () => {
   const exT0 = performance.now();
   const setP = (r, msg) => { $('#exBar').style.width = (r * 100).toFixed(1) + '%'; $('#exMsg').textContent = msg; };
   try {
-    localStorage.setItem('exEnc', $('#exEnc').value);
+    if (!$('#exFast').disabled) localStorage.setItem('exFast', $('#exFast').checked ? '1' : '0');
+    const exOpt = { encoder: localStorage.getItem('exEnc') || 'auto', fast: $('#exFast').checked }; if (exOpt.fast) exOpt.encoder = 'auto';
     localStorage.setItem('exRes', $('#exRes').value);
     localStorage.setItem('exLoud', $('#exLoud').checked ? '1' : '0');
     localStorage.setItem('exFps', $('#exFps').value);
     const toPhone = $('#exPhone').checked && !$('#exPhone').disabled; if (!$('#exPhone').disabled) localStorage.setItem('exPhone', toPhone ? '1' : '0');
     const exSp = exSpeed(); localStorage.setItem('exSpeed', String(exSp));
     const exRate = $('#exFps').value === 'auto' ? await fillFpsAuto() : $('#exFps').value;
-    const res = await exportVideo(out, { scale: +$('#exRes').value, fps: exRate, crf: +$('#exQ').value, encoder: $('#exEnc').value, loudness: $('#exLoud').checked, speed: exSp }, setP);
+    const res = await exportVideo(out, Object.assign(exOpt, { scale: +$('#exRes').value, fps: exRate, crf: +$('#exQ').value, loudness: $('#exLoud').checked, speed: exSp }), setP);
     if (res === 'cancel') { setP(0, '취소했어요'); }
     else {
       setP(1, '완료! ' + out); recordExport(root.name, out);
@@ -6980,7 +6992,7 @@ $('#exGo').onclick = async () => {
         catch (e) { toast('휴대폰으로 못 보냈어요: ' + (e.message || e) + ' — 컴퓨터에는 저장됐어요', 6000); }
       }
       $('#exportModal').classList.add('hidden');
-      showExportDone(out, { took: (performance.now() - exT0) / 1000, w: Math.round(project.width * +$('#exRes').value), h: Math.round(project.height * +$('#exRes').value), fps: exRate, dur: R.projectDuration(root) / exSp });
+      showExportDone(out, { took: (performance.now() - exT0) / 1000, w: Math.round(project.width * +$('#exRes').value), h: Math.round(project.height * +$('#exRes').value), fps: exRate, dur: R.projectDuration(root) / exSp, used: exOpt.used, fellBack: exOpt.fellBack });
     }
   } catch (e) {
     console.error(e); setP(0, '실패: ' + (e.message || e));
@@ -7024,7 +7036,7 @@ function showExportDone(out, info) {
   $('#exdDir').textContent = path.dirname(out); $('#exdDir').title = path.dirname(out);
   let size = ''; try { const b = fs.statSync(out).size; size = b >= 1e9 ? (b / 1e9).toFixed(2) + 'GB' : (b / 1e6).toFixed(1) + 'MB'; } catch { }
   const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, '0')}`;
-  $('#exdMeta').innerHTML = [`길이 ${mmss(info.dur)}`, `${info.w}×${info.h}`, rateLabel(info.fps), size, `${mmss(info.took)} 걸림`].filter(Boolean).map(x => `<span>${x}</span>`).join('');
+  $('#exdMeta').innerHTML = [`길이 ${mmss(info.dur)}`, `${info.w}×${info.h}`, rateLabel(info.fps), size, `${mmss(info.took)} 걸림`, info.used === 'gpu' ? '그래픽카드로 뽑음' : info.fellBack ? '빠른 방식이 안 돼서 기존 방식으로 뽑음' : info.used ? '기존 방식으로 뽑음' : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
   v.src = fileUrl(out); v.currentTime = 0; v.play().catch(() => { });
   const close = () => { v.pause(); v.removeAttribute('src'); v.load(); $('#exDone').classList.add('hidden'); window.removeEventListener('keydown', key, true); };
   const key = (e) => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (e.key === 'Enter') ipcRenderer.send('show-item', out); close(); } };
@@ -7059,6 +7071,16 @@ function visibleRegion(c, m, W, H) {
   if (w < 16 || h < 16 || w * h > m.w * m.h * 0.85) return null;   // 거의 다 보이면 그대로
   return { x: x0, y: y0, w, h };
 }
+// 원본의 색 규칙과 투명 여부 (빠른 내보내기용)
+const srcInfoCache = new Map();
+async function srcInfo(file) {
+  if (!srcInfoCache.has(file)) {
+    const l = ((await run(['-hide_banner', '-i', file])).stderr.match(/Video:.*/) || [''])[0];
+    const matrix = /bt2020/.test(l) ? 'bt2020' : /smpte170m|bt470bg/.test(l) ? 'bt601' : /bt709/.test(l) ? 'bt709' : (await guessMatrix(file)) || 'bt709';
+    srcInfoCache.set(file, { matrix, alpha: /\b(yuva|rgba|bgra|argb|abgr|gbrap|ya8|ya16|pal8)/.test(l) });
+  }
+  return srcInfoCache.get(file);
+}
 let EXPORT_HWDEC = localStorage.getItem('exHwDec') === '1';   // 그래픽카드로 원본 읽기 — 실측(1080p H.264)에서 CPU보다 느려서 기본 끔
 const PREFETCH_SEC = 2;           // 다음 컷 디코더를 이만큼 미리 열어 둠 (컷마다 기다리던 시간을 없앰)
 // 조정(adj)을 쓴 프로젝트는 원본을 미리보기(브라우저)와 같은 색 규칙으로 읽고, 결과도 bt709 로 만들어 표시까지 적음 — 안 그러면 내보낸 색이 조금 달라짐.
@@ -7071,14 +7093,14 @@ async function guessMatrix(file) {
   return sz && +sz[2] < 720 ? 'bt601' : 'bt709';
 }
 class ClipDecoder {
-  constructor(clip, media, fpsOut, region, outScale = 1, matrix = '') {
+  constructor(clip, media, fpsOut, region, outScale = 1, matrix = '', nv12 = '') {   // nv12 = 원본 색 규칙(빠른 내보내기). 비어 있으면 전처럼 RGBA
     this.clip = clip; this.fps = fpsOut;
     // region = 화면에 실제로 보이는 원본 부분(원본 px). 있으면 그 부분만 잘라 받아 옮기는 양을 줄임
     this.region = region || null;
     let w = region ? region.w : media.w, h = region ? region.h : media.h; const k = Math.min(1, 1920 * Math.max(1, outScale) / Math.max(media.w, media.h));   // 4K로 내보낼 땐 원본을 3840까지 읽음
     this.w = Math.max(2, Math.round(w * k / 2) * 2); this.h = Math.max(2, Math.round(h * k / 2) * 2);
     this.srcW = media.w; this.srcH = media.h;
-    this.fsize = this.w * this.h * 4;
+    this.nv12 = nv12; this.fsize = nv12 ? this.w * this.h * 3 / 2 : this.w * this.h * 4;
     this.chunks = []; this.len = 0; this.idx = -1; this.ended = false; this.waiter = null;
     this.canvas = document.createElement('canvas'); this.canvas.width = this.w; this.canvas.height = this.h;
     this.cctx = this.canvas.getContext('2d');
@@ -7089,7 +7111,7 @@ class ClipDecoder {
     const pre = Math.min(clip.in, 0.5);                 // 첫 프레임 직전 장면까지 받으려고 조금 앞에서부터
     const srcLen = clip.dur * sp + 1 + pre;
     const args = ['-hide_banner', '-nostats', '-loglevel', 'info', ...(EXPORT_HWDEC ? ['-hwaccel', 'auto'] : []), '-ss', (clip.in - pre).toFixed(4), '-t', srcLen.toFixed(4), '-copyts', '-start_at_zero', '-i', resolveMediaPath(media), '-an', '-sn', '-dn',
-      '-vf', `${region ? `crop=${region.w}:${region.h}:${region.x}:${region.y},` : ''}scale=${this.w}:${this.h}:flags=bicubic${matrix ? ':in_color_matrix=' + matrix : ''},format=rgba,showinfo=checksum=0`, '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'];
+      '-vf', `${region ? `crop=${region.w}:${region.h}:${region.x}:${region.y},` : ''}scale=${this.w}:${this.h}:flags=bicubic${nv12 ? `:in_color_matrix=${nv12}:out_color_matrix=bt709:out_range=tv,format=nv12` : `${matrix ? ':in_color_matrix=' + matrix : ''},format=rgba`},showinfo=checksum=0`, '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'];
     this.p = spawn(FFMPEG, args, { windowsHide: true });
     this.pts = []; this.errBuf = ''; this.cur = null; this.next = null;
     // 한 프레임(fsize)씩 통째로 꺼냄 — 작은 조각을 매번 이어 붙이던 방식이 내보내기 시간의 40%를 먹었음
@@ -7135,7 +7157,10 @@ class ClipDecoder {
     if (!this.cur) return null;
     if (changed) {
       const b = this.cur.buf;
-      this.cctx.putImageData(new ImageData(new Uint8ClampedArray(b.buffer, b.byteOffset, b.length), this.w, this.h), 0, 0);
+      if (this.nv12) {
+        const vf = new VideoFrame(b, { format: 'NV12', codedWidth: this.w, codedHeight: this.h, timestamp: 0, colorSpace: { matrix: 'bt709', primaries: 'bt709', transfer: 'iec61966-2-1', fullRange: false } });
+        this.cctx.drawImage(vf, 0, 0); vf.close();
+      } else this.cctx.putImageData(new ImageData(new Uint8ClampedArray(b.buffer, b.byteOffset, b.length), this.w, this.h), 0, 0);
     }
     return { src: this.canvas, w: this.srcW, h: this.srcH, sub: this.region };
   }
@@ -7208,7 +7233,75 @@ async function mixAudio(items, total, tail, outLen, wav, tmpDir, runFn, { min = 
   return one(items, 0, total, wav, tail, ['-t', outLen.toFixed(4)]);
 }
 
+// ── 그래픽카드로 빠르게 뽑기: 그린 화면을 메모리로 꺼내지 않고 그래픽카드가 바로 H.264 로 만듦 (WebCodecs)
+const avcCodec = (W, H, F) => { const px = W * H * F; return 'avc1.6400' + (px <= 1920 * 1088 * 30.01 ? '28' : px <= 1920 * 1088 * 60.01 ? '2a' : px <= 3840 * 2176 * 30.01 ? '33' : '34'); };
+async function gpuConfig(W, H, F, crf) {
+  if (typeof VideoEncoder === 'undefined' || process.env.SSP_NO_GPU) return null;
+  const base = { codec: avcCodec(W, H, F), width: W, height: H, framerate: F, hardwareAcceleration: 'prefer-hardware', avc: { format: 'annexb' }, latencyMode: 'quality' };
+  const rate = Math.round(14e6 * Math.pow(W * H * F / (1920 * 1080 * 30), 0.8) * Math.pow(2, (18 - crf) / 6));   // 화질 값을 못 받는 그래픽카드는 용량으로 맞춤
+  for (const c of [{ ...base, bitrateMode: 'quantizer' }, { ...base, bitrateMode: 'variable', bitrate: rate }]) { try { if ((await VideoEncoder.isConfigSupported(c)).supported) return { cfg: c, q: c.bitrateMode === 'quantizer' ? crf + 2 : 0 }; } catch { } }
+  return null;
+}
+class GpuEncoder {
+  constructor(g, F, write) {
+    this.g = g; this.F = F; this.n = 0; this.out = 0; this.err = null; this.lastTs = -1;
+    this.enc = new VideoEncoder({
+      output: (ch) => {
+        if (ch.timestamp <= this.lastTs) this.err = this.err || new Error('장 차례가 뒤바뀜');   // 앞뒤로 섞어 내보내는 압축기(B프레임)는 시각이 없는 흐름으로 못 넘김
+        this.lastTs = ch.timestamp; this.out++; const b = Buffer.allocUnsafe(ch.byteLength); ch.copyTo(b); write(b);
+      },
+      error: (e) => { this.err = this.err || e; this.wake && this.wake(); }
+    });
+    this.enc.configure(g.cfg);
+  }
+  async add(cv) {
+    if (this.err) throw this.err;
+    const vf = new VideoFrame(cv, { timestamp: Math.round(this.n * 1e6 / this.F), duration: Math.round(1e6 / this.F), alpha: 'discard' });
+    try { this.enc.encode(vf, { keyFrame: this.n % Math.round(this.F * 5) === 0, ...(this.g.q ? { avc: { quantizer: this.g.q } } : {}) }); } finally { vf.close(); }
+    this.n++;
+    while (this.enc.encodeQueueSize > 6 && !this.err) await new Promise(r => { this.wake = r; this.enc.addEventListener('dequeue', r, { once: true }); setTimeout(r, 200); });
+    if (this.err) throw this.err;
+  }
+  async end() { if (this.err) throw this.err; await this.enc.flush(); if (this.err) throw this.err; if (this.out !== this.n) throw new Error(`장수가 다름 ${this.out}/${this.n}`); }
+  close() { try { if (this.enc.state !== 'closed') this.enc.close(); } catch { } }
+}
+// 이 컴퓨터에서 정말 제대로 나오는지: 알고 있는 색 그림을 짧게 뽑아 도로 풀어 보고, 장수 · 차례 · 색이 맞을 때만 씀 (크기마다 한 번)
+const gpuOkCache = new Map();
+async function gpuReady(W, H, F, crf = 18) {
+  const g = await gpuConfig(W, H, F, crf); if (!g) return null;
+  const key = [W, H, Math.round(F), g.cfg.bitrateMode].join();
+  if (!gpuOkCache.has(key)) gpuOkCache.set(key, (async () => {
+    const N = 24, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d'), parts = [];
+    const col = (i) => [40 + (i * 37) % 180, 40 + (i * 71) % 180, 40 + (i * 113) % 180], e = new GpuEncoder(g, F, b => parts.push(b));
+    const tmp = path.join(os.tmpdir(), `ssp-gpu-${process.pid}-${W}x${H}.h264`);
+    try {
+      const go = (async () => { for (let i = 0; i < N; i++) { x.fillStyle = `rgb(${col(i)})`; x.fillRect(0, 0, W, H); await e.add(cv); } await e.end(); })();
+      await Promise.race([go, new Promise((_, no) => setTimeout(() => no(new Error('응답이 없음')), 15000))]);
+      fs.writeFileSync(tmp, Buffer.concat(parts));
+      const px = await new Promise((res, no) => { const o = []; const p = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-i', tmp, '-vf', 'scale=16:16:flags=area:in_color_matrix=bt709:in_range=tv,format=rgb24', '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'], { windowsHide: true }); p.stdout.on('data', d => o.push(d)); p.on('error', no); p.on('close', () => res(Buffer.concat(o))); });
+      if (px.length !== N * 768) throw new Error('장수가 다름');
+      for (let i = 0; i < N; i++) if (col(i).some((v, k) => Math.abs(px[i * 768 + 408 + k] - v) > 8)) throw new Error('색이나 차례가 다름');
+      return true;
+    } catch (err) { console.log('[export] 그래픽카드 빠른 방식 못 씀: ' + (err.message || err)); return false; }
+    finally { e.close(); try { fs.unlinkSync(tmp); } catch { } }
+  })());
+  return await gpuOkCache.get(key) ? g : null;
+}
+// 내보내기: 켜져 있고 되면 빠른 방식, 아니면(또는 뽑다가 문제가 생기면) 기존 방식. opt.used 에 실제로 쓴 방식을 적음
 async function exportVideo(out, opt, setP) {
+  const W = Math.round(project.width * opt.scale / 2) * 2, H = Math.round(project.height * opt.scale / 2) * 2, F = rateNum(String(opt.fps || 30));
+  opt.used = 'classic'; opt.fellBack = '';
+  if (opt.fast !== false && opt.encoder !== 'cpu') {
+    setP(0.005, '그래픽카드 확인하는 중…');
+    let g = null; try { g = await gpuReady(W, H, F, opt.crf); } catch { }
+    if (g) {
+      try { const r = await exportOnce(out, { ...opt, gpu: g }, setP); if (r === 'ok') opt.used = 'gpu'; return r; }
+      catch (e) { opt.fellBack = String(e.message || e); console.log('[export] 빠른 방식 실패 → 기존 방식으로 다시: ' + opt.fellBack); setP(0.005, '빠른 방식이 안 돼서 기존 방식으로 다시 뽑아요…'); }
+    }
+  }
+  return exportOnce(out, opt, setP);
+}
+async function exportOnce(out, opt, setP) {
   exitAllCompounds();
   const W = Math.round(project.width * opt.scale / 2) * 2, H = Math.round(project.height * opt.scale / 2) * 2;
   const RATE = String(opt.fps || 30), F = rateNum(RATE);   // RATE = ffmpeg에 줄 정확한 값(예: 24000/1001), F = 계산용 숫자
@@ -7268,7 +7361,9 @@ async function exportVideo(out, opt, setP) {
 
   // 2) 화면 그리기 → ffmpeg 로 바로 인코딩
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  const gpu = opt.gpu || null;
+  const ctx = cv.getContext('2d', { willReadFrequently: !gpu });
+  let ctxLost = false; if (gpu) cv.addEventListener('contextlost', () => { ctxLost = true; });
   const trueColor = usesAdj(project.clips), matrix = {};
   if (trueColor) for (const c of R.leafClips(project)) { const m = c.type === 'video' && mediaById(c.mediaId); if (m && matrix[m.id] == null && fs.existsSync(resolveMediaPath(m))) matrix[m.id] = await guessMatrix(resolveMediaPath(m)); }
   const useHw = opt.encoder === 'auto' ? (await hwEncoder()) : (opt.encoder === 'cpu' ? null : opt.encoder);
@@ -7278,7 +7373,9 @@ async function exportVideo(out, opt, setP) {
     : useHw === 'h264_videotoolbox' ? ['-c:v', 'h264_videotoolbox', '-q:v', String(Math.max(1, Math.min(100, Math.round(100 - opt.crf * 1.6)))), '-allow_sw', '0']   // 맥 하드웨어 인코더 (crf 18 → q 71)
     : ['-c:v', 'libx264', '-preset', 'medium', '-crf', String(opt.crf)];
   if (process.env.SHORTS_TEST) console.log('ENCODER ' + (useHw || 'libx264'));
-  const enc = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', RATE, '-i', 'pipe:0', '-i', audioFile,
+  const enc = gpu ? spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'h264', '-r', RATE, '-i', 'pipe:0', '-i', audioFile, '-map', '0:v', '-map', '1:a', '-c:v', 'copy',
+    '-bsf:v', 'h264_metadata=video_full_range_flag=0:colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1', '-c:a', 'aac', '-b:a', '384k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', out], { windowsHide: true })
+    : spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', RATE, '-i', 'pipe:0', '-i', audioFile,
     ...(trueColor ? ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709'] : []), ...vcodec, '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-r', RATE,
     '-c:a', 'aac', '-b:a', '384k', '-ar', '48000', '-ac', '2', '-shortest', '-movflags', '+faststart', out], { windowsHide: true });
   procs.add(enc);
@@ -7286,7 +7383,9 @@ async function exportVideo(out, opt, setP) {
   let encClosed = false;
   const encDone = new Promise(res => enc.on('close', (c) => { encClosed = true; res(c); }));
   enc.stdin.on('error', () => { });
-  const decoders = new Map();
+  const decoders = new Map(), nvOf = {};
+  if (gpu) for (const c of R.leafClips(project)) { const m = c.type === 'video' && mediaById(c.mediaId); if (m && nvOf[m.id] == null && fs.existsSync(resolveMediaPath(m))) { const i = await srcInfo(resolveMediaPath(m)); nvOf[m.id] = i.alpha ? '' : i.matrix; } }   // 배경이 투명한 원본만 RGBA로
+  const ge = gpu ? new GpuEncoder(gpu, F, b => enc.stdin.write(b)) : null;
   const t0 = performance.now();
   try {
     const prof = opt.profile || {}; Object.assign(prof, { decode: 0, render: 0, read: 0, write: 0, frames: 0 });
@@ -7303,12 +7402,12 @@ async function exportVideo(out, opt, setP) {
         if (t >= c.start - (c._pre || 0) - 1e-3 && t < clipEnd(c) + (c._post || 0) - 1e-3) {   // 겹치는 전환 동안은 앞 컷의 마지막·뒤 컷의 첫 장면을 잡아 둠
           let d = decoders.get(c.id);
           const m = mediaById(c.mediaId);
-          if (!d && m && m.w && fs.existsSync(resolveMediaPath(m))) { d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height), opt.scale, matrix[m.id]); decoders.set(c.id, d); procs.add(d.p); }
+          if (!d && m && m.w && fs.existsSync(resolveMediaPath(m))) { d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height), opt.scale, matrix[m.id], nvOf[m.id]); decoders.set(c.id, d); procs.add(d.p); }
           if (d) sources.set(c.id, await Promise.race([d.frameAt(c._post && t >= clipEnd(c) - 1e-3 ? c.dur - frame() : t - c.start), cancelP.then(() => null)]));
         } else if (decoders.has(c.id) && t >= clipEnd(c) + (c._post || 0) - 1e-3) { decoders.get(c.id).kill(); decoders.delete(c.id); }
         else if (!decoders.has(c.id) && c.start > t && c.start - t < PREFETCH_SEC) {   // 곧 시작할 컷은 미리 열어 앞부분을 읽어 둠
           const m = mediaById(c.mediaId);
-          if (m && m.w && fs.existsSync(resolveMediaPath(m))) { const d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height), opt.scale, matrix[m.id]); decoders.set(c.id, d); procs.add(d.p); }
+          if (m && m.w && fs.existsSync(resolveMediaPath(m))) { const d = new ClipDecoder(c, m, F, visibleRegion(c, m, project.width, project.height), opt.scale, matrix[m.id], nvOf[m.id]); decoders.set(c.id, d); procs.add(d.p); }
         }
       }
       let q1 = pnow(); prof.decode += q1 - q0;
@@ -7318,18 +7417,31 @@ async function exportVideo(out, opt, setP) {
         const im = imageNow(resolveMediaPath(m)); return im ? { src: im, w: im.naturalWidth, h: im.naturalHeight } : null;
       }, { scale: opt.scale });
       let q2 = pnow(); prof.render += q2 - q1;
+      if (ge) {
+        if (ctxLost) throw new Error('그래픽카드가 화면을 놓침');
+        if (+process.env.SSP_GPU_FAIL_AT === n && n) throw new Error('시험으로 일부러 멈춤');
+        await ge.add(cv);
+        if (enc.stdin.writableLength > 64e6) await Promise.race([new Promise(r => enc.stdin.once('drain', r)), encDone, cancelP]);
+        prof.write += pnow() - q2; prof.frames++;
+      } else {
       const data = ctx.getImageData(0, 0, W, H).data;
       let q3 = pnow(); prof.read += q3 - q2;
       if (cancelled) break;
       if (!enc.stdin.write(Buffer.from(data.buffer, data.byteOffset, data.length))) await Promise.race([new Promise(r => enc.stdin.once('drain', r)), encDone, cancelP]);
       prof.write += pnow() - q3; prof.frames++;
+      }
       if (n % 5 === 0) {
         const el = (performance.now() - t0) / 1000, rate = (n + 1) / el, left = (nFrames - n) / rate;
         setP(0.03 + 0.95 * n / nFrames, `화면 만드는 중 ${n + 1}/${nFrames} · 남은 시간 약 ${Math.ceil(left)}초`);
         await new Promise(r => setTimeout(r, 0));
       }
     }
+    if (ge && !cancelled && !encClosed) await ge.end();
+  } catch (e) {
+    if (ge) { try { enc.kill(); } catch { } await encDone; }
+    throw e;
   } finally {
+    if (ge) ge.close();
     for (const d of decoders.values()) d.kill();
     enc.stdin.end();
   }
@@ -7574,7 +7686,7 @@ function addEffectClip(fx, at, trackId) {
 }
 // 개인 효과 파일: userData/my-effects.js (저장소 밖 — 효과는 이 컴퓨터에만). module.exports = (R) => { R.registerEffect(key, spec) }
 function loadMyEffects() {
-  const f = path.join(PATHS.userData, 'my-effects.js');
+  const f = path.join(PATHS.mine || PATHS.userData, 'my-effects.js');
   if (!fs.existsSync(f)) return;
   // 이 파일에서 넣은 효과는 「내 전용」 표시 (2026-12-20 사용자) — 저장 값엔 안 들어감
   const R2 = Object.assign(Object.create(R), { registerEffect: (key, spec) => R.registerEffect(key, Object.assign(spec, { mine: true })) });

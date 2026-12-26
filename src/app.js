@@ -7167,6 +7167,47 @@ function atempoChain(s) {
   return out;
 }
 
+// 소리 합치기. items = [{ p 파일, f 필터들, start, dur }]. 효과음이 많으면(긴 영상 800개쯤) 소리마다 전체 길이 줄을 만들어 코어 하나로 섞느라 몇 분씩 걸려서,
+// 짧은 소리를 시간 순서로 묶어 묶음마다 「그 구간 길이만큼만」 코어 여러 개로 같이 섞고(32비트 실수라 음질 그대로) 마지막에 한 번 합침 (2026-12-23)
+async function mixAudio(items, total, tail, outLen, wav, tmpDir, runFn, { min = 60, jobs = 4 } = {}) {
+  const one = async (list, t0, len, file, after, codec) => {
+    const idx = new Map(), inputs = [], n = list.length + 1;
+    const parts = list.map((x, k) => {
+      if (!idx.has(x.p)) { idx.set(x.p, inputs.length); inputs.push(x.p); }
+      const ms = Math.round(x.start * 1000) - t0;   // 48000Hz 라 1ms = 48표본. ms 로 적으면 ffmpeg 가 소수에서 한 표본씩 깎기도 해서 표본 수(S)로
+      return `[${idx.get(x.p)}:a]${[...x.f, 'aformat=sample_rates=48000:channel_layouts=stereo', ...(ms > 0 ? [`adelay=${ms * 48}S|${ms * 48}S`] : [])].join(',')}[a${k}]`;
+    });
+    // 0초부터 전체 길이의 무음을 늘 첫 소리로 — 원본 중간(in>0)에서 자른 소리를 뒤로 밀면 adelay 가 앞 무음에 시각을 안 붙이고(NOPTS),
+    // 그 줄이 amix 첫 입력이면 출력 시각이 통째로 어긋나 소리가 당겨지고 끝이 잘림(친구 제보·재현 2026-12-17)
+    parts.unshift(`anullsrc=r=48000:cl=stereo,atrim=end=${len.toFixed(4)}[asil]`);
+    const script = parts.join(';\n') + `;\n[asil]${list.map((_, k) => `[a${k}]`).join('')}amix=inputs=${n}:normalize=0:dropout_transition=0,apad,atrim=end=${len.toFixed(4)}${after}[aout]`;
+    const sf = file + '.filter.txt'; fs.writeFileSync(sf, script);
+    if (process.env.SHORTS_TEST) console.log('AUDIO_SCRIPT ' + script.replace(/\n/g, ' '));
+    // ffmpeg 7.1+ 은 -/filter_complex(파일에서 읽기), 옛 판은 -filter_complex_script. 9.0 에서 옛 옵션이 없어져 내보내기 실패(2026-12-16)
+    const args = ['-hide_banner', '-loglevel', 'error', '-y', ...inputs.flatMap(p => ['-i', p]), '-/filter_complex', sf, '-map', '[aout]', ...codec, '-ar', '48000', '-ac', '2', file];
+    let ra = await runFn(args);
+    if (ra.code !== 0 && /Unrecognized option|Option not found/i.test(ra.stderr)) { args[args.indexOf('-/filter_complex')] = '-filter_complex_script'; ra = await runFn(args); }   // 옛 ffmpeg
+    return ra;
+  };
+  const short = items.filter(x => x.dur <= 30).sort((a, b) => a.start - b.start);
+  if (short.length > min) {
+    const size = 40, groups = [], made = [];
+    for (let i = 0; i < short.length; i += size) groups.push(short.slice(i, i + size));
+    let next = 0, bad = null;
+    await Promise.all(Array.from({ length: Math.min(jobs, groups.length) }, async () => {
+      while (next < groups.length && !bad) {
+        const k = next++, g = groups[k], t0 = Math.max(0, Math.round(g[0].start * 1000)), end = Math.min(total, Math.max(...g.map(x => x.start + x.dur)) + 0.05);
+        const file = path.join(tmpDir, `part${k}.wav`), len = Math.max(0.05, end - t0 / 1000), ra = await one(g, t0, len, file, '', ['-c:a', 'pcm_f32le']);
+        if (ra.code !== 0) { bad = bad || ra; return; }
+        made[k] = { p: file, f: [], start: t0 / 1000, dur: len };
+      }
+    }));
+    if (bad) return bad;
+    items = [...items.filter(x => x.dur > 30), ...made];
+  }
+  return one(items, 0, total, wav, tail, ['-t', outLen.toFixed(4)]);
+}
+
 async function exportVideo(out, opt, setP) {
   exitAllCompounds();
   const W = Math.round(project.width * opt.scale / 2) * 2, H = Math.round(project.height * opt.scale / 2) * 2;
@@ -7186,52 +7227,29 @@ async function exportVideo(out, opt, setP) {
   setP(0.01, '소리 합치는 중…');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shorts-'));
   const wav = path.join(tmpDir, 'mix.wav');
-  const inputs = [], parts = [], labels = [];
-  const inputIdx = new Map();
+  const items = [];
   for (const c of R.leafClips(project)) {
     const tr = trackById(c.track) || {};
     if (c.muted || c.noAudio || tr.muted || c._muted) continue;
     if (c.type !== 'audio' && c.type !== 'video') continue;
     const m = mediaById(c.mediaId); if (!m || !m.hasAudio) continue;
     const p = resolveMediaPath(m); if (!fs.existsSync(p)) continue;
-    if (!inputIdx.has(p)) { inputIdx.set(p, inputs.length); inputs.push(p); }
-    const i = inputIdx.get(p), sp = c.speed || 1, srcLen = c.dur * sp;
+    const sp = c.speed || 1, srcLen = c.dur * sp;
     const f = [`atrim=start=${c.in.toFixed(4)}:end=${(c.in + srcLen).toFixed(4)}`, 'asetpts=PTS-STARTPTS', ...atempoChain(sp), volumeFilter(c)];
     if ((tr.volume ?? 1) !== 1) f.push(`volume=${(+tr.volume).toFixed(3)}`);   // 줄 볼륨
     if (c.fadeIn) f.push(`afade=t=in:st=0:d=${c.fadeIn}`);
     if (c.fadeOut) f.push(`afade=t=out:st=${Math.max(0, c.dur - c.fadeOut).toFixed(3)}:d=${c.fadeOut}`);
-    f.push('aformat=sample_rates=48000:channel_layouts=stereo');
-    const ms = Math.round(c.start * 1000);
-    if (ms > 0) f.push(`adelay=${ms}|${ms}`);
-    const lb = `a${labels.length}`;
-    parts.push(`[${i}:a]${f.join(',')}[${lb}]`); labels.push(`[${lb}]`);
+    items.push({ p, f, start: c.start, dur: c.dur });
   }
-  let args;
-  if (labels.length) {
-    // 0초부터 전체 길이의 무음을 늘 첫 소리로 — 원본 중간(in>0)에서 자른 소리를 뒤로 밀면 adelay 가 앞 무음에 시각을 안 붙이고(NOPTS),
-    // 그 줄이 amix 첫 입력이면 출력 시각이 통째로 어긋나 소리가 당겨지고 끝이 잘림(친구 제보·재현 2026-12-17)
-    parts.unshift(`anullsrc=r=48000:cl=stereo,atrim=end=${total.toFixed(4)}[asil]`); labels.unshift('[asil]');
-    const script = parts.join(';\n') + `;\n${labels.join('')}amix=inputs=${labels.length}:normalize=0:dropout_transition=0,apad,atrim=end=${total.toFixed(4)}${atempoChain(SP).map(x => ',' + x).join('')}[aout]`;
-    const sf = path.join(tmpDir, 'filter.txt'); fs.writeFileSync(sf, script);
-    args = ['-hide_banner', '-loglevel', 'error', '-y'];
-    for (const p of inputs) args.push('-i', p);
-    // ffmpeg 7.1+ 은 -/filter_complex(파일에서 읽기), 옛 판은 -filter_complex_script. 9.0 에서 옛 옵션이 없어져 내보내기 실패(2026-12-16)
-    args.push('-/filter_complex', sf, '-map', '[aout]', '-t', outTotal.toFixed(4), '-ar', '48000', '-ac', '2', wav);
-    if (process.env.SHORTS_TEST) console.log('AUDIO_SCRIPT ' + script.replace(/\n/g, ' '));
-  } else {
-    args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo`, '-t', outTotal.toFixed(4), wav];
-  }
-  let ra = await run(args, { onProc: p => procs.add(p) });
-  if (ra.code !== 0 && !cancelled && args.includes('-/filter_complex') && /Unrecognized option|Option not found/i.test(ra.stderr)) {
-    args[args.indexOf('-/filter_complex')] = '-filter_complex_script';   // 옛 ffmpeg
-    ra = await run(args, { onProc: p => procs.add(p) });
-  }
+  const onProc = { onProc: p => procs.add(p) };
+  const ra = items.length ? await mixAudio(items, total, atempoChain(SP).map(x => ',' + x).join(''), outTotal, wav, tmpDir, a => cancelled ? { code: 1, stderr: '' } : run(a, onProc), { jobs: Math.max(2, Math.min(6, (os.cpus().length || 4) >> 1)) })
+    : await run(['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo`, '-t', outTotal.toFixed(4), wav], onProc);
   const rmTmp = () => { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { } };
   if (cancelled) { rmTmp(); return 'cancel'; }
   if (ra.code !== 0) { rmTmp(); throw new Error('소리 합치기 실패: ' + ra.stderr.slice(-300)); }
   // 1-2) 유튜브 음량 기준에 맞추기: 통합 음량 −14 LUFS · 최고 −1 dBTP (두 번: 재고 → 맞추기)
   let audioFile = wav;
-  if (opt.loudness !== false && labels.length) {
+  if (opt.loudness !== false && items.length) {
     setP(0.02, '소리 크기를 유튜브 기준(−14 LUFS)에 맞추는 중…');
     const target = 'I=-14:TP=-1:LRA=11';
     const m1 = await run(['-hide_banner', '-nostats', '-i', wav, '-af', `loudnorm=${target}:print_format=json`, '-f', 'null', '-'], { onProc: p => procs.add(p) });

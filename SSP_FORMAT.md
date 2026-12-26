@@ -84,6 +84,18 @@
     points?: 5, inner?: 0.4 } }             // star: 꼭짓점 수(3~20) · 안쪽 꼭짓점 거리(작을수록 뾰족)
 ```
 
+### image — 애니메이션(움직이는 손그림)
+도형과 같은데 `shape.kind` 가 `'sticker'` 다. 그림은 `assets/stickers`, 움직임은 `src/stickers.js`. 강냉컷 전용(CapCut 내보내기에서는 빠짐).
+```js
+{ type: 'image', name: '느낌표',
+  shape: { kind: 'sticker',
+    key: 'exclaim'|'question'|'find'|'find2'|'anger'|'fart'|'bulb'|'drop'|'sparkle'|'check'|'note'|'arrowS'|'arrowM'|'arrowL'|'arrowLW',
+    w, h,                 // 크기(화면 가로 비율). stickers.js 의 stickerShape(key) 값을 그대로 씀
+    color?: '#ff98ea', color2?: '#ffffff',   // 안 적으면 원래 색. color2 는 전구(전구 색)·체크(네모 색)만
+    speed?: 1,            // 움직임 빠르기 0.1~5
+    t0?: 0 } }            // 움직임을 몇 초째부터 보일지 (클립을 자르면 뒤 조각에 저절로 적힘)
+```
+
 ## text
 ```js
 { text: '첫 줄\n둘째 줄',          // 줄바꿈은 \n

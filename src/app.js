@@ -985,6 +985,48 @@ function loadTextPresetsExtra() {
   // 내 자막 프리셋: userData/my-text-presets.json (저장소 밖 개인 파일, 내 템플릿 my-templates.json 과 짝)
   try { const mine = JSON.parse(fs.readFileSync(path.join(PATHS.userData, 'my-text-presets.json'), 'utf8')); mine.forEach(t => { if (t && typeof t === 'object') { migrateBox(t); MINE.add(t); } }); TEXT_PRESETS_EXTRA = TEXT_PRESETS_EXTRA.concat(mine); } catch { }
 }
+// ── 자막 → 내 자막 프리셋 (자막 우클릭 메뉴, 2026-12-23 사용자) ──
+const myTextFile = () => path.join(PATHS.userData, 'my-text-presets.json');
+function readMyText() {   // 파일이 없으면 빈 목록. 있는데 못 읽으면 null — 덮어써서 있던 것을 잃지 않게
+  if (!fs.existsSync(myTextFile())) return [];
+  try { const a = JSON.parse(fs.readFileSync(myTextFile(), 'utf8')); return Array.isArray(a) ? a : null; } catch { return null; }
+}
+function writeMyText(fn) {
+  const a = readMyText(); if (!a) { toast('내 자막 프리셋 파일(my-text-presets.json)을 못 읽어서 그대로 뒀어요', 5000); return false; }
+  if (fn(a) === false) return false;
+  try { const f = myTextFile(), tmp = f + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(a, null, 1)); fs.renameSync(tmp, f); } catch (e) { reportError('my-text-presets.json', e); toast('프리셋을 저장하지 못했어요: ' + (e.message || e), 5000); return false; }
+  loadTextPresetsExtra(); renderTextPresets(); return true;
+}
+const sameMyText = (tp) => (x) => x && (tp.id ? x.id === tp.id : !x.id && x.name === tp.name && x.text === tp.text);
+// 글자 모양만 (자리·시간·줄은 빼고). 움직임(키프레임)이 있으면 길이도 같이 — 그래야 같은 모양으로 움직임
+function presetFromText(c, name) {
+  const p = {}, SKIP = new Set(['id', 'type', 'text', 'start', 'dur', 'in', 'speed', 'volume', 'muted', 'track', 'name', 'tpl', 'trans', 'mediaId', 'autoFit', 'linkId', 'ttsGroup']);
+  for (const [k, v] of Object.entries(c)) if (!SKIP.has(k) && k[0] !== '_' && v !== undefined) p[k] = clone(v);
+  for (const k of ['stroke', 'shadow']) if (p[k] == null) p[k] = null;   // 없는 것도 적어야 기본 테두리가 안 생김
+  const kf = p.kfs && Object.values(p.kfs).some(l => l && l.length); if (!kf) delete p.kfs;
+  return { id: 'mt' + uid(), name, text: c.text || '', ...(kf ? { dur: +c.dur.toFixed(3) } : {}), p };
+}
+async function saveTextPreset(c) {
+  const n = await prompt2('내 자막 프리셋 이름', escapeHtml(String(c.text || '').split('\n')[0].trim().slice(0, 20))); if (!n) return;
+  let tp = null;
+  const ok = writeMyText(a => {
+    tp = presetFromText(c, n); const i = a.findIndex(x => x && x.name === n);
+    if (i < 0) { a.push(tp); return; }
+    if (!confirm(`「${n}」 프리셋이 이미 있어요. 지금 자막으로 바꿀까요?`)) return false;
+    a[i] = tp.group || !a[i].group ? tp : { ...tp, group: a[i].group };
+  });
+  if (!ok) return;
+  showLeftTab('text'); const el = document.querySelector(`#textPresetList [data-mt="${tp.id}"]`); if (el) el.scrollIntoView({ block: 'center' });
+  toast(`「${n}」 내 자막 프리셋으로 저장했어요`);
+}
+async function renameTextPreset(tp) {
+  const n = await prompt2('프리셋 이름', escapeHtml(tp.name)); if (!n || n === tp.name) return;
+  if (writeMyText(a => { const x = a.find(sameMyText(tp)); if (!x) return false; x.name = n; })) toast(`「${n}」(으)로 바꿨어요`);
+}
+function deleteTextPreset(tp) {
+  if (!confirm(`「${tp.name}」 프리셋을 지울까요? 이미 넣은 자막은 그대로예요.`)) return;
+  if (writeMyText(a => { const i = a.findIndex(sameMyText(tp)); if (i < 0) return false; a.splice(i, 1); })) toast(`「${tp.name}」 프리셋을 지웠어요`);
+}
 function presetSample(tp, cv) {
   // 실제 자막 그리기(render.js)로 미리보기 — 글꼴·테두리·그림자·두 가지 색이 그대로 보임
   const W = 1080, H = 1920, k = cv.width / W, g = cv.getContext('2d');
@@ -1159,7 +1201,7 @@ function showDropPh(e) {
 function renderTextPresets() {
   const box = $('#textPresetList'); box.innerHTML = '';
   const groups = [['기본', TEXT_PRESETS]];
-  const extra = {}; for (const tp of TEXT_PRESETS_EXTRA) (extra[tp.group || '추가'] = extra[tp.group || '추가'] || []).push(tp);
+  const extra = {}; for (const tp of TEXT_PRESETS_EXTRA) { const g = tp.group || (MINE.has(tp) ? '내 자막' : '추가'); (extra[g] = extra[g] || []).push(tp); }
   for (const [g, list] of Object.entries(extra)) groups.push([g, list]);
   for (const [gname, list] of groups) {
     if (groups.length > 1) { const h = document.createElement('div'); h.className = 'tp-group'; h.textContent = gname; box.appendChild(h); }
@@ -1168,7 +1210,9 @@ function renderTextPresets() {
       b.title = tp.desc || '';
       const cv = document.createElement('canvas'); cv.width = 356; cv.height = 124; cv.className = 'sample-cv';
       const sb = document.createElement('div'); sb.className = 'sample-box'; sb.appendChild(cv); b.appendChild(sb);
-      if (MINE.has(tp)) { sb.insertAdjacentHTML('beforeend', mineBadge); b.title = (b.title ? b.title + ' — ' : '') + '내 전용(개인 파일 my-text-presets.json)'; }
+      if (MINE.has(tp)) { sb.insertAdjacentHTML('beforeend', mineBadge); b.title = (b.title ? b.title + ' — ' : '') + '내 전용(개인 파일 my-text-presets.json) · 오른쪽 클릭 = 이름 바꾸기·지우기';
+        if (tp.id) b.dataset.mt = tp.id;
+        b.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); popMenu([['이름 바꾸기', '', true, () => renameTextPreset(tp)], ['지우기…', '', true, () => deleteTextPreset(tp)]], e.clientX, e.clientY); }; }
       sb.insertAdjacentHTML('beforeend', `<span class="tp-font">${escapeHtml(tp.fontName || fontLabel((tp.p && tp.p.font) || TEXT_BASE.font))}</span>`);   // 글꼴명은 그림 구석에 작게 (이름에 붙이면 어수선함)
       b.insertAdjacentHTML('beforeend', `<div class="desc">${escapeHtml(tp.name)}</div>`);
       dragToTimeline(b, (t, tid) => addTextClip(tp, t, tid), { kind: 'text', type: 'text', label: tp.text || tp.name, span: (t) => [t, tp.dur || 2] });
@@ -4498,6 +4542,7 @@ function openClipMenu(x, y) {
     ['장면 분할', '', !!(one && one.type === 'video') && !sceneBusy, () => sceneSplit(one)],
     ['음량 맞추기 (−14 LUFS)', '', cs.some(c => c.type === 'audio' || (c.type === 'video' && !c.noAudio)), () => normalizeClips(cs)],
     ['자막 효과 넣기 (등장 + 「!」)', '', cs.some(c => c.type === 'text'), () => applyTextFx(cs)],
+    ['내 자막 프리셋으로 저장…', '', !!(one && one.type === 'text'), () => saveTextPreset(one)],
     ['효과음으로 음량 맞추기', '', cs.some(c => c.type === 'audio'), () => normalizeSfx(cs)],
     ['오디오 분리', '', cs.some(c => c.type === 'video' && !c.noAudio), () => detachAudio(false)],
     ['오디오 복구', '', canReattach(cs), reattachAudio],

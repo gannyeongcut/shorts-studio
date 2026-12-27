@@ -113,7 +113,7 @@ function ring(g, t) {
   g.restore();
 }
 // 점선 동그라미: 동그라미보다 조금 얇고, 끝이 겹치지 않고 딱 맞닿음. 위에서 왼쪽으로 한 조각씩 이어서 그려짐 (2026-12-28 사용자)
-const DASHES = 16, DASH = 0.36;   // 조각 수 · 한 칸에서 선이 차지하는 비율 (둥근 끝은 따로)
+const DASHES = 16, DASH = 0.4;   // 조각 수 · 한 칸에서 선이 차지하는 비율 (둥근 끝은 따로)
 function dashRing(g, t) {
   const n = (() => { const u = seg(t, 0, 0.7); return u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u); })() * DASHES; if (n <= 0) return;
   const d = t - 0.7, k = d > 0 ? Math.sin(Math.min(1, d / 0.24) * Math.PI) * 0.06 : 0;
@@ -123,7 +123,7 @@ function dashRing(g, t) {
     const len = DASH * c01((n - i) / DASH);
     for (let j = 0; j <= 10; j++) { const a = -Math.PI / 2 - (i + len * j / 10) / DASHES * TAU, r = 180 + 3 * Math.sin(a * 2 + 0.6); g[j ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
   }
-  g.strokeStyle = '#000'; g.lineWidth = 29; g.stroke(); g.strokeStyle = cols[0]; g.lineWidth = 22; g.stroke(); g.restore();
+  g.strokeStyle = '#000'; g.lineWidth = 23; g.stroke(); g.strokeStyle = cols[0]; g.lineWidth = 17; g.stroke(); g.restore();
 }
 const BIG = [[84, 92], [264, 206], [378, 440]];
 

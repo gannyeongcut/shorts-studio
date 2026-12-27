@@ -3059,6 +3059,28 @@ function startClipDrag(e, c, mode) {
   const stretchCmp = (mode === 'l' || mode === 'r') && c.type === 'compound' && !c.tpl;   // 복합 클립 끝 = 안쪽을 같은 비율로 늘리고 줄임
   const cmpInner0 = stretchCmp ? clone(c.clips) : null;
   const ids = moving.map(m => m.id);
+  // 여러 개를 고르고 끝을 끌면 나머지도 같은 만큼 늘리고 줄임 (2026-12-27 사용자). 같은 줄에서 다음 것과 딱 붙은 것은 그대로 — 틈이 생기거나 겹치지 않게
+  const mates = mode !== 'l' && mode !== 'r' ? [] : selClips().filter(x => {
+    if (x === c || isLocked(x)) return false;
+    const row = clipsOn(x.track), at = mode === 'l' ? x.start : clipEnd(x);
+    return !row.some(y => y !== x && selection.includes(y.id) && Math.abs((mode === 'l' ? clipEnd(y) : y.start) - at) < frame() / 2);
+  }).map(x => ({ x, o: { start: x.start, dur: x.dur, in: x.in, kfs: x.kfs ? clone(x.kfs) : null }, inner: x.type === 'compound' && !x.tpl ? clone(x.clips) : null }));
+  const mateFollow = () => {
+    const grow = c.dur - orig.get(c.id).dur, left = mode === 'l' && !(rip && ripTr.magnet);   // 자석 메인은 왼끝을 끌어도 오른쪽으로 길어짐 → 나머지도 오른쪽으로
+    for (const { x, o, inner } of mates) {
+      const s0 = ripList.some(([y]) => y === x) ? x.start : o.start, e0 = s0 + o.dur, row = clipsOn(x.track).filter(y => y !== x), media = x.type === 'video' || x.type === 'audio', sp = x.speed || 1;
+      let room;   // 더 늘어날 수 있는 길이: 옆 클립까지, 영상·소리는 원본이 남은 만큼
+      if (left) { const prev = row.filter(y => clipEnd(y) <= s0 + 1e-6).pop(); room = Math.min(s0 - (prev ? clipEnd(prev) : 0), media ? (o.in || 0) / sp : Infinity); }
+      else { const next = row.find(y => y.start >= e0 - 1e-6); room = Math.min(next ? next.start - e0 : Infinity, inner ? Infinity : maxDur(x) - o.dur); }
+      const g = clamp(grow, Math.min(0, frame() - o.dur), Math.max(0, room)), nd = o.dur + g, k = nd / o.dur;
+      if (Math.abs(g) > 1e-9 && x.autoFit) x.autoFit = false;
+      x.dur = nd; x.start = left ? s0 - g : s0;
+      if (inner) {   // 복합 클립 끝 = 안쪽을 같은 비율로
+        x.clips = scaleInner(inner, k); if (o.in != null) x.in = o.in * k;
+        if (o.kfs) x.kfs = Object.fromEntries(Object.entries(o.kfs).map(([a, l]) => [a, l.map(q => ({ ...q, t: Math.min(nd, q.t * k) }))]));
+      } else if (left) { if (o.in != null) x.in = o.in - g * sp; if (o.kfs) x.kfs = mapKfs(o.kfs, t => t + g); }
+    }
+  };
   // 메인 트랙 컷 양끝 자르기 = 밀어내기 자르기: 앞뒤에 컷이 붙어 있어도 늘리고 줄일 수 있고,
   // 바뀐 길이만큼 뒤쪽 컷을 밀거나 당김. 뒤쪽 자막·소리는 「뒤쪽도 같이 당기기」가 켜져 있으면 같이 (잠긴 줄 빼고)
   const ripTr = trackById(c.track) || {};
@@ -3080,7 +3102,7 @@ function startClipDrag(e, c, mode) {
   const peek = mode !== 'move' && (c.type === 'video' || c.type === 'image' || c.type === 'compound');
   const time0 = time;
   if (peek && player.playing) player.pause();
-  const pts = snapPoints(gapAfter > frame() / 2 ? ids : [...ids, ...ripList.map(([x]) => x.id)], c.type);   // 꽉 붙어 같이 밀리는 클립 자리에는 안 붙음 (빈자리가 있으면 뒤 컷 시작에 붙음)
+  const pts = snapPoints(gapAfter > frame() / 2 ? [...ids, ...mates.map(m => m.x.id)] : [...ids, ...mates.map(m => m.x.id), ...ripList.map(([x]) => x.id)], c.type);   // 꽉 붙어 같이 밀리는 클립 자리에는 안 붙음 (빈자리가 있으면 뒤 컷 시작에 붙음)
   const snapOn = $('#tSnap').checked;
   const rowRects = [...tlRows.children].map(r => r.getBoundingClientRect());
   const rowsTop0 = tlRows.getBoundingClientRect().top;
@@ -3225,6 +3247,7 @@ function startClipDrag(e, c, mode) {
       c.dur = clamp(ne, o.start + frame(), lim) - o.start;
       if (rip) applyRip(c.start + c.dur - oEnd0);   // 메인: 뒤 컷(과 자막·소리)을 바뀐 만큼 밀거나 당김
     }
+    if (mates.length) mateFollow();
     if (peek) time = (mode === 'l' || mode === 'sl') ? c.start : clipEnd(c);   // 끝에 대면 T()가 마지막 보이는 프레임을 줌
     renderTimelineFast(); requestDraw();
     if (mode === 'move' && moving.length === 1) {

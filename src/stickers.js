@@ -112,11 +112,11 @@ function ring(g, t) {
   if (n > M) { dots(M, n, 4, '#000'); dots(M - 24, n, 0, cols[0]); }   // 겹치는 끝부분은 앞에 그은 선 위로
   g.restore();
 }
-// 점선 동그라미: 동그라미보다 조금 얇고, 끝이 겹치지 않고 딱 맞닿음. 위에서 왼쪽으로 한 조각씩 이어서 그려짐 (2026-12-28 사용자)
+// 점선 동그라미: 동그라미보다 조금 얇고, 끝이 겹치지 않고 딱 맞닿음. 위에서 왼쪽으로 한 조각씩 이어서, 동그라미와 같은 0.6초에 그려짐 (2026-12-28 사용자)
 const DASHES = 16, DASH = 0.4;   // 조각 수 · 한 칸에서 선이 차지하는 비율 (둥근 끝은 따로)
 function dashRing(g, t) {
-  const n = (() => { const u = seg(t, 0, 0.7); return u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u); })() * DASHES; if (n <= 0) return;
-  const d = t - 0.7, k = d > 0 ? Math.sin(Math.min(1, d / 0.24) * Math.PI) * 0.06 : 0;
+  const n = (() => { const u = seg(t, 0, 0.6); return u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u); })() * (DASHES - 1 + DASH); if (n <= 0) return;
+  const d = t - 0.6, k = d > 0 ? Math.sin(Math.min(1, d / 0.24) * Math.PI) * 0.06 : 0;
   g.save(); g.translate(250, 250); g.scale(1 + k, 1 + k); g.lineCap = 'round'; g.lineJoin = 'round';
   g.beginPath();
   for (let i = 0; i < DASHES && i < n; i++) {

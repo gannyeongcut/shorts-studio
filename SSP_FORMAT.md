@@ -89,9 +89,9 @@
 ```js
 { type: 'image', name: '느낌표',
   shape: { kind: 'sticker',
-    key: 'exclaim'|'question'|'find'|'find2'|'anger'|'fart'|'bulb'|'drop'|'sparkle'|'check'|'note'|'arrowS'|'arrowM'|'arrowL'|'arrowLW',
+    key: 'exclaim'|'question'|'find'|'find2'|'anger'|'fart'|'bulb'|'drop'|'sparkle'|'check'|'circle'|'circleDot'|'puff'|'haha'|'moody'|'drain'|'charge'|'hearts'|'zap'|'sweat'|'skull'|'dots'|'loading'|'note'|'arrowS'|'arrowM'|'arrowL'|'arrowLW',
     w, h,                 // 크기(화면 가로 비율). stickers.js 의 stickerShape(key) 값을 그대로 씀
-    color?: '#ff98ea', color2?: '#ffffff',   // 안 적으면 원래 색. color2 는 전구(전구 색)·체크(네모 색)만
+    color?: '#ff98ea', color2?: '#ffffff',   // 안 적으면 원래 색. color2 는 전구(전구 색)·체크(네모 색)·심란(낙서 색)·배터리(충전 색)만
     speed?: 1,            // 움직임 빠르기 0.1~5
     t0?: 0 } }            // 움직임을 몇 초째부터 보일지 (클립을 자르면 뒤 조각에 저절로 적힘)
 ```

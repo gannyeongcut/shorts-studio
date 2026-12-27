@@ -568,7 +568,7 @@ async function rpc(method, p) {
       ctlExport = { state: 'running', out, progress: 0, msg: '', started: Date.now() };
       exporting = true;
       const job = ctlExport;
-      exportVideo(out, { scale: 1, fps: root.fps || 30, crf: 18, encoder: localStorage.getItem('exEnc') || 'auto', loudness: localStorage.getItem('exLoud') !== '0' }, (r, msg) => { job.progress = +r.toFixed(3); job.msg = msg; })
+      exportVideo(out, { scale: 1, fps: root.fps || 30, crf: 18, encoder: fastOn() ? 'auto' : localStorage.getItem('exEnc') || 'auto', fast: fastOn(), loudness: localStorage.getItem('exLoud') !== '0' }, (r, msg) => { job.progress = +r.toFixed(3); job.msg = msg; })
         .then(r => { job.state = r === 'cancel' ? 'cancelled' : 'done'; job.sec = +((Date.now() - job.started) / 1000).toFixed(1); if (job.state === 'done') toast('Claude가 내보냈어요: ' + path.basename(out), 5000); })
         .catch(e => { job.state = 'failed'; job.error = String(e.message || e); })
         .finally(() => { exporting = false; });

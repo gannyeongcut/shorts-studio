@@ -14,7 +14,7 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 //   ShortsStudio.exe "x.ssp"                 = 그 프로젝트 열기 (켜져 있으면 켜진 창에서)
 //   ShortsStudio.exe --open "x.ssp"          = 같음. 같은 .ssp 를 다시 넘기면 그 프로젝트를 새 내용으로 바꿔서 엶
 //   ShortsStudio.exe --new ["이름"]          = 새 프로젝트
-//   ShortsStudio.exe --export "x.ssp" "y.mp4" [--encoder auto|cpu] [--no-loudnorm] [--fps 30] [--res 1|0.6667] [--speed 1.25] [--crf 18]
+//   ShortsStudio.exe --export "x.ssp" "y.mp4" [--encoder auto|classic|cpu] [--no-loudnorm] [--fps 30] [--res 1|0.6667] [--speed 1.25] [--crf 18]
 //                                            = 창 없이 내보내기만 하고 끝 (결과: y.mp4.result.json, 끝 코드 0/1)
 function parseCli(argv) {
   const a = {}, rest = [];
@@ -184,6 +184,7 @@ ipcMain.handle('confirm', async (_e, opts) => {
 });
 ipcMain.handle('paths', (e) => ({
   userData: app.getPath('userData'),
+  mine: EXPORT_MODE ? (process.env.SHORTS_USERDATA || path.join(app.getPath('appData'), 'ShortsStudio')) : app.getPath('userData'),   // 개인 효과 · 직접 넣은 글꼴은 창 없이 내보낼 때도 진짜 설정 폴더에서 읽음 (읽기만)
   resources: app.isPackaged ? process.resourcesPath : path.join(__dirname, 'vendor'),
   videos: app.getPath('videos'),
   desktop: app.getPath('desktop'),

@@ -607,6 +607,7 @@ function drawTextOnce(ctx, clip, tf, W, H) {
     ctx.restore();
   };
   // 배경(clip.bg = { color, alpha, padX, padY, radius, ox, oy, mode, lineW, lineColor, tail, tailSize }) — 여백·오프셋은 글자 크기 배수, radius 0~1(1=알약)
+  // 메인의 상자 테두리 값도 읽음: bg.lineStyle 'solid'|'dashed'|'double' · lineAlpha — 둘 중 하나가 있고 말꼬리가 없으면 그쪽 방식(boxPath·drawLine)으로 그림
   // mode 'block' = 글자 전체를 한 상자, 'lines' = 줄마다 글자 폭에 맞춘 상자(겹친 곳은 한 번만 칠해 진해지지 않음). 그림자 안 받음
   // 빗살 빛(clip.rays = { color, alpha, w, h, angle, density, glow }) — 글자 뒤에 만화식 빗살 + 가운데 빛 번짐. w·h 는 글자 덩어리 폭·높이 배수. shape:'glyph' 면 글자 모양을 따라 뻗음(len)
   const ry = clip.rays;
@@ -655,7 +656,8 @@ function drawTextOnce(ctx, clip, tf, W, H) {
       ctx.quadraticCurveTo(left ? far : near, y + s * (left ? 0.75 : 0.5), tx, ty); ctx.quadraticCurveTo(left ? near : far, y + s * (left ? 0.5 : 0.75), L, y); ctx.closePath();
     } : null;
     // 배경 테두리(bg.lineW = 글자 크기 배수, 0 = 없음) — 상자 바깥으로 두름. 불투명도는 안쪽 색에만. 줄마다 모드에서 겹친 줄은 바깥 윤곽만
-    if (lw > 0) {
+    const styled = lw > 0 && !tail && (bg.lineStyle || bg.lineAlpha != null);
+    if (lw > 0 && !styled) {
       ctx.save();
       if (bgA < 1) for (const b of rects) { ctx.beginPath(); ctx.rect(-1e5, -1e5, 2e5, 2e5); box(b); ctx.clip('evenodd'); }
       if (bgA < 1 && tail) { ctx.beginPath(); ctx.rect(-1e5, -1e5, 2e5, 2e5); tail(); ctx.clip('evenodd'); }   // 안이 비치면 상자 바깥에만 그림
@@ -664,13 +666,27 @@ function drawTextOnce(ctx, clip, tf, W, H) {
       if (tail) { ctx.lineJoin = 'round'; ctx.beginPath(); tail(); ctx.stroke(); }
       ctx.restore();
     }
+    const linesMode = bg.mode === 'lines';
+    // d = 상자를 바깥으로 넓히는 길이. 둥근 정도는 테두리까지 넣은 바깥 상자 기준
+    const boxPath = (d) => { ctx.beginPath(); for (const b of rects) { const w = b.r - b.l + (padX + lw) * 2, h = b.b - b.t + (padY + lw) * 2, r = Math.min(w, h) / 2 * rad, i = lw - d; ctx.roundRect(b.l - padX - d + ox, b.t - padY - d + oy, w - i * 2, h - i * 2, Math.max(0, r - i)); } };
+    const drawLine = () => {
+      ctx.save();
+      ctx.globalAlpha *= bg.lineAlpha == null ? 1 : bg.lineAlpha;
+      ctx.strokeStyle = bg.lineColor || '#ffffff'; ctx.lineCap = 'butt'; ctx.lineJoin = 'miter'; ctx.miterLimit = 10;
+      if (linesMode) { boxPath(0); ctx.lineWidth = lw * 2; ctx.stroke(); }   // 줄마다 상자: 겹친 안쪽 선은 상자 색이 덮음
+      else if (bg.lineStyle === 'double') { ctx.lineWidth = lw / 3; boxPath(lw * 5 / 6); ctx.stroke(); boxPath(lw / 6); ctx.stroke(); }
+      else { if (bg.lineStyle === 'dashed') ctx.setLineDash([lw * 2, lw]); ctx.lineWidth = lw; boxPath(lw / 2); ctx.stroke(); }
+      ctx.restore();
+    };
+    ctx.save();
+    if (styled && linesMode) drawLine();
     ctx.save();
     ctx.globalAlpha *= bgA;
     ctx.fillStyle = bg.color || '#000000';
-    ctx.beginPath();
-    for (const b of rects) box(b);
-    if (tail) tail();
+    if (styled) boxPath(linesMode ? 0 : lw); else { ctx.beginPath(); for (const b of rects) box(b); if (tail) tail(); }
     ctx.fill();
+    ctx.restore();
+    if (styled && !linesMode) drawLine();
     ctx.restore();
   }
   const sh = clip.shadow;

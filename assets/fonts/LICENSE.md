@@ -5,7 +5,7 @@
 | 파일 | 저작권자 | 조건 | 근거 |
 |---|---|---|---|
 | GmarketSansTTFBold · GmarketSansTTFMedium | © 2019 eBay Korea Co., Ltd. | SIL OFL 1.1 | `OFL-GmarketSans.txt` (글꼴 파일 안의 문구) |
-| Pretendard-Bold · Pretendard-Medium | 길형진 (Kil Hyung-jin) | SIL OFL 1.1 | `OFL-Pretendard.txt` |
+| Pretendard-Bold · Pretendard-ExtraBold · Pretendard-Medium | 길형진 (Kil Hyung-jin) | SIL OFL 1.1 | `OFL-Pretendard.txt` |
 | NanumPen | © 2010 NHN Corporation (네이버) | SIL OFL 1.1 | `OFL-NanumPen.txt` |
 | JalnanGothicTTF | © GC COMPANY (여기어때컴퍼니) | 무료, 수정·재배포 허용 | 글꼴 파일 안의 문구: "can be freely modified and redistributed" |
 | HSBombaram2.1 | 토끼네활자공장 | 무료, 수정·재배포 허용, 유료 판매 금지 | https://www.sandollcloud.com/free-font/18100/HSBombaram2.1 |

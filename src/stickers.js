@@ -29,9 +29,11 @@ const PINK = '#ff98ea', WHITE = '#ffffff', YELLOW = '#ffec8a';
 const rgb = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
 const colorsOf = (sh) => !STICKERS[sh.key] ? [] : STICKERS[sh.key].colors.map(([, c], i) => String((i ? sh.color2 : sh.color) || c).toLowerCase());   // 지금 색 (안 바꿨으면 원래 색)
 const tints = new Map();
+let cols = [];   // 지금 그리는 그림의 색 (그림판 없이 코드로 그리는 동그라미용)
 let pic = null, rects = null;   // 지금 그리는 그림의 판과 조각 자리
 function usePic(sh) {
-  const S = STICKERS[sh.key], now = colorsOf(sh); pic = sheet; rects = meta;
+  const S = STICKERS[sh.key], now = colorsOf(sh); pic = sheet; rects = meta; cols = now;
+  if (S.vec) return;   // 코드로 그리는 것은 갈아 끼울 그림이 없음
   if (now.every((c, i) => c === S.colors[i][1])) return;
   const id = sh.key + now.join(); let T = tints.get(id);
   if (T) tints.delete(id);
@@ -95,6 +97,33 @@ function arrow(key, pts, width, dir) {
     const u = out3(seg(t, 0, 0.34)), q = t < 0.42 ? 0 : (1 - Math.cos((t - 0.42) / 0.5 * TAU)) / 2 * 15;
     ink(g, key, 0, pts, width, u, { px: tx, py: ty, dx: -dir[0] / n * q, dy: -dir[1] / n * q });
   };
+}
+// 동그라미: 그림 없이 코드로 그림. 위에서 시작해 왼쪽으로 한 바퀴, 끝은 시작한 곳을 살짝 지나치며 가늘어짐 (2026-12-28 사용자, 굵기 = 체크와 중간 화살표 사이)
+const RING = Array.from({ length: 601 }, (_, i) => {
+  const u = i / 600, a = (-72 - 392 * u) * Math.PI / 180, r = 168 + 26 * u * u + 4 * Math.sin(a * 2 + 0.6);   // 손으로 그린 듯 살짝 찌그러지고 끝으로 갈수록 바깥으로
+  return [250 + Math.cos(a) * r, 250 + Math.sin(a) * r, u < 0.86 ? 15 : lerp(15, 6, Math.pow((u - 0.86) / 0.14, 1.5))];   // [x, y, 반지름(색 부분)]
+});
+function ring(g, t) {
+  const n = Math.round(600 * (() => { const u = seg(t, 0, 0.6); return u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u); })()); if (n < 1) return;
+  const d = t - 0.6, k = d > 0 ? Math.sin(Math.min(1, d / 0.24) * Math.PI) * 0.06 : 0;   // 다 그려지면 살짝 커졌다 돌아옴
+  const dots = (a, b, more, col) => { g.fillStyle = col; g.beginPath(); for (let i = Math.max(0, a); i <= b; i++) { const [x, y, r] = RING[i]; g.moveTo(x + r + more, y); g.arc(x, y, r + more, 0, TAU); } g.fill(); };
+  g.save(); g.translate(250, 250); g.scale(1 + k, 1 + k); g.translate(-250, -250);
+  const M = 450, m = Math.min(n, M); dots(0, m, 4, '#000'); dots(0, m, 0, cols[0]);
+  if (n > M) { dots(M, n, 4, '#000'); dots(M - 24, n, 0, cols[0]); }   // 겹치는 끝부분은 앞에 그은 선 위로
+  g.restore();
+}
+// 점선 동그라미: 동그라미보다 조금 얇고, 끝이 겹치지 않고 딱 맞닿음. 위에서 왼쪽으로 한 조각씩 이어서 그려짐 (2026-12-28 사용자)
+const DASHES = 16, DASH = 0.36;   // 조각 수 · 한 칸에서 선이 차지하는 비율 (둥근 끝은 따로)
+function dashRing(g, t) {
+  const n = (() => { const u = seg(t, 0, 0.7); return u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u); })() * DASHES; if (n <= 0) return;
+  const d = t - 0.7, k = d > 0 ? Math.sin(Math.min(1, d / 0.24) * Math.PI) * 0.06 : 0;
+  g.save(); g.translate(250, 250); g.scale(1 + k, 1 + k); g.lineCap = 'round'; g.lineJoin = 'round';
+  g.beginPath();
+  for (let i = 0; i < DASHES && i < n; i++) {
+    const len = DASH * c01((n - i) / DASH);
+    for (let j = 0; j <= 10; j++) { const a = -Math.PI / 2 - (i + len * j / 10) / DASHES * TAU, r = 180 + 3 * Math.sin(a * 2 + 0.6); g[j ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
+  }
+  g.strokeStyle = '#000'; g.lineWidth = 29; g.stroke(); g.strokeStyle = cols[0]; g.lineWidth = 22; g.stroke(); g.restore();
 }
 const BIG = [[84, 92], [264, 206], [378, 440]];
 
@@ -165,6 +194,8 @@ const STICKERS = {
       const u = t < 0.36 ? 0 : t < 0.48 ? seg(t, 0.36, 0.12) * 0.32 : 0.32 + 0.68 * out3(seg(t, 0.48, 0.24));   // 짧게 내려갔다가 길게 위로
       ink(g, 'check', 0, [[178, 186], [226, 276], [366, 124]], 58, u, { px, py }); g.restore();
     } },
+  circle: { name: '동그라미', dur: 2, box: [56, 44, 456, 444], still: 1.5, vec: true, draw: ring },   // 동그랗게 쓱 그려짐
+  circleDot: { name: '점선 동그라미', dur: 2, box: [50, 50, 450, 450], still: 1.5, vec: true, draw: dashRing },
   note: { name: '음표', dur: 2, box: [74, 6, 496, 484], still: 0.75,           // 아래 음표부터 위로 올라오며 나타나고, 셋이 같은 박자로 신나게 (폭만 조금씩 다르고 살짝 물결)
     draw(g, t) {
       const BEAT = 0.5;   // 한 번 왔다 갔다(초) — 셋이 같음
@@ -180,7 +211,7 @@ const STICKERS = {
   arrowLW: { name: '큰 화살표 (하양)', dur: 1.5, box: [52, 43, 445, 459], still: 0.42, draw: arrow('arrowLW', curve(BIG.map(([x, y]) => [x + 4, y + 4])), 230, [0.45, 1]) },
 };
 // colors = [이름, 원래 색] (shape.color · color2 로 바꿈). parts = 색마다 다른 그림, mix = 한 그림에 두 색이 섞임
-for (const [k, c] of Object.entries({ exclaim: WHITE, question: WHITE, find: PINK, find2: PINK, anger: '#ac1212', fart: WHITE, drop: '#c3edff', sparkle: YELLOW, note: PINK, arrowS: PINK, arrowM: PINK, arrowL: PINK, arrowLW: WHITE })) STICKERS[k].colors = [['색상', c]];
+for (const [k, c] of Object.entries({ exclaim: WHITE, question: WHITE, find: PINK, find2: PINK, anger: '#ac1212', fart: WHITE, drop: '#c3edff', sparkle: YELLOW, note: PINK, arrowS: PINK, arrowM: PINK, arrowL: PINK, circle: PINK, circleDot: PINK, arrowLW: WHITE })) STICKERS[k].colors = [['색상', c]];
 Object.assign(STICKERS.bulb, { colors: [['불빛 색', YELLOW], ['전구 색', WHITE]], mix: true });
 Object.assign(STICKERS.check, { colors: [['체크 색', PINK], ['네모 색', WHITE]], parts: ['check', 'box'] });
 // 새 클립의 shape 값

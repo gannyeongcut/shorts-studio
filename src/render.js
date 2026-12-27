@@ -157,17 +157,18 @@ function hexToRgba(hex, a) {
 }
 
 // 줄바꿈: 직접 넣은 줄바꿈 + 최대 폭에서 자동 줄바꿈. 각 줄의 원본 글자 위치를 함께 돌려줌.
-function layoutLines(ctx, text, maxW) {
+function layoutLines(ctx, text, maxW, K) {
+  const mw = (t, s) => K ? K.width(t, s) : ctx.measureText(t).width;
   const out = [];
   let offset = 0;
   for (const para of text.split('\n')) {
-    if (ctx.measureText(para).width <= maxW || para.length <= 1) {
+    if (mw(para, offset) <= maxW || para.length <= 1) {
       out.push({ s: offset, text: para });
     } else {
       let lineStart = 0, lastSpace = -1, i = 0;
       while (i < para.length) {
         if (para[i] === ' ') lastSpace = i;
-        const w = ctx.measureText(para.slice(lineStart, i + 1)).width;
+        const w = mw(para.slice(lineStart, i + 1), offset + lineStart);
         if (w > maxW && i > lineStart) {
           const cut = lastSpace > lineStart ? lastSpace : i;
           out.push({ s: offset + lineStart, text: para.slice(lineStart, cut) });
@@ -183,6 +184,23 @@ function layoutLines(ctx, text, maxW) {
     offset += para.length + 1;
   }
   return out;
+}
+
+// 일부만 다른 글꼴(clip.fontSpans = [{ s, e, font }]) — 없으면 null (한 글꼴 = 예전 그대로)
+//   width·draw 의 s = 그 글이 전체 글에서 시작하는 자리. 글꼴이 달라도 글자 밑선(baseline)을 기본 글꼴에 맞춤
+const fontCss = (px, fam) => `${px}px "${fam}", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif`;
+function fontKit(ctx, clip, px, family) {
+  const fs = (clip.fontSpans || []).filter(x => x && x.font && x.e > x.s); if (!fs.length) return null;
+  const at = (i) => { let f = family; for (const x of fs) if (i >= x.s && i < x.e) f = x.font; return f; };
+  const use = (f) => { ctx.font = fontCss(px, f); };
+  const base = () => { use(family); const b = ctx.textBaseline; ctx.textBaseline = 'middle'; const v = ctx.measureText('가').alphabeticBaseline || 0; ctx.textBaseline = b; return v; };
+  const dys = new Map([[family, 0]]), b0 = base();
+  const dy = (f) => { if (!dys.has(f)) { use(f); const b = ctx.textBaseline; ctx.textBaseline = 'middle'; dys.set(f, (ctx.measureText('가').alphabeticBaseline || 0) - b0); ctx.textBaseline = b; } return dys.get(f); };
+  const runs = (t, s) => { const r = []; for (let i = 0; i < t.length; i++) { const f = at(s + i), l = r[r.length - 1]; if (l && l.f === f) l.t += t[i]; else r.push({ f, t: t[i] }); } return r; };
+  return {
+    width(t, s) { let w = 0; for (const r of runs(t, s)) { use(r.f); w += ctx.measureText(r.t).width; } use(family); return w; },
+    draw(m, t, x, s) { for (const r of runs(t, s)) { const d = dy(r.f); use(r.f); ctx[m](r.t, x, d); x += ctx.measureText(r.t).width; } use(family); }
+  };
 }
 
 // 글자 색 구간(spans)으로 한 줄을 색 덩어리로 나눔
@@ -497,20 +515,21 @@ function raysGlyphCanvas(clip, lines, px, ry) {
   const font = `${Q}px "${family}", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif`;
   const ang = ry.angle == null ? -15 : ry.angle, len = ry.len == null ? 1.1 : ry.len, density = ry.density == null ? 1 : ry.density, glow = ry.glow == null ? 0.45 : ry.glow, color = ry.color || '#ffffff';
   const ready = typeof document === 'undefined' || !document.fonts || document.fonts.check(font);   // 글꼴이 늦게 열리면 다시 만들게
-  const key = JSON.stringify([lines.map(l => l.text), font, ready, ang, len, density, glow, color, clip.letterSpacing || 0, clip.lineSpacing || 0, clip.align, !!clip.italic, clip.bold || 0]);
+  const key = JSON.stringify([lines.map(l => l.text), font, ready, ang, len, density, glow, color, clip.letterSpacing || 0, clip.lineSpacing || 0, clip.align, !!clip.italic, clip.bold || 0, clip.fontSpans && clip.fontSpans.length ? [lines.map(l => l.s), clip.fontSpans] : 0]);
   const hit = raysGlyphCache.get(key); if (hit) return hit;
   if (raysGlyphCache.size > 24) raysGlyphCache.clear();
   const mk = (w, h) => (typeof OffscreenCanvas !== 'undefined') ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
   const setFont = (g) => { g.font = font; g.letterSpacing = ((clip.letterSpacing || 0) * Q) + 'px'; g.textBaseline = 'middle'; g.lineJoin = 'round'; };
   const g0 = mk(1, 1).getContext('2d'); setFont(g0);
-  const ws = lines.map(l => g0.measureText(l.text).width), tw = Math.max(...ws, Q), lineH = Q * (1 + (clip.lineSpacing || 0)), pad = Math.ceil(Q * (len * 0.75 + 0.3));
+  const K0 = fontKit(g0, clip, Q, family), ws = lines.map(l => K0 ? K0.width(l.text, l.s) : g0.measureText(l.text).width), tw = Math.max(...ws, Q), lineH = Q * (1 + (clip.lineSpacing || 0)), pad = Math.ceil(Q * (len * 0.75 + 0.3));
   const w = Math.ceil(tw + pad * 2), h = Math.ceil(lineH * lines.length + pad * 2);
   let a = mk(w, h), b = mk(w, h), g = a.getContext('2d');
   setFont(g); g.fillStyle = g.strokeStyle = color; g.lineWidth = Q * 0.05;
+  const K = fontKit(g, clip, Q, family);
   lines.forEach((l, i) => {
     g.save(); g.translate(w / 2, pad + lineH * (i + 0.5)); if (clip.italic) g.transform(1, 0, -ITALIC_SKEW, 1, 0, 0);
     const x = clip.align === 'left' ? -tw / 2 : clip.align === 'right' ? tw / 2 - ws[i] : -ws[i] / 2;
-    g.fillText(l.text, x, 0); g.strokeText(l.text, x, 0); g.restore();
+    if (K) { K.draw('fillText', l.text, x, l.s); K.draw('strokeText', l.text, x, l.s); } else { g.fillText(l.text, x, 0); g.strokeText(l.text, x, 0); } g.restore();
   });
   const r = ang * Math.PI / 180, ux = -Math.sin(r), uy = Math.cos(r);
   const mix = (d, al, side) => {   // 두 장을 d 만큼 벌려 겹침 (side = 줄에 수직으로)
@@ -550,7 +569,10 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   ctx.lineJoin = 'round';
   ctx.miterLimit = 2;
   const maxW = (clip.maxWidth || 0.82) * W * tf.scale;
-  const lines = layoutLines(ctx, text, maxW);
+  const K = fontKit(ctx, clip, px, family);   // 일부만 다른 글꼴 (없으면 null)
+  const tw_ = (t, s) => K ? K.width(t, s) : ctx.measureText(t).width;
+  const put_ = (m, t, x, s) => K ? K.draw(m, t, x, s) : ctx[m](t, x, 0);
+  const lines = layoutLines(ctx, text, maxW, K);
   const lineH = px * (1 + (clip.lineSpacing || 0));
   const blockH = lineH * lines.length;
   const strokeW = clip.stroke && clip.stroke.w > 0 ? clip.stroke.w * px * STROKE_K : 0;
@@ -562,7 +584,7 @@ function drawTextOnce(ctx, clip, tf, W, H) {
     const an = clip._an, chars = text.split('');
     const st = an.spec.state(an.k, { n: chars.length, chars, dir: an.dir }) || {};
     const curOn = st.cursor && an.cursor && (!an.idle || !an.blink || Math.floor(an.lt * 2.5) % 2 === 0);
-    A = { reveal: st.reveal == null ? null : st.reveal, fx: st.fx || null, cursor: curOn ? an.cursor : null, pw: lines.map(l => { const a = [0]; for (let i = 1; i <= l.text.length; i++) a.push(ctx.measureText(l.text.slice(0, i)).width); return a; }) };
+    A = { reveal: st.reveal == null ? null : st.reveal, fx: st.fx || null, cursor: curOn ? an.cursor : null, pw: lines.map(l => { const a = [0]; for (let i = 1; i <= l.text.length; i++) a.push(tw_(l.text.slice(0, i), l.s)); return a; }) };
     // 커서 자리: 보이는 마지막 글자 바로 뒤 (그 줄)
     if (A.cursor) {
       const pos = A.reveal == null ? text.length : A.reveal;
@@ -575,12 +597,12 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   const drawCh = (ch, x, cw, gi, stroke) => {
     const f = A.fx ? A.fx(gi) : null;
     if (f && (f.a != null && f.a <= 0.002 || f.s != null && f.s <= 0.002)) return;
-    if (!f || ((f.a == null || f.a >= 1) && !f.dy && (f.s == null || f.s === 1))) { stroke ? ctx.strokeText(ch, x, 0) : ctx.fillText(ch, x, 0); return; }
+    if (!f || ((f.a == null || f.a >= 1) && !f.dy && (f.s == null || f.s === 1))) { put_(stroke ? 'strokeText' : 'fillText', ch, x, gi); return; }
     ctx.save();
     if (f.a != null) ctx.globalAlpha *= f.a;
     ctx.translate(x + cw / 2, (f.dy || 0) * px);
     if (f.s != null) ctx.scale(f.s, f.s);
-    stroke ? ctx.strokeText(ch, -cw / 2, 0) : ctx.fillText(ch, -cw / 2, 0);
+    put_(stroke ? 'strokeText' : 'fillText', ch, -cw / 2, gi);
     ctx.restore();
   };
   // 배경(clip.bg = { color, alpha, padX, padY, radius, ox, oy, mode, lineW, lineColor, tail, tailSize }) — 여백·오프셋은 글자 크기 배수, radius 0~1(1=알약)
@@ -595,7 +617,7 @@ function drawTextOnce(ctx, clip, tf, W, H) {
     ctx.drawImage(gc.cv, gx - gw / 2, -gh / 2, gw, gh);
     ctx.restore();
   } else if (ry && lines.length && (ry.alpha == null || ry.alpha > 0)) {
-    const tw = Math.max(...lines.map(l => ctx.measureText(l.text).width), px);
+    const tw = Math.max(...lines.map(l => tw_(l.text, l.s)), px);
     const rw = Math.round(tw * (ry.w || 1.6)), rh = Math.round(blockH * (ry.h || 3.4));
     if (rw > 4 && rh > 4) {
       ctx.save();
@@ -610,7 +632,7 @@ function drawTextOnce(ctx, clip, tf, W, H) {
     const ox = (bg.ox || 0) * px, oy = -(bg.oy || 0) * px;   // Y 는 위가 +
     const rad = Math.max(0, Math.min(1, bg.radius || 0));
     const boxes = lines.map((line, li) => {
-      const lw = ctx.measureText(line.text).width;
+      const lw = tw_(line.text, line.s);
       const x0 = clip.align === 'left' ? -maxW / 2 : clip.align === 'right' ? maxW / 2 - lw : -lw / 2;
       return { l: x0, r: x0 + lw, t: -blockH / 2 + lineH * li, b: -blockH / 2 + lineH * (li + 1) };
     });
@@ -669,7 +691,7 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   passes.forEach((pass, pi) => { const isS = pass === 'stroke' || pass === 'stroke2', sCol = pass === 'stroke2' ? (clip.stroke2.color || '#808080') : (clip.stroke && clip.stroke.color) || '#000000', sW = pass === 'stroke2' ? stroke2W : strokeW; const gp = pass === 'glow'; for (let ri = 0; ri < (gp ? gRep : pi === sp && rep > 1 ? rep + 1 : 1); ri++)   // 겹친 뒤 마지막 한 번은 그림자 없이(겹친 빛이 글자 위를 물들이지 않게)
     lines.forEach((line, li) => {
       const ly = -blockH / 2 + lineH * (li + 0.5);
-      const lw = ctx.measureText(line.text).width;
+      const lw = tw_(line.text, line.s);
       let x0 = clip.align === 'left' ? -maxW / 2 : clip.align === 'right' ? maxW / 2 - lw : -lw / 2;
       ctx.save();
       ctx.translate(0, ly);
@@ -716,15 +738,15 @@ function drawTextOnce(ctx, clip, tf, W, H) {
         ctx.strokeStyle = sCol;
         ctx.lineWidth = sW;
         if (pass === 'stroke2' && clip.stroke2.blur > 0) ctx.filter = `blur(${clip.stroke2.blur * px}px)`;
-        ctx.strokeText(line.text, x0, 0);
+        put_('strokeText', line.text, x0, line.s);
       } else {
-        let x = x0;
-        if (gp && strokeW) { ctx.strokeStyle = gl.color || '#ffffff'; ctx.lineWidth = strokeW; ctx.strokeText(line.text, x0, 0); }   // 테두리 바깥부터 번지게
+        let x = x0, rs = line.s;
+        if (gp && strokeW) { ctx.strokeStyle = gl.color || '#ffffff'; ctx.lineWidth = strokeW; put_('strokeText', line.text, x0, line.s); }   // 테두리 바깥부터 번지게
         for (const run of fillRuns(line, gp)) {
           ctx.fillStyle = run.color;
-          if (clip.bold > 0) { ctx.strokeStyle = run.color; ctx.lineWidth = clip.bold * px * STROKE_K * 2; ctx.strokeText(run.text, x, 0); }   // 굵게: 같은 색 얇은 테두리로 획을 두껍게 (CapCut bold_width)
-          ctx.fillText(run.text, x, 0);
-          x += ctx.measureText(run.text).width;
+          if (clip.bold > 0) { ctx.strokeStyle = run.color; ctx.lineWidth = clip.bold * px * STROKE_K * 2; put_('strokeText', run.text, x, rs); }   // 굵게: 같은 색 얇은 테두리로 획을 두껍게 (CapCut bold_width)
+          put_('fillText', run.text, x, rs);
+          x += tw_(run.text, rs); rs += run.text.length;
         }
         // 밑줄(clip.underline = { w: 굵기, gap: 줄 가운데에서 선 가운데까지, 둘 다 글자 크기 배수, color? }) — 글자와 같은 그림자(빛 번짐)를 받음
         const ul = clip.underline;
@@ -1732,8 +1754,9 @@ function textBounds(ctx, clip, tf, W, H) {
   ctx.font = `${px}px "${clip.font || 'GmarketSansTTFMedium'}", sans-serif`;
   ctx.letterSpacing = ((clip.letterSpacing || 0) * px) + 'px';
   const mw = (clip.maxWidth || 0.82) * W * tf.scale;
-  const lines = layoutLines(ctx, String(clip.text || ' '), mw);
-  let w = 0; for (const l of lines) w = Math.max(w, ctx.measureText(l.text).width);
+  const K = fontKit(ctx, clip, px, clip.font || 'GmarketSansTTFMedium');
+  const lines = layoutLines(ctx, String(clip.text || ' '), mw, K);
+  let w = 0; for (const l of lines) w = Math.max(w, K ? K.width(l.text, l.s) : ctx.measureText(l.text).width);
   ctx.restore();
   const h = px * (1 + (clip.lineSpacing || 0)) * lines.length;
   // boxW: 좌우 손잡이로 상자 폭을 정했으면 상자 = 줄 바꿈 폭 (글자가 더 길면 글자 폭)

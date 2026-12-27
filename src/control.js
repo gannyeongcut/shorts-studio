@@ -322,7 +322,7 @@ function applyOp(op, out) {
       if (inner) { const bad = ['track', 'start', 'dur', 'speed', 'in'].filter(k => op[k] != null); if (bad.length) throw new Error(`템플릿 안쪽 클립 ${op.id} 는 ${bad.join('·')} 를 못 바꿔요 (바깥 ${inner.parent.id} 를 고치세요)`); }
       const c = inner ? inner.clip : get(op.id), tr = inner ? {} : (trackById(c.track) || {});
       if (op.track != null) { const t = findTrack(op.track); if (!t) throw new Error('없는 트랙: ' + op.track); c.track = t.id; }
-      if (op.text != null) { const nt = String(op.text); if (c.type === 'text') c.spans = adjustSpans(c.spans || [], c.text || '', nt); c.text = nt; if (c.fitWidth) fitTextWidth(c); }   // 부분 색 범위를 글자에 맞춰 옮기고, 제목 폭 맞추기면 크기 다시
+      if (op.text != null) { const nt = String(op.text); if (c.type === 'text') { c.spans = adjustSpans(c.spans || [], c.text || '', nt); if (c.fontSpans) c.fontSpans = adjustSpans(c.fontSpans, c.text || '', nt); } c.text = nt; if (c.fitWidth) fitTextWidth(c); }   // 부분 색 범위를 글자에 맞춰 옮기고, 제목 폭 맞추기면 크기 다시
       for (const f of ['color', 'size', 'font', 'opacity', 'rot', 'maxWidth']) if (op[f] != null) c[f] = op[f];
       for (const f of ['stroke', 'shadow', 'bg', 'glow']) if (op[f] !== undefined && c.type === 'text') { if (op[f] === null) c[f] = null; else c[f] = Object.assign({}, c[f] || {}, op[f]); }   // 글자 테두리·그림자·배경 상자 (null = 빼기, 객체 = 그 값만 바꾸기)
       if (op.anim !== undefined && c.type === 'text') {   // 글자 애니메이션 (null = 빼기, in/out 에 null = 그쪽만 빼기)
@@ -373,7 +373,7 @@ function applyOp(op, out) {
       if (like && like.kfs && like.kfs.scale && like.kfs.scale.length) c.scale = R.transformAt({ ...like, kfs: { scale: like.kfs.scale } }, like.start + like.dur).scale;   // 등장 효과 중간 크기가 아니라 제 크기
       c.track = op.track && findTrack(op.track) ? findTrack(op.track).id : (like ? like.track : freeTrackFor('text', c.start, c.dur));
       if (op.fx === true || (op.fx !== false && likeFx)) putTextFx(c, { pop: true, bang: true });   // 따온 자막에 등장 효과가 있으면 새 자막에도 (fx:false 면 안 넣음)
-      project.clips.push(c); ensureFont(c.font); out.push(c.id); break;
+      project.clips.push(c); fontsOfClip(c).forEach(ensureFont); out.push(c.id); break;
     }
     case 'add_effect': {   // 효과 클립: {op, fx?(효과 이름, 없으면 첫 효과 — state 의 effects 에 목록), at(가운데 시각) 또는 start, dur?, track?, eff?(그 효과의 값들)} — 효과 줄보다 아래 줄에만 걸림. 효과는 개인 파일 userData/my-effects.js 에 있음
       const fx = op.fx || Object.keys(R.EFFECTS).find(k => !R.EFFECTS[k].builtin) || Object.keys(R.EFFECTS)[0], E = R.EFFECTS[fx]; if (!E) throw new Error('없는 효과: ' + fx + ' (있는 것: ' + Object.keys(R.EFFECTS).join(', ') + ')');

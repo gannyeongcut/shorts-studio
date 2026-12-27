@@ -100,7 +100,7 @@ async function exportForPhone(outPath) {   // outPath 를 주면 저장 창 없�
   }
   // 글꼴: 자막이 쓰는 이름 → 파일
   const fams = new Set();
-  for (const c of allClipsDeep(p.clips)) if (c.type === 'text') { fams.add(c.font || 'GmarketSansTTFMedium'); }
+  for (const c of allClipsDeep(p.clips)) if (c.type === 'text') { fams.add(c.font || 'GmarketSansTTFMedium'); for (const x of c.fontSpans || []) fams.add(x.font); }
   const fonts = [];
   let fi = 0;
   for (const fam of fams) { const fp = fontFiles.get(fam); if (fp && fs.existsSync(fp)) { const f = `fonts/${fi++}${path.extname(fp).toLowerCase()}`; entries.push({ name: f, file: fp }); fonts.push({ family: fam, file: f }); } }

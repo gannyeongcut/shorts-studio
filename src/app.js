@@ -175,7 +175,7 @@ function snapshot() { return JSON.stringify(root); }
 // (글자 내용·시간·자리·키프레임은 클립마다 그대로. 되돌리기는 한 번에 전부)
 let multiCtx = null;   // { pid, ids }
 function commitRoot(b) { commit(b); }   // 그때그때의 commit (control.js 가 손봄 기록으로 감쌈) — 미리 잡아 두면 기록이 빠짐
-const MULTI_SKIP = new Set(['id', 'type', 'text', 'spans', 'start', 'dur', 'in', 'track', 'mediaId', 'name', 'linkId', 'kfs', 'fx', 'autoFit', 'trans', 'adj']);
+const MULTI_SKIP = new Set(['id', 'type', 'text', 'spans', 'fontSpans', 'start', 'dur', 'in', 'track', 'mediaId', 'name', 'linkId', 'kfs', 'fx', 'autoFit', 'trans', 'adj']);
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 const sameV = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function findDeep(clips, id) { for (const c of clips || []) { if (c.id === id) return c; const r = c.clips && findDeep(c.clips, id); if (r) return r; } return null; }
@@ -444,10 +444,17 @@ function fontMatch(name, q) {
 // 글꼴 즐겨찾기 — 별을 켠 글꼴은 목록 맨 위 (이 PC에 저장, 모든 프로젝트 같이)
 const fontFavs = () => { try { return new Set(JSON.parse(localStorage.getItem('fontFavs') || '[]')); } catch { return new Set(); } };
 function toggleFontFav(f) { const s = fontFavs(); s.has(f) ? s.delete(f) : s.add(f); localStorage.setItem('fontFavs', JSON.stringify([...s])); return s.has(f); }
-function openFontPicker(anchor, fonts, cur, onPick) {
-  document.getElementById('fontPop')?.remove();
+// 글꼴 미리보기 — 목록에서 마우스를 올린(또는 ↑↓ 로 간) 글꼴로 화면만 바꿔 그림. 클립은 안 건드려서 저장·되돌리기에 안 섞임
+let fontPrev = null;   // Map(클립 id → 그 글꼴을 입힌 사본)
+const fontPrevProject = () => fontPrev ? { ...project, clips: project.clips.map(c => fontPrev.get(c.id) || c) } : project;
+function setFontPrev(list, s, e, len, f) {
+  fontPrev = f ? new Map(list.map(c => { const k = { ...c }; paintTextFont(k, s, e, len, f); if (k.fitWidth) fitTextWidth(k); return [c.id, k]; })) : null;
+  requestDraw();
+}
+function openFontPicker(anchor, fonts, cur, onPick, onPreview) {
+  document.getElementById('fontPop')?.remove(); if (fontPrev) setFontPrev([], 0, 0, 0, null);
   const pop = document.createElement('div'); pop.id = 'fontPop';
-  pop.innerHTML = `<div class="fp-s"><svg class="ic"><use href="#i-search"/></svg><input type="text" placeholder="글꼴 이름 · 초성 검색 (예: 나눔, ㄱㅁ)" spellcheck="false"></div><div class="fp-l"></div><div class="fp-h">↑↓ 고르기 · Enter 적용 · Esc 닫기</div>`;
+  pop.innerHTML = `<div class="fp-s"><svg class="ic"><use href="#i-search"/></svg><input type="text" placeholder="글꼴 이름 · 초성 검색 (예: 나눔, ㄱㅁ)" spellcheck="false"></div><div class="fp-l"></div><div class="fp-h">마우스를 올리면 화면에 미리 보여요 · ↑↓ 고르기 · Enter 적용 · Esc 닫기</div>`;
   document.body.appendChild(pop);
   const r = anchor.getBoundingClientRect();
   pop.style.left = r.left + 'px'; pop.style.width = Math.max(r.width, 260) + 'px';
@@ -464,14 +471,29 @@ function openFontPicker(anchor, fonts, cur, onPick) {
     for (const f of fonts) { const nm = label(f); const m = fontMatch(nm, q) || (q.trim() && fontMatch(f, q) ? [0, 0] : null); if (m) shown.push([f, nm, m]); }
     shown = [...shown.filter(x => favs.has(x[0])), ...shown.filter(x => !favs.has(x[0]))];   // 즐겨찾기 먼저 (각각 원래 순서대로)
     const nFav = shown.filter(x => favs.has(x[0])).length;
+    const top = !keepHi && !q.trim() && nFav > 0;   // 즐겨찾기가 있으면 지금 글꼴 자리로 내려가지 않고 맨 위(즐겨찾기)부터 보여 줌
     if (keepHi) { hi = Math.max(0, shown.findIndex(x => x[0] === keepHi)); keepHi = null; }
-    else if (!q.trim()) hi = Math.max(0, shown.findIndex(x => x[0] === cur)); else hi = 0;
+    else if (!q.trim()) { hi = shown.findIndex(x => x[0] === cur); if (top && hi >= nFav) hi = -1; else hi = Math.max(0, hi); }   // -1 = 아직 안 고름 (바로 Enter 를 눌러도 글꼴이 안 바뀌고, ↓ 는 첫 즐겨찾기부터)
+    else hi = 0;
     list.innerHTML = shown.length ? shown.map(([f, nm, [a, b]], i) => `<div class="fp-i${i === hi ? ' hi' : ''}${f === cur ? ' cur' : ''}${i === nFav - 1 && nFav < shown.length ? ' fav-end' : ''}" data-i="${i}"><span class="fp-n">${escapeHtml(nm.slice(0, a))}${b > a ? `<mark>${escapeHtml(nm.slice(a, b))}</mark>` : ''}${escapeHtml(nm.slice(b))}</span><span class="fp-star${favs.has(f) ? ' on' : ''}" title="${favs.has(f) ? '즐겨찾기 빼기' : '즐겨찾기 — 목록 맨 위에 둠'}">${favs.has(f) ? '★' : '☆'}</span></div>`).join('') : '<div class="fp-none">맞는 글꼴이 없어요</div>';
-    const el = list.children[hi]; if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+    const el = list.children[hi]; if (top) list.scrollTop = 0; else if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
   };
-  const move = (d) => { if (!shown.length) return; list.children[hi]?.classList.remove('hi'); hi = (hi + d + shown.length) % shown.length; const el = list.children[hi]; el.classList.add('hi'); el.scrollIntoView({ block: 'nearest' }); };
-  const close = () => { pop.remove(); window.removeEventListener('mousedown', outside, true); };
-  const pick = (i) => { const x = shown[i]; close(); if (x && x[0] !== cur) onPick(x[0]); };
+  const move = (d) => { if (!shown.length) return; list.children[hi]?.classList.remove('hi'); hi = hi < 0 ? (d > 0 ? 0 : shown.length - 1) : (hi + d + shown.length) % shown.length; const el = list.children[hi]; el.classList.add('hi'); el.scrollIntoView({ block: 'nearest' }); keyAt = performance.now(); preview(shown[hi][0]); };
+  let keyAt = 0, want = null, timer = 0; const mine = new Set();   // mine = 미리보기 때문에 새로 읽은 글꼴 (안 쓰면 닫을 때 메모리에서 뺌)
+  const preview = (f) => {
+    if (!onPreview || f === want) return; want = f; clearTimeout(timer);
+    if (!f) { onPreview(null); return; }
+    timer = setTimeout(async () => {   // 휙 지나가는 글꼴까지 다 읽지 않게 잠깐 머문 것만
+      if (!fontLoads.has(f) && fontFiles.has(f)) mine.add(f);
+      await ensureFont(f); if (want === f && pop.isConnected) onPreview(f);
+    }, 80);
+  };
+  const close = (keep) => {
+    pop.remove(); window.removeEventListener('mousedown', outside, true); preview(null); clearTimeout(timer);
+    const used = new Set(allClipsDeep((root || project).clips).filter(c => c.type === 'text').flatMap(fontsOfClip)); used.add(keep);
+    for (const f of mine) if (!used.has(f)) { const pr = fontLoads.get(f); fontLoads.delete(f); Promise.resolve(pr).then(() => { if (!fontLoads.has(f)) for (const ff of [...document.fonts]) if (ff.family.replace(/^"|"$/g, '') === f) document.fonts.delete(ff); }); }
+  };
+  const pick = (i) => { const x = shown[i]; close(x && x[0]); if (x && x[0] !== cur) onPick(x[0]); };
   const outside = (e) => { if (!pop.contains(e.target) && e.target !== anchor && !anchor.contains(e.target)) close(); };
   inp.addEventListener('input', draw);
   inp.addEventListener('keydown', (e) => {
@@ -481,6 +503,8 @@ function openFontPicker(anchor, fonts, cur, onPick) {
     else if (e.key === 'Enter') { e.preventDefault(); if (!e.isComposing) pick(hi); }
     else if (e.key === 'Escape') { e.preventDefault(); close(); }
   });
+  list.addEventListener('mouseover', (e) => { const it = e.target.closest('.fp-i'); if (it && performance.now() - keyAt > 150) preview(shown[+it.dataset.i][0]); });   // 키보드로 넘길 때 줄이 마우스 밑을 지나가는 것은 무시
+  list.addEventListener('mouseleave', () => preview(null));
   list.addEventListener('mousedown', (e) => {
     const it = e.target.closest('.fp-i'); if (!it) return;
     e.preventDefault();
@@ -541,8 +565,9 @@ function ensureFont(name) {
   return pr;
 }
 function allClipsDeep(clips) { const out = []; const walk = (cs) => cs.forEach(c => { out.push(c); if (c.clips) walk(c.clips); }); walk(clips || []); return out; }
+const fontsOfClip = (c) => [c.font, ...(c.fontSpans || []).map(x => x.font)];   // 일부만 다른 글꼴까지
 async function ensureAllFonts() {
-  const names = new Set(allClipsDeep((root || project).clips).filter(c => c.type === 'text').map(c => c.font));
+  const names = new Set(allClipsDeep((root || project).clips).filter(c => c.type === 'text').flatMap(fontsOfClip));
   await Promise.all([...names].map(ensureFont));
   try { fitAllTitles(); } catch { }
   const missing = [...names].filter(n => n && !fontFiles.has(n));
@@ -1149,7 +1174,7 @@ function renderTextPresets() {
       dragToTimeline(b, (t, tid) => addTextClip(tp, t, tid), { kind: 'text', type: 'text', label: tp.text || tp.name, span: (t) => [t, tp.dur || 2] });
       box.appendChild(b);
       const draw = () => { try { presetSample(tp, cv); } catch (e) { console.warn(e); } };
-      draw(); ensureFont((tp.p && tp.p.font) || TEXT_BASE.font).then(draw);
+      draw(); Promise.all(fontsOfClip({ ...TEXT_BASE, ...tp.p }).map(ensureFont)).then(draw);
     }
   }
 }
@@ -1163,7 +1188,7 @@ function addTextClip(tp, at, trackId) {
   if (trackId === null) { const nt = { id: 'tr' + uid(), name: '글자' }; project.tracks.unshift(nt); c.track = nt.id; }   // 끌어 놓을 때 가리킨 줄에 못 넣으면 맨 위 새 줄 (점선 표시와 같게)
   else c.track = trackId || freeTrackFor('text', c.start, c.dur);
   project.clips.push(c);
-  ensureFont(c.font);
+  fontsOfClip(c).forEach(ensureFont);
   // 프리셋에 딸린 그림(예: 「쭈구리 대사」 땀 선) — 자막 자리 기준으로 같이 넣음
   for (const ex of tp.extras || []) {
     if (ex.type !== 'image') continue;
@@ -1342,7 +1367,7 @@ async function drawTemplateThumb(cv, tp) {
     fake.tracks.push({ id: 't' + i });
     fake.clips.push(Object.assign({}, L, { id: 'x' + i, track: 't' + i, start: 0, dur: 1 }));
     if (L.type === 'image') imgs[i] = await loadImage(L.asset ? path.join(ASSETS, 'presets', L.asset) : L.path);
-    if (L.type === 'text') await ensureFont(L.font);
+    if (L.type === 'text') await Promise.all(fontsOfClip(L).map(ensureFont));
   }
   const ctx = cv.getContext('2d');
   R.renderFrame(ctx, fake, 0.5, (c) => { const im = imgs[+c.id.slice(1)]; return im ? { src: im, w: im.naturalWidth, h: im.naturalHeight } : null; }, { scale: cv.width / fake.width });
@@ -1381,7 +1406,7 @@ function applyTemplate(tp, at, swap) {
         m = { id: 'm' + uid(), path: L.path, name: path.basename(L.path || ''), type: 'image', w: L.w, h: L.h }; root.media.push(m);
       }
       c.mediaId = m.id; c.name = L.label; delete c.asset; delete c.w; delete c.h;
-    } else { ensureFont(c.font); if (!L.noFit && ((L.text || '').includes('\n') || (L.size || 0) >= 15)) c.fitWidth = 0.95; delete c.noFit; }
+    } else { fontsOfClip(c).forEach(ensureFont); if (!L.noFit && ((L.text || '').includes('\n') || (L.size || 0) >= 15)) c.fitWidth = 0.95; delete c.noFit; }
     clips.push(c);
   });
   const comp = { id: 'c' + uid(), type: 'compound', name: tp.name, tpl: true, autoFit: true, start, dur: len, in: 0,
@@ -1410,7 +1435,7 @@ function applyCcPreset(tp, at, swap) {
       const n = Object.assign(clone(c), { id: 'c' + uid(), track: tid.get(c.track) });
       if (n.mediaId) n.mediaId = mid.get(n.mediaId) || n.mediaId;
       if (n.type === 'compound') [n.tracks, n.clips] = renew(c.tracks, c.clips);
-      if (n.type === 'text') ensureFont(n.font);
+      if (n.type === 'text') fontsOfClip(n).forEach(ensureFont);
       return n;
     })];
   };
@@ -1858,7 +1883,7 @@ function keepStill(e, w, h) {
 function clipBox(c, tf) {
   const W = project.width, H = project.height;
   const cx = W / 2 + tf.x * W / 2, cy = H / 2 - tf.y * H / 2;
-  if (c.type === 'text') { const b = R.textBounds(sctx, c, tf, W, H); return { cx, cy, w: b.w, h: b.h }; }
+  if (c.type === 'text') { const b = R.textBounds(sctx, fontPrev && fontPrev.get(c.id) || c, tf, W, H); return { cx, cy, w: b.w, h: b.h }; }
   if (c.type === 'compound') return { cx, cy, w: W * tf.scale, h: H * tf.scale };
   const m = c.shape ? R.shapeSize(c.shape, W) : mediaById(c.mediaId); if (!m || !m.w) return null;
   const cr = R.cropOf(c), mw = m.w * (cr ? 1 - cr.l - cr.r : 1), mh = m.h * (cr ? 1 - cr.t - cr.b : 1);
@@ -1893,8 +1918,8 @@ function loop() {
     needDraw = false;
     player.sync(false);
     fitStage();
-    const pre = PRE.source();   // 미리 그려 둔 구간을 재생 중이면 그 영상 (prerender.js)
-    if (pre) sctx.drawImage(pre, 0, 0, stage.width, stage.height); else R.renderFrame(sctx, project, T(), sourceFor, { scale: stageScale() });
+    const pre = fontPrev ? null : PRE.source();   // 미리 그려 둔 구간을 재생 중이면 그 영상 (prerender.js)
+    if (pre) sctx.drawImage(pre, 0, 0, stage.width, stage.height); else R.renderFrame(sctx, fontPrevProject(), T(), sourceFor, { scale: stageScale() });
     drawOverlay();
     if (time !== lastUiTime) { updatePlayheadUI(); lastUiTime = time; }
   }
@@ -4916,6 +4941,7 @@ function bindMultiSpeed() {
 // 속성 창을 다시 그려도(체크·버튼·값 바꾸기) 같은 클립·같은 탭이면 스크롤 자리 그대로 — 안 그러면 누를 때마다 맨 위로 튐
 let inspKey = '';
 function renderInspector() {
+  if (textSel && (selection.length !== 1 || selection[0] !== textSel.id)) textSel = null;
   const body0 = insp.querySelector('.ibody'), st = body0 ? body0.scrollTop : 0;
   const tabKey = () => { const t = insp.querySelector('.itabs .on'); return selection.join(',') + '|' + (t ? t.textContent : ''); };
   const k0 = inspKey;
@@ -4967,7 +4993,7 @@ function renderInspectorInner() {
     const fonts = [...fontFiles.keys()].sort((a, b) => (/Gmarket/.test(b) - /Gmarket/.test(a)) || (/[가-힣]/.test(fontLabel(b)) - /[가-힣]/.test(fontLabel(a))) || fontLabel(a).localeCompare(fontLabel(b), 'ko'));
     if (!fonts.includes(c.font)) fonts.unshift(c.font);
     panes.push(['text', '텍스트', seg(['기본']) +
-      sec('txt', '텍스트', `<textarea class="txt" id="iText">${escapeHtml(c.text || '')}</textarea>
+      sec('txt', '텍스트', `<textarea class="txt" id="iText">${escapeHtml(c.text || '')}</textarea><div class="mini hidden" id="iPartHint"></div>
         <div class="prow inline"><div class="pl">글꼴</div><div class="pc"><button id="iFont" class="fontpick" data-fonts="${escapeHtml(JSON.stringify(fonts))}" title="${escapeHtml(path.basename(fontFiles.get(c.font) || c.font || ''))}"><span>${escapeHtml(fontLabel(c.font))}${fontFiles.has(c.font) ? '' : ' (이 PC에 없음)'}</span><svg class="ic"><use href="#i-chevdown"/></svg></button><button id="iFontAdd" class="kf-btn" title="ttf·otf 글꼴 파일을 골라 추가 (창에 끌어다 놓아도 됨)">+ 추가</button></div></div>
         ${prop('글자 크기', 'size', c.size)}
         <div class="prow inline"><div class="pl">패턴</div><div class="pc"><button id="iBold" class="tgl ${c.bold > 0 ? 'on' : ''}" title="굵게"><b>B</b></button><button id="iItalic" class="tgl ${c.italic ? 'on' : ''}" title="기울임"><i>I</i></button><button id="iUnder" class="tgl ${c.underline ? 'on' : ''}" title="밑줄 (글자 색 · 빛 번짐도 같이 받음, 강냉컷 전용)"><u>U</u></button>
@@ -5301,22 +5327,38 @@ function bindInspector(c) {
   if (c.type === 'text') {
     const ta = q('#iText');
     let tb = null, oldText = c.text;
-    ta.addEventListener('input', () => { if (!tb) tb = snapshot(); c.spans = adjustSpans(c.spans || [], oldText, ta.value); c.text = ta.value; oldText = ta.value; if (c.fitWidth) fitTextWidth(c); requestDraw(); });
+    ta.addEventListener('input', () => { if (!tb) tb = snapshot(); c.spans = adjustSpans(c.spans || [], oldText, ta.value); if (c.fontSpans) c.fontSpans = adjustSpans(c.fontSpans, oldText, ta.value); c.text = ta.value; oldText = ta.value; if (c.fitWidth) fitTextWidth(c); requestDraw(); });
     ta.addEventListener('change', () => { if (tb) { commit(tb); tb = null; renderTimeline(); } });
     ta.addEventListener('keydown', (e) => e.stopPropagation());
+    // 글자 일부 고르기: 칸이 새로 그려져도 고른 자리를 기억 → 색 다음에 글꼴처럼 이어서 바꿀 수 있음 (textSel)
+    const showPart = () => {
+      if (multiCtx) return;
+      const s = ta.selectionStart, e = ta.selectionEnd, part = e > s && !(s === 0 && e === ta.value.length);
+      textSel = part ? { id: c.id, s, e } : null;
+      const h = q('#iPartHint'); h.classList.toggle('hidden', !part);
+      if (part) { const t = ta.value.slice(s, e).replace(/\n/g, ' '); h.textContent = `고른 글자 「${t.length > 14 ? t.slice(0, 14) + '…' : t}」만 색·글꼴이 바뀌어요. 전체를 바꾸려면 글 칸을 한 번 눌러요.`; }
+      const sw = q('#iColor .cbtn-sw'); if (sw && !pickerClose) sw.style.background = colorAt(c, part ? s : -1);
+      const fs = part ? fontsIn(c, s, e) : [c.font], sp = q('#iFont span'); if (sp) sp.textContent = fs.length > 1 ? '여러 글꼴' : fontLabel(fs[0]) + (fontFiles.has(fs[0]) ? '' : ' (이 PC에 없음)');
+    };
+    if (textSel && textSel.id === c.id && !multiCtx && textSel.e <= ta.value.length) ta.setSelectionRange(textSel.s, textSel.e);
+    showPart();
+    ['select', 'keyup', 'input'].forEach(n => ta.addEventListener(n, showPart));
+    ta.addEventListener('mouseup', () => setTimeout(() => { if (ta.isConnected) showPart(); }));
     // 다른 색: 고르는 동안 바로 보이고, 창을 닫을 때 되돌리기 한 번으로
     q('#iColor').onclick = (e) => {
       const s0 = ta.selectionStart, e0 = ta.selectionEnd, b = snapshot(), spans0 = clone(c.spans || []), col0 = c.color;
-      openColorPicker(e.currentTarget, (c.color || '#ffffff'), {
+      openColorPicker(e.currentTarget, colorAt(c, e0 > s0 && !multiCtx ? s0 : -1), {
         input: (col) => { c.spans = clone(spans0); c.color = col0; paintTextColor(c, s0, e0, ta.value.length, col); requestDraw(); },
         done: (changed) => { if (changed) { if (s0 === e0) force(['color'], ['spans']); commit(b); renderInspector(); } }   // 여러 개면 글 칸이 잠겨 늘 전체 색
       });
     };
     q('#iFont').onclick = (e) => {
-      const btn = e.currentTarget, mixedF = multiCtx && selClips().some(x => x.font !== c.font);
-      openFontPicker(btn, JSON.parse(btn.dataset.fonts), mixedF ? null : c.font, async (f) => { const b = snapshot(); c.font = f; force(['font']); await ensureFont(f); commit(b); renderInspector(); requestDraw(); });
+      const btn = e.currentTarget, s0 = ta.selectionStart, e0 = ta.selectionEnd, len = ta.value.length, part = !multiCtx && e0 > s0 && !(s0 === 0 && e0 === len);
+      const fs = multiCtx ? selClips().flatMap(fontsOfClip) : part ? fontsIn(c, s0, e0) : fontsOfClip(c), mixedF = new Set(fs).size > 1;
+      openFontPicker(btn, JSON.parse(btn.dataset.fonts), mixedF ? null : fs[0], async (f) => { const b = snapshot(); paintTextFont(c, part ? s0 : 0, part ? e0 : 0, len, f); if (!part) force(['font'], ['fontSpans']); if (c.fitWidth) { await ensureFont(f); fitTextWidth(c); } await ensureFont(f); commit(b); renderInspector(); requestDraw(); },
+        (f) => setFontPrev(multiCtx ? selClips().filter(x => x.type === 'text') : [c], part ? s0 : 0, part ? e0 : 0, len, f));
     };
-    q('#iFontAdd').onclick = async () => { const got = await pickFonts(); if (!got.length) return; const b = snapshot(); for (const x of selClips().filter(x => x.type === 'text')) x.font = got[0]; commit(b); renderInspector(); requestDraw(); };
+    q('#iFontAdd').onclick = async () => { const got = await pickFonts(); if (!got.length) return; const b = snapshot(); const s0 = ta.selectionStart, e0 = ta.selectionEnd; if (!multiCtx) paintTextFont(c, s0, e0, ta.value.length, got[0]); else for (const x of selClips().filter(x => x.type === 'text')) paintTextFont(x, 0, 0, 0, got[0]); commit(b); renderInspector(); requestDraw(); };
     act('#iItalic', () => c.italic = !c.italic);
     act('#iUnder', () => { if (c.underline) delete c.underline; else c.underline = { w: 0.04, gap: 0.64 }; });
     act('#iBold', () => { c.bold = c.bold > 0 ? 0 : 0.008; });
@@ -5461,7 +5503,12 @@ function openColorPicker(anchor, initial, { input, done }) {
   };
   renderMine();
   el.addEventListener('click', (e) => { const b = e.target.closest('.cp-c'); if (b) setHex(b.dataset.c); });
-  const outside = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) close(); };
+  const outside = (e) => {
+    if (el.contains(e.target) || anchor.contains(e.target)) return;
+    // 글 칸에서 다른 글자를 끌기 시작한 것: 지금 닫으면 칸이 새로 그려져 고르던 게 풀림 → 손을 뗀 뒤에 닫음
+    if (e.target.id === 'iText') { window.removeEventListener('mousedown', outside, true); window.addEventListener('mouseup', () => setTimeout(close, 30), { once: true, capture: true }); return; }
+    close();
+  };
   const esc = (e) => { if (e.key === 'Escape' && !el.classList.contains('picking')) { e.stopImmediatePropagation(); e.preventDefault(); close(); } };   // 편집 단축키(Esc = 선택 풀기)까지 안 가게
   function close() {
     if (!el.isConnected) return;
@@ -5472,6 +5519,19 @@ function openColorPicker(anchor, initial, { input, done }) {
   pickerClose = close;
   paint();
   return close;
+}
+let textSel = null;   // 글 칸에서 드래그로 고른 부분 { id, s, e }
+const colorAt = (c, i) => { let col = c.color || '#ffffff'; if (i >= 0) for (const sp of c.spans || []) if (i >= sp.s && i < sp.e) col = sp.color; return col; };
+const fontsIn = (c, s, e) => { const r = new Set(); for (let i = s; i < e; i++) { let f = c.font; for (const sp of c.fontSpans || []) if (i >= sp.s && i < sp.e) f = sp.font; r.add(f); } return [...r]; };
+function paintTextFont(c, s, e, len, f) {   // 고른 부분만(없으면 전체) 글꼴 바꾸기
+  if (s === e || (s === 0 && e === len)) { c.font = f; delete c.fontSpans; return; }
+  const out = [];
+  for (const sp of c.fontSpans || []) {
+    if (sp.e <= s || sp.s >= e) out.push(sp);
+    else { if (sp.s < s) out.push({ ...sp, e: s }); if (sp.e > e) out.push({ ...sp, s: e }); }
+  }
+  if (f !== c.font) out.push({ s, e, font: f });
+  if (out.length) c.fontSpans = out.sort((a, b) => a.s - b.s); else delete c.fontSpans;
 }
 function paintTextColor(c, s, e, len, col) {   // 고른 부분만(없으면 전체) 색 바꾸기
   if (s === e || (s === 0 && e === len)) { c.color = col; c.spans = []; return; }
@@ -5851,6 +5911,7 @@ function buildCapcutDraft(proj, base) {
       } else if (c.type === 'text') {
         const len = (c.text || '').length;
         const cuts = new Set([0, len]); for (const sp of c.spans || []) { cuts.add(clamp(sp.s, 0, len)); cuts.add(clamp(sp.e, 0, len)); }
+        for (const sp of c.fontSpans || []) { cuts.add(clamp(sp.s, 0, len)); cuts.add(clamp(sp.e, 0, len)); }
         const pts = [...cuts].sort((a, b) => a - b);
         const fontPath = slash(fontFiles.get(c.font) || '');
         if (!fontPath) warn.add('PC에 없는 글꼴: ' + c.font);
@@ -5861,7 +5922,8 @@ function buildCapcutDraft(proj, base) {
           const span = (c.spans || []).find(sp => sp.s <= a && sp.e >= b);
           const st = clone(baseStyle);
           st.fill = { content: { render_type: 'solid', solid: { color: hexToRgb01(span ? span.color : c.color) } } };
-          st.font = { id: '', path: fontPath || (baseStyle.font || {}).path || '' };
+          const fsp = (c.fontSpans || []).find(sp => sp.s <= a && sp.e >= b), fsPath = fsp && slash(fontFiles.get(fsp.font) || '');
+          st.font = { id: '', path: fsPath || fontPath || (baseStyle.font || {}).path || '' };
           st.italic = !!c.italic; st.range = [a, b]; st.size = c.size;
           if (c.stroke) st.strokes = [{ content: { render_type: 'solid', solid: { color: hexToRgb01(c.stroke.color) } }, mode: 0, width: c.stroke.w }]; else delete st.strokes;
           if (c.shadow) st.shadows = [{ content: { render_type: 'solid', solid: { color: hexToRgb01(c.shadow.color) } }, alpha: c.shadow.alpha, angle: c.shadow.angle, diffuse: c.shadow.blur, distance: c.shadow.dist }]; else delete st.shadows;

@@ -91,6 +91,7 @@
   size: 14,                        // 글자 px = size × 6.2 × (W/1080) × scale
   color: '#ffffff',
   spans?: [{ s: 시작글자, e: 끝글자(안 포함), color: '#faff03' }],   // 일부만 다른 색 (JS 문자열 위치)
+  fontSpans?: [{ s, e, font: '글꼴 파일 이름' }],   // 일부만 다른 글꼴 (자리 세는 법은 spans 와 같음). 없으면 전체가 font
   italic: true, letterSpacing: -0.1, lineSpacing: 0.02,
   maxWidth: 0.82,                  // 자동 줄바꿈 폭 = maxWidth × W × scale
   scaleY?: 1.05,                   // 세로만 늘리기 (없으면 1). scale 그대로 두고 세로만 그 배수 — 글자 가운데 기준, 글자 회전 방향을 따라. 가로 폭·줄바꿈 폭은 그대로. 강냉컷 전용(CapCut 내보내기는 무시)

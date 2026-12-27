@@ -7224,8 +7224,10 @@ $('#exCancel').onclick = () => { if (exporting) { exportCancel && exportCancel()
 // 프로젝트 이름별 마지막 내보낸 폴더 — 창 없이 내보내기(--export, 설정 폴더가 임시)도 진짜 설정 폴더에 남김
 const exportsFile = () => path.join(PATHS.cli && PATHS.cli.exportIn ? (process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support', 'ShortsStudio') : path.join(process.env.APPDATA || os.homedir(), 'ShortsStudio')) : PATHS.userData, 'exports.json');
 function loadExports() { try { return JSON.parse(fs.readFileSync(exportsFile(), 'utf8')); } catch { return {}; } }
+// 임시 폴더: 확인용으로 잠깐 내보낸 곳이라 「마지막 위치」로 치지 않음
+const inTemp = (d) => { const r = path.relative(os.tmpdir(), path.resolve(d)); return !r.startsWith('..') && !path.isAbsolute(r); };
 function recordExport(name, out) {
-  if (!name || !out) return;
+  if (!name || !out || inTemp(path.dirname(path.resolve(out)))) return;
   try { const d = loadExports(); d[name] = path.dirname(path.resolve(out)); fs.mkdirSync(path.dirname(exportsFile()), { recursive: true }); fs.writeFileSync(exportsFile(), JSON.stringify(d, null, 1)); } catch { }
 }
 // 내보내기 위치: ① 이 프로젝트에서 고른 곳 ② 작품 폴더에 지정해 둔 곳 ③ 이 프로젝트를 마지막으로 내보낸 곳 ④ 지난번 내보낸 곳 ⑤ 동영상 폴더
@@ -7236,9 +7238,9 @@ function exportDirFor() {
   const f = fid && fPath(fd, fid).reverse().find(x => ok(x.exportDir));   // 그 폴더에 없으면 위 폴더 것
   if (f) return { dir: f.exportDir, why: `「${f.name}」 폴더 기본 위치` };
   const mine = loadExports()[root.name];
-  if (ok(mine)) return { dir: mine, why: '이 프로젝트를 마지막으로 내보낸 곳' };
+  if (ok(mine) && !inTemp(mine)) return { dir: mine, why: '이 프로젝트를 마지막으로 내보낸 곳' };
   const last = localStorage.getItem('lastExportDir');
-  if (ok(last)) return { dir: last, why: '지난번에 내보낸 위치' };
+  if (ok(last) && !inTemp(last)) return { dir: last, why: '지난번에 내보낸 위치' };
   return { dir: PATHS.videos, why: '동영상 폴더 (기본)' };
 }
 const safeName = (n) => String(n || '').replace(/[\\/:*?"<>|]/g, ' ').trim();

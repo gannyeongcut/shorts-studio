@@ -2994,12 +2994,14 @@ const escapeHtml = (s) => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<
 
 // 자석은 붙을 수 있는 것끼리만: 글자는 글자 클립끼리, 나머지(영상·이미지·소리·효과·묶음)는 나머지끼리. 0초·재생 위치는 모두 (2026-12-19 사용자)
 const snapGroup = (type) => type === 'text' ? 'text' : 'other';
+// 다만 자막은 컷(영상·이미지·묶음) 시작·끝에도 붙음 (2026-12-27 사용자가 정함). 컷을 끌 때 자막에 붙지는 않음
+const snapsTo = (type, other) => snapGroup(type) === snapGroup(other) || (type === 'text' && ['video', 'image', 'compound'].includes(other));
 // 줄에도 같은 종류끼리만: 글자 줄엔 글자만, 소리 줄엔 소리만, 효과 줄엔 효과만, 영상 줄엔 영상·이미지·묶음만. 빈 줄은 아무거나 (2026-12-19 사용자)
 const clipKind = (type) => type === 'text' ? 'text' : type === 'audio' ? 'audio' : type === 'effect' ? 'effect' : 'video';
 function fitsTrack(type, tr) { return !tr.main && (!clipsOn(tr.id).length || trackKind(tr) === clipKind(type)); }   // 메인 영상 줄로는 아무것도 안 들어감 — 메인은 붙어 버리는(빈틈 없이 당겨지는) 줄이라 (2026-12-19 사용자)
 function snapPoints(exclude, type) {
-  const pts = [0, time], g = type ? snapGroup(type) : null;
-  for (const c of project.clips) if (!exclude.includes(c.id) && (!g || snapGroup(c.type) === g)) { pts.push(c.start, clipEnd(c)); }
+  const pts = [0, time];
+  for (const c of project.clips) if (!exclude.includes(c.id) && (!type || snapsTo(type, c.type))) { pts.push(c.start, clipEnd(c)); }
   return pts;
 }
 let snapLineEl = null;

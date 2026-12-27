@@ -4564,7 +4564,7 @@ const P = {
   spLine: { min: 1, max: 100, step: 1, unit: 'px', dec: 0, v: m => m * project.width, m: v => clamp(v, 1, 1000) / project.width },
   maskRound: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 }
 };
-for (const [k, a] of Object.entries(R.ADJ)) P['adj_' + k] = { min: a.min ?? -100, max: 100, step: 1, dec: 0, v: m => m, m: v => clamp(Math.round(v), a.min ?? -100, 100) };
+for (const [k, a] of Object.entries(R.ADJ)) P['adj_' + k] = { min: a.min ?? -100, max: a.max ?? 100, step: 1, unit: a.max === 180 ? '°' : '', dec: 0, v: m => m, m: v => clamp(Math.round(v), a.min ?? -100, a.max ?? 100) };
 // 배경·그림자·글로우 칸: 속성 키 → [clip 안 객체, 값 이름]. 기본값은 캡컷 기본값
 const SUB_K = { bgAlpha: ['bg', 'alpha'], bgRadius: ['bg', 'radius'], bgPadY: ['bg', 'padY'], bgPadX: ['bg', 'padX'], bgOffY: ['bg', 'oy'], bgOffX: ['bg', 'ox'],
   shAlpha: ['shadow', 'alpha'], shBlur: ['shadow', 'blur'], shDist: ['shadow', 'dist'], shAngle: ['shadow', 'angle'],

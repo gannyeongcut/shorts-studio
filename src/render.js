@@ -742,11 +742,12 @@ function drawBgBlur(ctx, src, sx, sy, sW, sH, bb, alpha, W, H) {
 }
 
 // ───────── 색 조정 ─────────
-// clip.adj = { bright, contrast, exposure, high, shadow, sat, temp, tint (-100~100), sharp, noise (0~100) } — 0 인 값은 안 적음. 없으면 아무 일도 안 함(옛 프로젝트 그대로)
+// clip.adj = { bright, contrast, exposure, high, shadow, sat, temp, tint (-100~100), hue (-180~180도), sharp, noise (0~100) } — 0 인 값은 안 적음. 없으면 아무 일도 안 함(옛 프로젝트 그대로)
 // 그래픽카드(WebGL)로 점마다 계산. 못 쓰는 컴퓨터에서는 같은 식을 adjCpu 로 (느리지만 색은 같음) — 식을 고치면 둘 다 고칠 것
 const ADJ = {
   bright: { name: '밝기', g: '빛' }, contrast: { name: '대비', g: '빛' }, exposure: { name: '노출', g: '빛' }, high: { name: '밝은 부분', g: '빛' }, shadow: { name: '어두운 부분', g: '빛' },
-  sat: { name: '채도', g: '색' }, temp: { name: '색온도', g: '색' }, tint: { name: '색조', g: '색' },
+  sat: { name: '채도', g: '색' }, temp: { name: '색온도', g: '색' },
+  hue: { name: '색조', g: '색', min: -180, max: 180 }, tint: { name: '초록 ↔ 자홍', g: '색' },   // hue = 모든 색을 무지개를 따라 한 바퀴 돌림(±180° = 반대색)
   sharp: { name: '선명도', g: '세부', min: 0 }, noise: { name: '노이즈 제거', g: '세부', min: 0 }, vignette: { name: '비네트', g: '세부' },
   curve0: { name: '가장 어두운 곳', g: '커브' }, curve1: { name: '어두운 쪽', g: '커브' }, curve2: { name: '가운데', g: '커브' }, curve3: { name: '밝은 쪽', g: '커브' }, curve4: { name: '가장 밝은 곳', g: '커브' }
 };
@@ -808,12 +809,13 @@ function adjParams(a) {
   const n = Math.pow(2, v('exposure') * 0.7) / (0.2126 * r + 0.7152 * g + 0.0722 * b);   // 색만 옮기고 밝기는 그대로
   const c = v('contrast'), s = v('sat'), h = v('high'), d = v('shadow');
   const hsl = HSL_BANDS.some(([bd]) => v(bd + 'H') || v(bd + 'S') || v(bd + 'L')) ? { H: HSL_BANDS.map(([bd]) => v(bd + 'H')), S: HSL_BANDS.map(([bd]) => v(bd + 'S')), L: HSL_BANDS.map(([bd]) => v(bd + 'L')) } : null;
+  const hue = Math.max(-180, Math.min(180, +a.hue || 0)) / 360;   // 몇 바퀴
   const lut = v('lut') > 0 ? lutOf(a.lutFile) : null;
   return { gain: [r * n, g * n, b * n], gamma: Math.pow(2, -v('bright') * 0.8), con: c > 0 ? 1 + c : 1 + c * 0.7, sat: 1 + s, high: h * (h > 0 ? 0.95 : 1.6), shadow: d * (d > 0 ? 1.6 : 0.95), sharp: v('sharp') * 1.5, noise: v('noise'),
-    vign: v('vignette'), hsl, curve: curveTable(a), lut, lutAmt: lut ? v('lut') : 0 };
+    vign: v('vignette'), hue, hsl: hsl || (hue ? { H: [0, 0, 0, 0, 0, 0], S: [0, 0, 0, 0, 0, 0], L: [0, 0, 0, 0, 0, 0] } : null), curve: curveTable(a), lut, lutAmt: lut ? v('lut') : 0 };
 }
 const ADJ_FS = `precision highp float;
-uniform sampler2D tex, curveTex, lutTex; uniform vec2 px; uniform vec3 gain; uniform float gamma, con, sat, high, shadow, sharp, vign, useHsl, useCurve, lutN, lutAmt;
+uniform sampler2D tex, curveTex, lutTex; uniform vec2 px; uniform vec3 gain; uniform float gamma, con, sat, high, shadow, sharp, vign, useHsl, hue, useCurve, lutN, lutAmt;
 uniform float hH[6], hS[6], hL[6]; varying vec2 uv;
 const vec3 W = vec3(0.2126, 0.7152, 0.0722);
 vec3 rgb2hsl(vec3 c) {
@@ -853,7 +855,7 @@ void main() {
       float dh = 0.0, ds = 0.0, dl = 0.0;
       for (int i = 0; i < 6; i++) { float w = max(0.0, 1.0 - abs(fract(h.x - float(i) / 6.0 + 0.5) - 0.5) * 6.0); dh += w * hH[i]; ds += w * hS[i]; dl += w * hL[i]; }
       float k = min(1.0, h.y * 2.0);
-      c = hsl2rgb(vec3(fract(h.x + dh / 12.0), clamp(h.y * (1.0 + ds), 0.0, 1.0), clamp(h.z + dl * 0.3 * k, 0.0, 1.0)));
+      c = hsl2rgb(vec3(fract(h.x + dh / 12.0 + hue), clamp(h.y * (1.0 + ds), 0.0, 1.0), clamp(h.z + dl * 0.3 * k, 0.0, 1.0)));
     }
   }
   if (useCurve > 0.5) c = vec3(texture2D(curveTex, vec2((c.r * 255.0 + 0.5) / 256.0, 0.5)).r, texture2D(curveTex, vec2((c.g * 255.0 + 0.5) / 256.0, 0.5)).r, texture2D(curveTex, vec2((c.b * 255.0 + 0.5) / 256.0, 0.5)).r);
@@ -900,7 +902,7 @@ function adjInit() {
     const u = {}; for (const k of names) u[k] = gl.getUniformLocation(p, k);
     return { p, u };
   };
-  const main = prog(true, ADJ_FS, ['px', 'gain', 'gamma', 'con', 'sat', 'high', 'shadow', 'sharp', 'vign', 'useHsl', 'useCurve', 'lutN', 'lutAmt', 'hH', 'hS', 'hL', 'tex', 'curveTex', 'lutTex']);
+  const main = prog(true, ADJ_FS, ['px', 'gain', 'gamma', 'con', 'sat', 'high', 'shadow', 'sharp', 'vign', 'useHsl', 'hue', 'useCurve', 'lutN', 'lutAmt', 'hH', 'hS', 'hL', 'tex', 'curveTex', 'lutTex']);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   const newTex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; };
@@ -925,7 +927,7 @@ function hslTail(c, P, ux, uy) {
     if (h[1] > 1e-4) {
       let dh = 0, ds = 0, dl = 0;
       for (let i = 0; i < 6; i++) { const w = Math.max(0, 1 - Math.abs(fract(h[0] - i / 6 + 0.5) - 0.5) * 6); dh += w * P.hsl.H[i]; ds += w * P.hsl.S[i]; dl += w * P.hsl.L[i]; }
-      const k = Math.min(1, h[1] * 2), H = fract(h[0] + dh / 12), S = cl(h[1] * (1 + ds)), L = cl(h[2] + dl * 0.3 * k);
+      const k = Math.min(1, h[1] * 2), H = fract(h[0] + dh / 12 + P.hue), S = cl(h[1] * (1 + ds)), L = cl(h[2] + dl * 0.3 * k);
       if (S <= 0) c[0] = c[1] = c[2] = L;
       else { const q = L < 0.5 ? L * (1 + S) : L + S - L * S, p = 2 * L - q; c[0] = h2r(p, q, H + 1 / 3); c[1] = h2r(p, q, H); c[2] = h2r(p, q, H - 1 / 3); }
     }
@@ -1031,7 +1033,7 @@ function adjusted(src, w, h, a, px, st = 1) {
   gl.viewport(0, 0, w, h); gl.useProgram(p); gl.bindTexture(gl.TEXTURE_2D, from);
   gl.uniform2f(u.px, px / w, px / h); gl.uniform3fv(u.gain, P.gain);
   for (const k of ['gamma', 'con', 'sat', 'high', 'shadow', 'sharp', 'vign', 'lutAmt']) gl.uniform1f(u[k], P[k]);
-  gl.uniform1f(u.useHsl, P.hsl ? 1 : 0); gl.uniform1f(u.useCurve, P.curve ? 1 : 0); gl.uniform1f(u.lutN, P.lut ? P.lut.n : 2);
+  gl.uniform1f(u.useHsl, P.hsl ? 1 : 0); gl.uniform1f(u.hue, P.hue); gl.uniform1f(u.useCurve, P.curve ? 1 : 0); gl.uniform1f(u.lutN, P.lut ? P.lut.n : 2);
   if (P.hsl) { gl.uniform1fv(u.hH, P.hsl.H); gl.uniform1fv(u.hS, P.hsl.S); gl.uniform1fv(u.hL, P.hsl.L); }
   gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   return gl.isContextLost() ? adjCpu(src, w, h, P, px, st) : cv;

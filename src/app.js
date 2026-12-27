@@ -1962,8 +1962,9 @@ function loop() {
     needDraw = false;
     player.sync(false);
     fitStage();
-    const pre = fontPrev ? null : PRE.source();   // 미리 그려 둔 구간을 재생 중이면 그 영상 (prerender.js)
-    if (pre) sctx.drawImage(pre, 0, 0, stage.width, stage.height); else R.renderFrame(sctx, fontPrevProject(), T(), sourceFor, { scale: stageScale() });
+    if (adjOff && adjOff !== adjOffKey()) setAdjOff(false);
+    const pre = fontPrev || adjOff ? null : PRE.source();   // 미리 그려 둔 구간을 재생 중이면 그 영상 (prerender.js)
+    if (pre) sctx.drawImage(pre, 0, 0, stage.width, stage.height); else R.renderFrame(sctx, adjOff ? adjOffProject(fontPrevProject()) : fontPrevProject(), T(), sourceFor, { scale: stageScale() });
     drawOverlay();
     if (time !== lastUiTime) { updatePlayheadUI(); lastUiTime = time; }
   }
@@ -4741,6 +4742,20 @@ const adjVal = (c, k) => +((c.adj || {})[k]) || 0;
 const canAdj = (c) => c.type === 'video' || (c.type === 'image' && !c.shape) || c.type === 'compound';   // 도형은 색을 도형 칸에서 바로 고름
 function setAdj(c, k, v) { const a = { ...(c.adj || {}) }; if (v) a[k] = v; else delete a[k]; if (Object.keys(a).length) c.adj = a; else delete c.adj; }
 const putAdj = (c, a) => { if (a) c.adj = clone(a); else delete c.adj; };
+// 원본 보기: 고른 클립의 조정을 미리보기에서만 잠깐 끔 (2026-12-28 사용자). 클립은 안 건드려서 저장·되돌리기·내보내기에 안 섞임.
+// 켤 때의 「고른 것 + 조정값」을 적어 두고, 다른 클립을 고르거나 값을 바꾸면 저절로 꺼짐
+let adjOff = null;
+const adjOffKey = () => JSON.stringify(selClips().map(c => [c.id, c.adj || 0]));
+const ADJ_OFF_TX = ['원본 보기', '조정한 화면 보기'];
+function setAdjOff(on) {
+  adjOff = on ? adjOffKey() : null;
+  const b = document.getElementById('iAdjOrig'); if (b) { b.classList.toggle('on', on); b.textContent = ADJ_OFF_TX[+on]; }
+  requestDraw();
+}
+function adjOffProject(p) {
+  const ids = new Set(selection);
+  return { ...p, clips: p.clips.map(c => { if (!ids.has(c.id) || !c.adj) return c; const k = { ...c }; delete k.adj; return k; }) };
+}
 let adjClip;   // 복사해 둔 조정값 (undefined = 아직 안 함, null = 원본 그대로)
 // 조정 사전 설정: userData/my-adj-presets.json = [{ name, adj, part? }] · part 'detail' = 세부(선명도·노이즈 제거)만 넣고 색은 안 건드림 (저장소 밖 개인 파일). 그때그때 읽어서 앱을 안 껐다 켜도 바뀐 게 보임 (2026-12-20 사용자)
 const adjPresetFile = () => path.join(PATHS.userData, 'my-adj-presets.json');
@@ -4757,7 +4772,7 @@ function putAdjPreset(c, p) {
 function adjPaneHtml(c) {
   const ks = Object.keys(R.ADJ), gs = [...new Set(ks.map(k => R.ADJ[k].g))];
   const lutRow = () => { const f = (c.adj || {}).lutFile; return `<div class="row-btns"><button id="iLutPick" title="${f ? escapeHtml(f) : ''}">${f ? escapeHtml(path.basename(f)) : 'LUT 파일 고르기 (.cube)'}</button>${f ? '<button id="iLutClear">빼기</button>' : ''}</div>`; };
-  const mine = sec('adjp', '내 사전 설정', `<div class="row-btns">${adjPresets().map((p, i) => `<button data-adjp="${i}" title="${p.part === 'detail' ? '누르면 선명도·노이즈 제거만 들어가고 색은 그대로예요' : '누르면 고른 클립에 이 값이 들어가요'}. 오른쪽 클릭 = 지우기">${escapeHtml(p.name)}${p.part === 'detail' ? ' <span class="adj-part">세부만</span>' : ''}</button>`).join('')}<button id="iAdjSave" title="지금 조정값을 이름 붙여 저장해요">+ 지금 값 저장</button><button id="iAdjSaveD" title="선명도·노이즈 제거만 저장해요. 다른 클립에 넣어도 그 클립의 색은 안 바뀌어요">+ 세부만 저장</button></div>`);
+  const mine = sec('adjp', '내 사전 설정', `<div class="row-btns">${adjPresets().map((p, i) => `<button data-adjp="${i}" title="${p.part === 'detail' ? '누르면 선명도·노이즈 제거만 들어가고 색은 그대로예요' : '누르면 고른 클립에 이 값이 들어가요'}. 오른쪽 클릭 = 지우기">${escapeHtml(p.name)}${p.part === 'detail' ? ' <span class="adj-part">세부만</span>' : ''}</button>`).join('')}<button id="iAdjSave" title="지금 조정값을 이름 붙여 저장해요">+ 지금 값 저장</button><button id="iAdjSaveD" title="선명도·노이즈 제거만 저장해요. 다른 클립에 넣어도 그 클립의 색은 안 바뀌어요">+ 세부만 저장</button></div>`, { kf: `<button id="iAdjOrig" class="${adjOff ? 'on' : ''}" title="조정하기 전 원본을 잠깐 보여줘요. 한 번 더 누르면 조정한 화면으로 돌아와요. 넣어 둔 값은 안 지워지고, 내보낸 영상에는 조정이 그대로 들어가요">${ADJ_OFF_TX[+!!adjOff]}</button>` });
   return mine + gs.map((g, i) => sec('adj' + i, g, (g === 'LUT' ? lutRow() : '') + ks.filter(k => R.ADJ[k].g === g).map(k => prop(`<span class="adj-l" data-adj0="${k}" title="두 번 누르면 0으로">${R.ADJ[k].name}</span>`, 'adj_' + k, adjVal(c, k))).join(''), { reset: true })).join('') +
     `<div class="row-btns"><button id="iAdjCopy">조정 복사</button><button id="iAdjPaste" ${adjClip === undefined ? 'disabled' : ''}>조정 붙여넣기</button><button id="iAdjClear">모두 초기화</button></div>
     <div class="row-btns"><button id="iAdjTrack" title="같은 줄에 있는 영상·사진 전부를 지금 값과 똑같이 맞춰요">같은 줄 전체에 적용</button></div>
@@ -5348,6 +5363,10 @@ function bindInspector(c) {
     adjAct(adjCs(), o => { setAdj(o, 'lutFile', f); if (!adjVal(o, 'lut')) setAdj(o, 'lut', 100); });
   };
   if (q('#iLutClear')) q('#iLutClear').onclick = () => adjAct(adjCs(), o => { setAdj(o, 'lutFile', 0); setAdj(o, 'lut', 0); });
+  if (q('#iAdjOrig')) q('#iAdjOrig').onclick = () => {
+    if (!adjOff && !selClips().some(o => o.adj)) { toast('조정한 값이 없어요 — 지금 화면이 원본이에요'); return; }
+    setAdjOff(!adjOff);
+  };
   if (q('#iAdjCopy')) {
     q('#iAdjCopy').onclick = () => { adjClip = c.adj ? clone(c.adj) : null; q('#iAdjPaste').disabled = false; toast('조정값 복사 — 다른 클립을 고르고 「조정 붙여넣기」', 2000); };
     q('#iAdjPaste').onclick = () => { adjAct(adjCs(), o => putAdj(o, adjClip)); };

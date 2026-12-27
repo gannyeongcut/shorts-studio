@@ -385,7 +385,8 @@ function drawText(ctx, clip, tf, W, H, lt) {
       drawText(c2, plain, tf, W, H, lt);
       // 글자가 있는 대략의 칸 (캔버스 픽셀) — 효과가 이 안만 처리하면 가벼움
       const b = textBounds(c2, clip, tf, W, H), [cx, cy] = clipCenter(W, H, tf), sc = Math.hypot(M.a, M.b) || 1;
-      const r = tf.rot ? Math.hypot(b.w, b.h) / 2 : 0, hw = (r || b.w / 2) * sc + 40 * sc, hh = (r || b.h / 2) * sc + 40 * sc;
+      const g = clip.bg && clip.bg.tail ? ((clip.bg.tailSize == null ? 0.5 : clip.bg.tailSize) + Math.max(clip.bg.padX || 0, clip.bg.padY || 0) + Math.max(Math.abs(clip.bg.ox || 0), Math.abs(clip.bg.oy || 0)) + (clip.bg.lineW || 0)) * fontPxOf(clip, W) * tf.scale : 0;   // 말꼬리까지
+      const r = tf.rot ? Math.hypot(b.w, b.h) / 2 : 0, hw = ((r || b.w / 2) + 40 + g) * sc, hh = ((r || b.h / 2) + 40 + g) * sc;
       const px = M.a * cx + M.c * cy + M.e, py = M.b * cx + M.d * cy + M.f;
       const x0 = Math.max(0, Math.floor(px - hw)), y0 = Math.max(0, Math.floor(py - hh));
       const rect = { x: x0, y: y0, w: Math.min(cw, Math.ceil(px + hw)) - x0, h: Math.min(chh, Math.ceil(py + hh)) - y0, fontPx: fontPxOf(clip, W) * tf.scale * sc };
@@ -582,7 +583,7 @@ function drawTextOnce(ctx, clip, tf, W, H) {
     stroke ? ctx.strokeText(ch, -cw / 2, 0) : ctx.fillText(ch, -cw / 2, 0);
     ctx.restore();
   };
-  // 배경(clip.bg = { color, alpha, padX, padY, radius, ox, oy, mode }) — 여백·오프셋은 글자 크기 배수, radius 0~1(1=알약)
+  // 배경(clip.bg = { color, alpha, padX, padY, radius, ox, oy, mode, lineW, lineColor, tail, tailSize }) — 여백·오프셋은 글자 크기 배수, radius 0~1(1=알약)
   // mode 'block' = 글자 전체를 한 상자, 'lines' = 줄마다 글자 폭에 맞춘 상자(겹친 곳은 한 번만 칠해 진해지지 않음). 그림자 안 받음
   // 빗살 빛(clip.rays = { color, alpha, w, h, angle, density, glow }) — 글자 뒤에 만화식 빗살 + 가운데 빛 번짐. w·h 는 글자 덩어리 폭·높이 배수. shape:'glyph' 면 글자 모양을 따라 뻗음(len)
   const ry = clip.rays;
@@ -614,11 +615,38 @@ function drawTextOnce(ctx, clip, tf, W, H) {
       return { l: x0, r: x0 + lw, t: -blockH / 2 + lineH * li, b: -blockH / 2 + lineH * (li + 1) };
     });
     const rects = bg.mode === 'lines' ? boxes.filter(b => b.r > b.l) : [{ l: Math.min(...boxes.map(b => b.l)), r: Math.max(...boxes.map(b => b.r)), t: -blockH / 2, b: blockH / 2 }];
+    const box = (b) => { const w = b.r - b.l + padX * 2, h = b.b - b.t + padY * 2; ctx.roundRect(b.l - padX + ox, b.t - padY + oy, w, h, Math.min(w, h) / 2 * rad); };
+    const bgA = bg.alpha == null ? 1 : bg.alpha, lw = (bg.lineW || 0) * px;
+    // 말꼬리(bg.tail 'left'|'right' = 아래쪽 왼·오른쪽, 'sideL'|'sideR' = 옆, tailSize = 글자 크기 배수) — 아래쪽은 마지막 상자에서, 옆은 그쪽으로 가장 튀어나온 상자의 세로 가운데에서(위아래로 안 넘침). 상자와 같은 방향(시계)으로 그려야 겹친 곳이 안 뚫림
+    const tail = !rects.length ? null : bg.tail === 'sideL' || bg.tail === 'sideR' ? () => {
+      const left = bg.tail === 'sideL', out = (b) => left ? -b.l : b.r, mid = (b) => Math.abs((b.t + b.b) / 2), b = rects.reduce((p, q) => { const d = out(q) - out(p); return d > 0.5 || d > -0.5 && mid(q) < mid(p) ? q : p; });
+      const w = b.r - b.l + padX * 2, h = b.b - b.t + padY * 2, s = (bg.tailSize == null ? 0.5 : bg.tailSize) * px, bw = Math.min(s * 0.8, h * 0.45), cy = (b.t + b.b) / 2 + oy, y0 = cy - bw / 2, y1 = cy + bw / 2;
+      const d = left ? -1 : 1, x = left ? b.l - padX + ox : b.r + padX + ox, inn = x - d * Math.min(w, h) * 0.3, tx = x + d * s, ty = cy - bw * 0.45, c0 = [x + d * s * 0.45, cy - bw * 0.42], c1 = [x + d * s * 0.6, cy + bw * 0.1];   // 끝이 위를 향함.   // c0 = 윗변, c1 = 아랫변이 휘는 점
+      const p = left ? [y1, c1, c0, y0] : [y0, c0, c1, y1];
+      ctx.moveTo(inn, p[0]); ctx.lineTo(x, p[0]); ctx.quadraticCurveTo(...p[1], tx, ty); ctx.quadraticCurveTo(...p[2], x, p[3]); ctx.lineTo(inn, p[3]); ctx.closePath();
+    } : bg.tail === 'left' || bg.tail === 'right' ? () => {
+      const b = rects[rects.length - 1], w = b.r - b.l + padX * 2, h = b.b - b.t + padY * 2, l = b.l - padX + ox, y = b.b + padY + oy, s = (bg.tailSize == null ? 0.5 : bg.tailSize) * px;
+      const bw = Math.min(s * 0.8, w * 0.45), at = Math.min(Math.max(Math.min(w, h) / 2 * rad, bw * 0.45), (w - bw) / 2), left = bg.tail === 'left';   // at = 상자 끝에서 띄우기 (둥근 모서리는 피함)
+      const L = left ? l + at : l + w - at - bw, R = L + bw, tx = left ? L - s * 0.35 : R + s * 0.35, ty = y + s, near = left ? L + bw * 0.1 : R - bw * 0.1, far = left ? L + bw * 0.6 : R - bw * 0.6;
+      ctx.moveTo(L, y - h * 0.3); ctx.lineTo(R, y - h * 0.3); ctx.lineTo(R, y);
+      ctx.quadraticCurveTo(left ? far : near, y + s * (left ? 0.75 : 0.5), tx, ty); ctx.quadraticCurveTo(left ? near : far, y + s * (left ? 0.5 : 0.75), L, y); ctx.closePath();
+    } : null;
+    // 배경 테두리(bg.lineW = 글자 크기 배수, 0 = 없음) — 상자 바깥으로 두름. 불투명도는 안쪽 색에만. 줄마다 모드에서 겹친 줄은 바깥 윤곽만
+    if (lw > 0) {
+      ctx.save();
+      if (bgA < 1) for (const b of rects) { ctx.beginPath(); ctx.rect(-1e5, -1e5, 2e5, 2e5); box(b); ctx.clip('evenodd'); }
+      if (bgA < 1 && tail) { ctx.beginPath(); ctx.rect(-1e5, -1e5, 2e5, 2e5); tail(); ctx.clip('evenodd'); }   // 안이 비치면 상자 바깥에만 그림
+      ctx.strokeStyle = bg.lineColor || '#ffffff'; ctx.lineWidth = lw * 2; ctx.lineJoin = rad > 0 ? 'round' : 'miter';
+      ctx.beginPath(); for (const b of rects) box(b); ctx.stroke();
+      if (tail) { ctx.lineJoin = 'round'; ctx.beginPath(); tail(); ctx.stroke(); }
+      ctx.restore();
+    }
     ctx.save();
-    ctx.globalAlpha *= bg.alpha == null ? 1 : bg.alpha;
+    ctx.globalAlpha *= bgA;
     ctx.fillStyle = bg.color || '#000000';
     ctx.beginPath();
-    for (const b of rects) { const w = b.r - b.l + padX * 2, h = b.b - b.t + padY * 2; ctx.roundRect(b.l - padX + ox, b.t - padY + oy, w, h, Math.min(w, h) / 2 * rad); }
+    for (const b of rects) box(b);
+    if (tail) tail();
     ctx.fill();
     ctx.restore();
   }

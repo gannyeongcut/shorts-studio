@@ -9,7 +9,7 @@
 - 글자: text, color, size, maxWidth(줄바꿈 폭, 화면 폭 비율).
 - stroke: 글자 테두리 {color, w(글자 크기 배수, 보통 0.06)}
 - shadow: 그림자 {color, alpha, dist, blur(글자 크기 배수), angle, repeat(겹쳐 번짐 진하게 1~6)}
-- bg: 배경 {color, alpha(0~1), padX·padY(여백, 글자 크기 배수 — 기본 0.14), radius(0~1, 1=알약 모양, 기본 0), ox·oy(옮김, 글자 크기 배수, y 위가 +), mode("block"=전체 한 상자 | "lines"=줄마다)}
+- bg: 배경 {color, alpha(0~1), padX·padY(여백, 글자 크기 배수 — 기본 0.14), radius(0~1, 1=알약 모양, 기본 0), ox·oy(옮김, 글자 크기 배수, y 위가 +), mode("block"=전체 한 상자 | "lines"=줄마다), lineW(테두리 두께, 글자 크기 배수, 기본 0=없음), lineColor(테두리 색), tail(말꼬리 "left"|"right"=상자 아래쪽 왼·오른쪽, "sideL"|"sideR"=왼·오른쪽 옆, ""=없음), tailSize(말꼬리 크기, 글자 크기 배수, 기본 0.5)}
 - glow: 글로우 {color, strength(채도 0~100), range(범위 0~100), ox·oy(-100~100)}
 - stroke·shadow·bg·glow: null = 빼기, 객체면 준 값만 바꿈.
 - anim: 글자 애니메이션 {in?, out?(state 의 text_anims 의 key, null=빼기), inDur?, outDur?(초, 기본 0.8·0.5), cursor?("_"|"|"|""), blink?} — anim:null 이면 전부 빼기.

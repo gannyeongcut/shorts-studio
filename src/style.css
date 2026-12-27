@@ -836,6 +836,7 @@ input[type=range][data-k="adj_hue"]::-webkit-slider-thumb { margin-top: -5px; }
 .clip.floating { position: absolute; z-index: 9; pointer-events: none; opacity: .85; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
 
 /* 배경 모양 고르기 (캡컷 「배경」 위 두 칸) */
+.prow .pc.bgtails { flex-wrap: wrap; gap: 6px; }
 .bgmodes { display: flex; gap: 12px; margin: 2px 0 14px; }
 .bgmodes button { width: 60px; height: 60px; padding: 0; justify-content: center; background: var(--panel2); border: 1.5px solid transparent; border-radius: 8px; }
 .bgmodes button.on { border-color: var(--accent); }

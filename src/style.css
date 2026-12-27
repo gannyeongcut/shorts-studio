@@ -90,8 +90,9 @@ body { display: grid; grid-template-rows: 34px minmax(0,1fr) 5px var(--tl-h); gr
 .fx-box { aspect-ratio: 4/3; border-radius: 5px; border: 2px solid transparent; display: flex; align-items: center; justify-content: center; color: #e8e8ea; font-size: 13px; font-weight: 600; letter-spacing: .5px;
   background: repeating-linear-gradient(0deg, rgba(0,0,0,.35) 0 2px, transparent 2px 5px), linear-gradient(180deg, #5a5a5e, #2a2a2d); text-shadow: -2px 0 rgba(255,60,60,.7), 2px 0 rgba(60,120,255,.7); }
 .tpl-btn:hover .fx-box { border-color: #4a4a4f; }
-#shapeList { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+#shapeList, #stickerList { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
 .tpl-box.shape { aspect-ratio: 1; } .tpl-box.shape canvas { width: 58%; height: auto; aspect-ratio: 1; background: none; }
+.tpl-box.sticker { aspect-ratio: 1; overflow: hidden; } .tpl-box.sticker canvas { width: 100%; height: 100%; aspect-ratio: 1; background: none; }
 .clip.image.shape .thumbs { background-color: #1d4a4d; background-repeat: no-repeat; background-position: 4px center; background-size: auto 78%; }
 #textPresetList { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
 .preset-btn { display: flex; flex-direction: column; align-items: stretch; text-align: center; padding: 0; background: none; }

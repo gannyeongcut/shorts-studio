@@ -3750,12 +3750,15 @@ function transTargets() {
   return out.sort((a, b) => a[0] - b[0]).slice(0, 1).map(x => x[1]);
 }
 const TRANS_DIRS = [['left', '←', '왼쪽으로'], ['right', '→', '오른쪽으로'], ['up', '↑', '위로'], ['down', '↓', '아래로']];   // 화면이 움직이는 쪽
+// 전환마다 마지막으로 맞춘 길이를 이 컴퓨터에 기억 → 다음에 그 전환을 넣을 때 그 길이로 (2026-12-27 사용자)
+function transDurs() { try { const o = JSON.parse(localStorage.getItem('transDurs') || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } }
+const transDur = (type) => { const v = +transDurs()[type]; return v >= 0.1 && v <= 2 ? v : R.TRANS[type].dur; };
 function applyTrans(bs, type, dur, dir) {
   const before = snapshot();
   for (const b of bs) {
     const a = R.prevCut(project, b);
     const d = dir || (b.trans && b.trans.dir);   // 슬라이드 ↔ 휩 팬으로 바꿔도 고른 방향 그대로
-    if (!type || !a) delete b.trans; else b.trans = { type, dur: dur || R.TRANS[type].dur, with: a.id, ...(R.TRANS[type].dir ? { dir: d || 'left' } : {}) };
+    if (!type || !a) delete b.trans; else b.trans = { type, dur: dur || transDur(type), with: a.id, ...(R.TRANS[type].dir ? { dir: d || 'left' } : {}) };
   }
   commit(before); renderTimeline(); refreshTransPane(true); requestDraw();
 }
@@ -3788,7 +3791,7 @@ function bindTransPane() {
   pane.querySelectorAll('[data-tr]').forEach(el => el.onclick = () => { const bs = transTargets(); if (bs.length) applyTrans(bs, el.dataset.tr); else toast('전환을 넣을 자리가 없어요. 같은 줄에 컷 두 개를 빈틈 없이 붙여 주세요'); });   // 넣기만 함 — 재생은 사용자가 (2026-12-19)
   pane.querySelectorAll('[data-trdir]').forEach(el => el.onclick = () => { const bs = transTargets().filter(transOf); if (bs.length) applyTrans(bs, bs[0].trans.type, +bs[0].trans.dur, el.dataset.trdir); });
   const d = pane.querySelector('#iTrDur');
-  if (d) { d.oninput = () => { pane.querySelector('#iTrDurV').textContent = (+d.value).toFixed(1) + 's'; }; d.onchange = () => { const bs = transTargets().filter(transOf); if (bs.length) applyTrans(bs, bs[0].trans.type, +d.value); }; }
+  if (d) { d.oninput = () => { pane.querySelector('#iTrDurV').textContent = (+d.value).toFixed(1) + 's'; }; d.onchange = () => { const bs = transTargets().filter(transOf); if (!bs.length) return; const type = bs[0].trans.type; localStorage.setItem('transDurs', JSON.stringify({ ...transDurs(), [type]: +d.value })); applyTrans(bs, type, +d.value); }; }
   const pl = pane.querySelector('#iTrPlay'); if (pl) pl.onclick = () => previewTrans(transTargets()[0]);
   paintRanges(pane);
 }

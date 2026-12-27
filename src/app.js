@@ -4976,6 +4976,7 @@ function renderInspectorInner() {
         ${prop('세로 늘리기', 'scaleY', c.scaleY == null ? 1 : c.scaleY)}
         ${prop('자간', 'letterSpacing', c.letterSpacing || 0)}
         ${prop('줄 간격', 'lineSpacing', c.lineSpacing || 0)}`) +
+      transformSec() +
       sec('fx', '자막 효과', `<div class="row-btns"><button id="iFxPop">등장 효과</button><button id="iFxBang">등장 + 「!」 떨림</button><button id="iFxOff">효과 빼기</button></div>
         <div class="mini">쇼츠 도구(add_text_motion)와 같은 값: 등장 0.8배 → 1.08배(0.05초) → 제 크기(0.083초). 「!」가 있으면(분홍 빼고) 0.5초 한 바퀴 위치 떨림을 끝까지 반복.</div>
         <label class="chkrow"><input type="checkbox" id="iFitW" ${c.fitWidth ? 'checked' : ''}> 제목 폭 맞추기 — 가장 긴 줄이 화면 폭 95%가 되게 글자 크기 자동</label>`) +
@@ -4994,8 +4995,7 @@ function renderInspectorInner() {
       sec('tone2', '두 가지 색 (위·아래)', c.tone2 ? `<div class="prow inline"><div class="pl">다른 색</div><div class="pc">${colorBtn('iT2Color', c.tone2.color || '#ffffff')} <select id="iT2Side"><option value="bottom" ${c.tone2.side !== 'top' ? 'selected' : ''}>아래쪽에</option><option value="top" ${c.tone2.side === 'top' ? 'selected' : ''}>위쪽에</option></select></div></div>
         <div class="prow inline"><div class="pl">경계 위치</div><div class="pc"><input type="range" id="iT2Line" ${c.tone2.em ? 'min="-0.6" max="0.6" step="0.01"' : 'min="-0.06" max="0.06" step="0.002"'} value="${c.tone2.line || 0}"></div></div>
         <div class="prow inline"><div class="pl">흐림</div><div class="pc"><input type="range" id="iT2Feather" ${c.tone2.em ? 'min="0" max="3" step="0.05"' : 'min="0" max="0.5" step="0.01"'} value="${c.tone2.feather || 0}"></div></div>
-        <div class="mini">글자 가운데를 지나는 선 한쪽을 다른 색으로 — 테두리·그림자도 그쪽 모양으로 바꾸려면 프리셋에서 가져오세요.</div>` : '', { check: !!c.tone2 }) +
-      transformSec()]);
+        <div class="mini">글자 가운데를 지나는 선 한쪽을 다른 색으로 — 테두리·그림자도 그쪽 모양으로 바꾸려면 프리셋에서 가져오세요.</div>` : '', { check: !!c.tone2 })]);
     panes.push(['anim', '애니메이션', animPaneHtml(c)]);
   } else if (c.type === 'video' || c.type === 'image' || c.type === 'compound') {
     const segIdx = segSel[c.type] || 0;

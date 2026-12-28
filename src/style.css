@@ -873,7 +873,7 @@ html.lay .phead { display: none; }   /* 플레이어 머리줄 없앰 — 그만
 html.lay #center { overflow: visible; position: relative; z-index: 4; margin-bottom: -35px; }
 html.lay #transport { position: absolute; left: 0; right: 0; bottom: 6px; height: auto; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 10px; pointer-events: none; z-index: 5; }
 html.lay #transport > * { pointer-events: auto; }
-html.lay #transport .tp-mid, html.lay #transport .rate, html.lay #transport .ratio { display: none; }
+html.lay #transport .tp-mid, html.lay #transport .ratio { display: none; }   /* 재생 배속(1×)은 대신할 단축키가 없어서 다시 보임 (2026-12-23 사용자) */
 html.lay #transport .tc { white-space: nowrap; gap: 4px; }
 html.lay #transport .tp-right { flex-direction: column; }
 html.lay #tlTools { height: 30px; }   /* 재생 줄 위아래 여백 줄임 — 줄인 만큼 미리보기 크게 (2026-12-19) */

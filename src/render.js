@@ -534,6 +534,27 @@ function raysGlyphCanvas(clip, lines, px, ry) {
   raysGlyphCache.set(key, out);
   return out;
 }
+// 오른쪽 위 귀가 접힌 배경 상자: bg.cut(접힌 귀 크기) · cutColor(접힌 면) · cutShade(접힌 면 그늘) · drop { alpha, y, blur }(상자 그림자) · mark { kind: 'full'|'half'|'ring'|'dots', color, x, r }(상자 왼쪽 안의 동그라미). 길이는 모두 글자 크기 배수
+function foldBox(ctx, x, y, w, h, px, bg) {
+  const c = Math.min(bg.cut * px, w, h), X = x + w - c, d = bg.drop, m = bg.mark;
+  const poly = (pts) => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); };
+  ctx.save();
+  if (d) { ctx.shadowColor = `rgba(0,0,0,${d.alpha})`; ctx.shadowOffsetY = d.y * px; ctx.shadowBlur = d.blur * px; }
+  poly([[x, y], [X, y], [x + w, y + c], [x + w, y + h], [x, y + h]]); ctx.fill();
+  ctx.restore();
+  if (bg.cutColor) {
+    const q = c * 0.15;
+    ctx.fillStyle = bg.cutColor; ctx.beginPath(); ctx.moveTo(X, y); ctx.lineTo(x + w, y + c); ctx.lineTo(X + q, y + c); ctx.quadraticCurveTo(X, y + c, X, y + c - q); ctx.closePath(); ctx.fill();
+    if (bg.cutShade) { ctx.fillStyle = bg.cutShade; poly([[X, y], [x + w, y + c], [x + w - c * 0.304, y + c]]); ctx.fill(); }
+  }
+  if (m) {
+    const mx = x + m.x * px, my = y + h / 2, r = m.r * px, T = Math.PI * 2; ctx.fillStyle = ctx.strokeStyle = m.color; ctx.lineWidth = r * 0.294; ctx.beginPath();
+    if (m.kind === 'full') { ctx.arc(mx, my, r, 0, T); ctx.fill(); }
+    else if (m.kind === 'half') { ctx.arc(mx, my, r, T / 4, T * 3 / 4); ctx.closePath(); ctx.fill(); ctx.beginPath(); ctx.arc(mx, my, r * 0.941, 0, T); ctx.stroke(); }
+    else if (m.kind === 'ring') { ctx.arc(mx, my, r * 0.941, 0, T); ctx.stroke(); }
+    else { ctx.lineCap = 'round'; ctx.setLineDash([r * 0.412, r * 0.382]); ctx.arc(mx, my, r * 0.941, 0, T); ctx.stroke(); ctx.setLineDash([]); }
+  }
+}
 function drawTextOnce(ctx, clip, tf, W, H) {
   const text = clip.text == null ? '' : String(clip.text);
   const px = fontPxOf(clip, W) * tf.scale;
@@ -633,8 +654,8 @@ function drawTextOnce(ctx, clip, tf, W, H) {
     ctx.save();
     ctx.globalAlpha *= bg.alpha == null ? 1 : bg.alpha;
     ctx.fillStyle = bg.color || '#000000';
-    boxPath(linesMode ? 0 : lw);
-    ctx.fill();
+    if (bg.cut > 0 && !linesMode) foldBox(ctx, rects[0].l - padX + ox, rects[0].t - padY + oy, rects[0].r - rects[0].l + padX * 2, rects[0].b - rects[0].t + padY * 2, px, bg);
+    else { boxPath(linesMode ? 0 : lw); ctx.fill(); }
     ctx.restore();
     if (lw && !linesMode) drawLine();
     ctx.restore();

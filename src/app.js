@@ -7,6 +7,7 @@ const os = require('os');
 const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 const R = require('./render.js');
+const LIVE = require('./live.js');   // 바로 재생(장면 코드) — 2026-12-27
 
 const $ = (s) => document.querySelector(s);
 // 맥: 윈도우의 Ctrl 자리는 Command(⌘), Alt 자리는 Option(⌥). 맥의 Control+클릭은 우클릭이라 쓰지 않음
@@ -750,8 +751,9 @@ function paintLane(cv, c, laneH) {
   }
 }
 // 방금 만든 파일은 백신 검사 등으로 잠깐 잠겨 있을 수 있어 이름 바꾸기를 몇 번 다시 해 봄
+// 2026-12-27: renameSync 는 백신이 검사하는 동안(6초쯤) 앱 전체가 멈춰서 기다리는 방식만 비동기로
 async function renameRetry(a, b) {
-  for (let i = 0; i < 12; i++) { try { fs.renameSync(a, b); return true; } catch (e) { if (!/EBUSY|EPERM|EACCES/.test(e.code || '')) throw e; await new Promise(r => setTimeout(r, 250)); } }
+  for (let i = 0; i < 12; i++) { try { await fs.promises.rename(a, b); return true; } catch (e) { if (!/EBUSY|EPERM|EACCES/.test(e.code || '')) throw e; await new Promise(r => setTimeout(r, 250)); } }
   fs.copyFileSync(a, b); try { fs.unlinkSync(a); } catch { } return true;
 }
 const proxyCache = new Map();   // 원본 경로 → 만들어진 미리듣기 파일 경로
@@ -1857,6 +1859,7 @@ function sourceFor(clip) {
   const m = mediaById(clip.mediaId);
   if (!m) return null;
   if (m.type === 'image') { const im = imageNow(resolveMediaPath(m)); return im ? { src: im, w: im.naturalWidth, h: im.naturalHeight } : null; }
+  if (m.live) { const s = LIVE.source(m, clip, T(), player.playing, player.rate); if (s) return s; }   // 바로 재생: 장면 코드를 그 자리에서 그린 것 (live.js)
   if (vpHandles(clip)) return VP.source(clip, T(), player.playing);
   const e = player.els.get(clip.id);
   if (!e) return null;
@@ -1897,6 +1900,7 @@ function clipBox(c, tf) {
   return { cx, cy, w: mw * s, h: mh * s };
 }
 
+LIVE.setRedraw(() => { needDraw = true; });
 let lastUiTime = -1, lastPlayFi = -1;
 function loop() {
   if (player.playing) {
@@ -1924,7 +1928,7 @@ function loop() {
     needDraw = false;
     player.sync(false);
     fitStage();
-    const pre = PRE.source();   // 미리 그려 둔 구간을 재생 중이면 그 영상 (prerender.js)
+    const pre = LIVE.has(project) ? null : PRE.source();   // 미리 그려 둔 구간을 재생 중이면 그 영상 (prerender.js)
     if (pre) sctx.drawImage(pre, 0, 0, stage.width, stage.height); else R.renderFrame(sctx, project, T(), sourceFor, { scale: stageScale() });
     drawOverlay();
     if (time !== lastUiTime) { updatePlayheadUI(); lastUiTime = time; }
@@ -6505,12 +6509,19 @@ function renderMemoPane(scrollSel) {
     </div>` : '';
   const seg = `<div class="memo-seg"><button class="sg-b${memoSide === 'req' ? ' on' : ''}" data-side="req" title="내가 Claude에게 — 내 메모 (「메모 처리해」에서 Claude가 읽는 칸)">요청<span class="sg-n">${nReq}</span></button><button class="sg-b${memoSide === 'rep' ? ' on' : ''}" data-side="rep" title="Claude가 나에게 — 확인 필요·Claude 메모">보고<span class="sg-n">${nRep}</span></button></div>`;
   const topH = +localStorage.getItem('memoTopH') || 0;
+  // 다시 그려도 보던 자리 그대로 (2026-12-28) — 요청·보고, 남은·완료, 항목마다 따로 기억. 새 메모 쓰는 칸은 맨 위에서 열고, 다 쓰면 보던 자리로
+  const sc = box._sc = box._sc || {}, sk = [projFolder || '', memoSide, memoList, memoFilter, memoEdit === 'new' ? 'new' : ''].join('|');
+  const keepSc = () => { for (const [q, k] of [['.memo-bot', box._sk], ['.memo-top', 'top|' + box._sf]]) { const el = box.querySelector(q); if (el && el.clientHeight && box._sk) sc[k] = el.scrollTop; } };   // 숨은 탭은 0으로 읽혀서 안 적음
+  keepSc(); if (memoEdit === 'new' && box._sk !== sk) sc[sk] = 0;
+  box._sk = sk; box._sf = projFolder || '';
   box.innerHTML = `${briefBlock ? briefBlock.replace('<div class="memo-brief memo-top" style="', `<div class="memo-brief memo-top" style="${topH ? `height:${topH}px;` : ''}`) + '<div class="memo-split" title="끌어서 위·아래 칸 높이 바꾸기 (두 번 누르면 자동)"></div>' : ''}<div class="memo-bot" style="font-size:${12 * zbo}px">${seg}
     <div class="memo-head"><div class="memo-lists"><button class="ml-b${memoList === 'open' ? ' on' : ''}" data-list="open">남은 ${open.length}</button><button class="ml-b${memoList === 'done' ? ' on' : ''}" data-list="done" title="완료로 표시한 메모 — 다시 꺼내 볼 수 있어요">완료 ${done.length}</button></div><span class="memo-head-r">${zBtn('bot', zbo)}${memoSide === 'req' ? '<button class="ghost-btn memo-add" title="지금 재생선 자리에 메모 (M)">+ 메모 (M)</button>' : ''}</span></div>
     ${memoEdit === 'new' ? `<div class="brief-note memo-n sel"><div class="memo-body"><span class="bn-t" title="${fmtTC(memoNewT)}">${memoT(memoNewT)}${memoNewT2 ? `<span class="bn-t2">~${memoT(memoNewT2)}</span>` : ''}</span>${areaChips(memoEdArea)}<textarea class="memo-ed" rows="3" placeholder="예: 여기 말끝 잘림 / 이 컷 빼 / 자막 늦음"></textarea></div>${memoSideEd('남기기')}</div>` : ''}
     ${cur.length ? `<div class="memo-filter">${[['all', '전부', '모든 항목']].concat(MEMO_AREA).map(([k, l, h]) => { const c = k === 'all' ? cur.length : cur.filter(n => areaOf(n) === k).length; return c || k === 'all' || memoFilter === k ? `<button class="ma-chip${memoFilter === k ? ' on' : ''}" data-filter="${k}" title="${h}">${l} ${c}</button>` : ''; }).join('')}</div>` : ''}
     ${shown.map(row).join('') || (memoEdit === 'new' ? '' : cur.length ? '<div class="mini memo-empty">이 항목엔 메모가 없어요.</div>' : memoList === 'done' ? '<div class="mini memo-empty">완료한 메모가 없어요.</div>' : (memoSide === 'rep' ? '<div class="mini memo-empty">Claude가 남긴 확인 필요·메모가 없어요.</div>' : '<div class="mini memo-empty">남은 메모가 없어요. 영상을 보다가 M 키로 남기면 여기 모여요.</div>'))}
     ${memoSide === 'req' && memoList === 'open' ? askBar(open) : ''}</div>`;
+  box._scBack = () => { for (const [q, k] of [['.memo-bot', sk], ['.memo-top', 'top|' + box._sf]]) { const el = box.querySelector(q); if (!el) continue; el.scrollTop = sc[k] || 0; el.onscroll = () => { if (el.clientHeight) sc[k] = el.scrollTop; }; } };
+  box._scBack();
   // 손잡이
   // 위·아래 칸 경계 끌기 — 위 칸 높이(이 컴퓨터에 기억)
   const sp = box.querySelector('.memo-split'), top = box.querySelector('.memo-top');
@@ -7645,6 +7656,7 @@ function showLeftTab(tab) {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === tab));
   document.querySelectorAll('.tab-body').forEach(x => x.classList.toggle('hidden', x.id !== 'tab-' + tab));
   document.querySelectorAll('.subnav').forEach(x => x.classList.toggle('hidden', x.id !== 'subnav-' + tab));
+  if (tab === 'memo') { const mp = $('#memoPane'); if (mp && mp._scBack) mp._scBack(); }   // 다른 탭에 있는 동안 다시 그려졌어도 보던 자리로
   refreshTransPane(true); transBadges();   // 전환 탭을 열고 닫으면 타임라인의 「들어갈 자리」 표시도 같이
 }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showLeftTab(b.dataset.tab));
@@ -8056,6 +8068,7 @@ function showSettings() {
     ['proxy4k', '4K 영상도 1080p 미리보기 사본 만들기 — 프로젝트를 처음 열 때 기다리는 대신 재생선 끌기·컷 넘기기가 부드러움 (내보내기는 원본)', false],
     ['proxyAll', '모든 영상 미리보기 사본 만들기 (1080p도) — 재생선을 빠르게 왔다갔다 할 때 멈칫하지 않음. 처음 한 번 기다리고 디스크를 더 씀 (10분 넘는 영상은 빼고, 내보내기는 원본)', false],
     ['feelNew', '새 편집 손맛(시험) — 프레임 칸에 맞춰 끌기 · 손떨림 무시 · 확대할 때 재생선 고정 · 재생 중 부드럽게 따라가기 · 아무것도 안 고르고 자르면 재생선 위 전부 · 여러 클립에 키프레임·휠 같이', false],
+    ...(project && project.media && project.media.some(m => m.live) ? [['livePlay', '바로 재생 — 장면 코드가 붙은 영상은 뽑은 파일 대신 장면을 그 자리에서 그려 보여 줌 (끄면 파일 화면. 내보내기는 늘 파일)', true]] : []),
     ['newPlayer', '새 재생기(시험) — 영상·소리를 강냉컷이 직접 풀어서 짧은 컷이 많아도 안 끊기게 (끄면 기본 재생기)', false]
   ];
   const on = (k, def) => { const v = localStorage.getItem(k); return v == null ? def : v === '1'; };

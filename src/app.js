@@ -2030,7 +2030,7 @@ function selGeom(c) {
   const bottom = pt(0, hh);
   const off = 26; // 회전 손잡이: 상자 아래쪽으로 26px
   const rotH = [bottom[0] - sin * off, bottom[1] + cos * off];
-  const sides = c.type === 'text' ? [pt(-hw, 0), pt(hw, 0)] : c.shape && !isSticker(c) ? [pt(-hw, 0), pt(hw, 0), pt(0, -hh), pt(0, hh)] : [];   // 글자: 좌우 손잡이로 상자 폭(줄 바꿈 폭) 조절 · 도형: 네 변 손잡이로 가로·세로 따로
+  const sides = c.type === 'text' ? [pt(-hw, 0), pt(hw, 0)] : c.shape && !isSticker(c) || Math.min(b.w, b.h) * sr.w / project.width >= 36 ? [pt(-hw, 0), pt(hw, 0), pt(0, -hh), pt(0, hh)] : [];   // 글자: 좌우 손잡이로 상자 폭(줄 바꿈 폭) 조절 · 도형: 가로·세로 따로 · 영상·그림: 비율 그대로 크기 (상자가 너무 작으면 모서리와 겹쳐서 뺌)
   return { c, tf, b, sr, corners, center, rotH, sides, a };
 }
 // 「불러오는 중」은 보여 줄 장면이 하나도 없어 화면이 빌 때만 (앞 장면이라도 보이면 안 띄움 — 가려서 더 느려 보임), 1초 넘게 걸릴 때만
@@ -2406,6 +2406,16 @@ overlay.addEventListener('mousedown', (e) => {
   const group = !hd && selection.length > 1 ? nudgeTargets().filter(o => !isLocked(o)).map(o => [o, posBase(o)]) : [];
   let moved = false, axis = null;   // Shift 누른 채 끌면 처음 움직인 축(x/y)으로만
   const mB0 = (() => { try { const m = activeMask(c); if (!m || !m.type || m.type === 'none') return null; const g0 = selGeom(c); return g0 ? maskBoxProj(c, g0) : null; } catch { return null; } })();   // 마스크 화면 상자 (끌기 시작 때)
+  // 크기 손잡이: 잡은 쪽의 반대쪽(모서리면 맞은편 모서리, 변이면 맞은편 변 가운데)이 고정점. Alt = 가운데 고정 (2026-12-28 사용자)
+  const hv = !hd || hd.h === 'rot' ? null : hd.h === 'side' ? [[-1, 0], [1, 0], [0, -1], [0, 1]][hd.si] : [[-1, -1], [1, -1], [1, 1], [-1, 1]][hd.h];
+  const rad = tf0.rot * Math.PI / 180, rotV = (x, y) => [x * Math.cos(rad) - y * Math.sin(rad), x * Math.sin(rad) + y * Math.cos(rad)];
+  const posReset = () => { if (pos0) c.kfs.pos = clone(pos0); else if (c.kfs) delete c.kfs.pos; c.x = base0.x; c.y = base0.y; };   // 끌다가 Alt 를 누르거나 떼도 처음 자리에서 다시 셈
+  const centerTo = (cx, cy, all) => {   // 상자 가운데를 (cx, cy) 로
+    const x = tf0.x + (cx - b0.cx) / (project.width / 2), y = tf0.y - (cy - b0.cy) / (project.height / 2);
+    if (all) { shiftPos(c, x - tf0.x, y - tf0.y); return; }
+    if (sc0 && !(pos0 && pos0.length) && sc0.length > 1) c.kfs.pos = sc0.map(k => ({ t: k.t, x: base0.x, y: base0.y }));   // 확대 키프레임만 있던 클립: 다른 키프레임 때의 자리는 그대로 두려고 위치 키프레임도 같이 만듦
+    setTf(c, { x: +x.toFixed(6), y: +y.toFixed(6) });
+  };
   const mm = (ev) => {
     let [qx, qy] = stagePoint(ev);
     if (hd && hd.h === 'rot') {
@@ -2415,38 +2425,44 @@ overlay.addEventListener('mousedown', (e) => {
       if (ev.shiftKey) r = Math.round(r / 15) * 15;
       else if (!modKey(ev)) for (const s of [-180, -90, 0, 90, 180]) if (Math.abs(r - s) < 3) r = s;
       setTf(c, { rot: +r.toFixed(2) });
-    } else if (hd && hd.h === 'side' && c.shape) {   // 도형: 가운데 기준으로 그 방향 크기만
-      const a = tf0.rot * Math.PI / 180, dx = qx - b0.cx, dy = qy - b0.cy, cr = R.cropOf(c), v = hd.si > 1;
-      const half = Math.abs(v ? -dx * Math.sin(a) + dy * Math.cos(a) : dx * Math.cos(a) + dy * Math.sin(a)), keep = cr ? (v ? 1 - cr.t - cr.b : 1 - cr.l - cr.r) : 1;
-      c.shape[v ? 'h' : 'w'] = +clamp(half * 2 / (project.width * (tf0.scale || 1) * keep), 0.005, 8).toFixed(4); requestDraw();
-    } else if (hd && hd.h === 'side') {
+    } else if (hd && hd.h === 'side' && c.shape && !isSticker(c)) {   // 도형: 그 방향 크기만. 맞은편 변 고정, Alt = 가운데 고정
+      const cr = R.cropOf(c), v = hd.si > 1, keep = cr ? (v ? 1 - cr.t - cr.b : 1 - cr.l - cr.r) : 1, k = project.width * (tf0.scale || 1) * keep, mid = ev.altKey;
+      const [ux, uy] = rotV(...hv), out = (qx - b0.cx) * ux + (qy - b0.cy) * uy, half0 = (v ? b0.h : b0.w) / 2;   // out = 가운데에서 잡은 변 쪽으로 간 거리
+      const size = +clamp((mid ? Math.abs(out) * 2 : out + half0) / k, 0.005, 8).toFixed(4), d = mid ? 0 : size * k / 2 - half0;
+      c.shape[v ? 'h' : 'w'] = size; posReset(); if (!mid) centerTo(b0.cx + ux * d, b0.cy + uy * d);
+    } else if (hd && hd.h === 'side' && c.type === 'text') {
       // 가운데 기준 양쪽으로 같이 벌어짐. 상자 폭 = 마우스까지 거리 × 2 (회전된 상자 축 방향)
       const a = tf0.rot * Math.PI / 180, lx = Math.abs((qx - b0.cx) * Math.cos(a) + (qy - b0.cy) * Math.sin(a));
       const Wp = project.width * tf0.scale, minW = R.fontPxOf ? R.fontPxOf(c, project.width) * tf0.scale * 1.2 : 40;
       c.maxWidth = +(Math.max(lx * 2, minW) / Wp).toFixed(4); c.boxW = true; requestDraw();
     } else if (hd) {
-      const d0 = Math.hypot(px - b0.cx, py - b0.cy), d1 = Math.hypot(qx - b0.cx, qy - b0.cy);
+      const mid = ev.altKey, [ax, ay] = mid ? [0, 0] : [-hv[0], -hv[1]];   // 고정점 (상자 가운데 기준, -1~1)
+      const [ox, oy] = rotV(ax * b0.w / 2, ay * b0.h / 2), fx = b0.cx + ox, fy = b0.cy + oy;   // 고정점의 화면 자리
+      const [ux, uy] = rotV((hv[0] - ax) * b0.w / 2, (hv[1] - ay) * b0.h / 2), L = Math.hypot(ux, uy);   // 고정점 → 잡은 손잡이
+      const along = (x, y) => ((x - fx) * ux + (y - fy) * uy) / L, edge = hd.h === 'side';
+      const d0 = mid && !edge ? Math.hypot(px - fx, py - fy) : along(px, py), d1 = mid && !edge ? Math.hypot(qx - fx, qy - fy) : along(qx, qy);
       if (d0 > 1) {
         let s = clamp(tf0.scale * d1 / d0, 0.02, 30);
         stageGuides = [];
-        // 크기 바꿀 때 영상·그림 테두리가 화면 가장자리에 붙음 (Ctrl 누르면 안 붙음, 회전 0°·180°만) (2026-12-20 사용자)
+        // 크기 바꿀 때 움직이는 테두리가 화면 가장자리에 붙음 (Ctrl 누르면 안 붙음, 회전 0°·180°만) (2026-12-20 사용자)
         const r180 = ((tf0.rot % 180) + 180) % 180;
         if (!modKey(ev) && c.type !== 'text' && (r180 < 0.01 || r180 > 179.99)) {
-          const b1 = clipBox(c, { ...tf0, scale: 1 });
-          if (b1 && b1.w && b1.h) {
-            const W = project.width, H = project.height, thr = MASK_SNAP_PX / (stageRectIn().w / W);
-            let best = null;
-            for (const [X, half, key] of [[0, b1.w / 2, 'x'], [W, b1.w / 2, 'x'], [0, b1.h / 2, 'y'], [H, b1.h / 2, 'y']]) {
-              const ctr = key === 'x' ? b1.cx : b1.cy, need = Math.abs(X - ctr) / half;   // 이 배율이면 테두리가 X 에 닿음
-              const d = Math.abs(s - need) * half;   // 화면 픽셀(프로젝트 기준) 차이
-              if (need > 0 && d < thr && (!best || d < best.d)) best = { d, s: need, g: key === 'x' ? { x: X } : { y: X } };
-            }
-            if (best) { s = best.s; stageGuides.push(best.g); }
+          const W = project.width, H = project.height, thr = MASK_SNAP_PX / (stageRectIn().w / W), hw = b0.w / 2 / tf0.scale, hh = b0.h / 2 / tf0.scale;   // 배율 1일 때 반폭·반높이
+          let best = null;
+          for (const [key, X, f, half, o] of [['x', 0, fx, hw, ox], ['x', W, fx, hw, ox], ['y', 0, fy, hh, oy], ['y', H, fy, hh, oy]]) for (const side of [-1, 1]) {
+            const k = side * half - o / tf0.scale;   // 배율 1마다 고정점에서 이 테두리까지 거리 (0 = 고정된 테두리)
+            if (Math.abs(k) < 1e-6) continue;
+            const need = (X - f) / k, d = Math.abs(s - need) * Math.abs(k);   // 이 배율이면 테두리가 X 에 닿음 · 화면 픽셀(프로젝트 기준) 차이
+            if (need >= 0.02 && d < thr && (!best || d < best.d)) best = { d, s: need, g: key === 'x' ? { x: X } : { y: X } };
           }
+          if (best) { s = best.s; stageGuides.push(best.g); }
         }
         const r = s / tf0.scale;
-        if (sc0 && (ev.altKey !== (localStorage.getItem('moveAllKf') === '1'))) { c.kfs.scale = sc0.map(k => ({ ...k, v: +(k.v * r).toFixed(4) })); c.scale = +(scBase0 * r).toFixed(4); }   // Alt+모서리 = 확대 키프레임 전부 같은 비율로
+        const all = !!sc0 && (ev.altKey !== (localStorage.getItem('moveAllKf') === '1'));
+        posReset();
+        if (all) { c.kfs.scale = sc0.map(k => ({ ...k, v: +(k.v * r).toFixed(4) })); c.scale = +(scBase0 * r).toFixed(4); }   // Alt+모서리 = 확대 키프레임 전부 같은 비율로
         else { if (sc0) c.kfs.scale = clone(sc0); setTf(c, { scale: tf0.scale * r }); }
+        if (!mid) centerTo(fx - ox * r, fy - oy * r, all);
       }
     } else {
       if (!ev.shiftKey) axis = null;

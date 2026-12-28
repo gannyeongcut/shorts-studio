@@ -285,7 +285,18 @@ function loading_(g, t) {
   SPOKE.forEach((p, i) => { if (i > n) return; const k = (((i - turn) % 12) + 12) % 12, q = 0.08 + 0.92 * Math.pow(k / 11, 1.15);
     blob(g, [p], `rgb(${col.map(v => Math.round(lerp(pale, v, q))).join()})`, { ed: 4.5, soft: 4 }); });
 }
-const BIG = [[84, 92], [264, 206], [378, 440]];
+const BIG = [[84, 92], [264, 206], [378, 440]];   // 큰 화살표의 길
+// 큰 짧은 화살표: 짧고 곧은 화살표. 꼬리부터 쓱 나타나고, 끝나면 가리키는 쪽으로 콕콕 (2026-12-28 사용자: 길게 휜 것·세모가 뚱뚱한 것보다 이 모양)
+const BIG_L = 330, SHORT = [[6, -26, -2], [204, -31, 1], [201, -80, -4], [322, 0, -4], [201, 80, 1], [204, 31, -2], [6, 27, 0]].flatMap(([u0, v0, bow], i, A) => {   // [길이 쪽, 폭 쪽, 다음 점까지 옆선이 휜 정도]. 다른 화살표처럼 선은 매끈하고 두께가 고르게
+  const [u1, v1] = A[(i + 1) % A.length], L = Math.hypot(u1 - u0, v1 - v0);
+  return Array.from({ length: 16 }, (_, n) => { const k = n / 16, h = Math.sin(k * Math.PI) * bow, u = lerp(u0, u1, k) - (v1 - v0) / L * h, v = lerp(v0, v1, k) + (u1 - u0) / L * h; return pt(135 + (u - v) * Math.SQRT1_2, 135 + (u + v) * Math.SQRT1_2); });
+});
+function shortArrow(g, t) {
+  const u = out3(seg(t, 0, 0.3)), q = t < 0.42 ? 0 : (1 - Math.cos((t - 0.42) / 0.5 * TAU)) / 2 * 15 * Math.SQRT1_2; if (u <= 0) return;
+  g.save(); g.translate(-q, -q);
+  if (u < 1) { g.translate(135, 135); g.rotate(Math.PI / 4); g.beginPath(); g.rect(-40, -140, 40 + (BIG_L + 20) * u, 280); g.clip(); g.rotate(-Math.PI / 4); g.translate(-135, -135); }
+  blob(g, [SHORT], cols[0], { ed: 5, soft: 9 }); g.restore();
+}
 
 // box = 클립 상자 [x0, y0, x1, y1] (소스 px) · dur = 넣을 때 길이 · still = 목록·타임라인 그림에 쓸 시각
 const STICKERS = {
@@ -379,10 +390,11 @@ const STICKERS = {
   arrowS: { name: '작은 화살표', dur: 1.5, box: [113, 94, 389, 371], still: 0.42, draw: arrow('arrowS', [[122, 362], [386, 98]], 170, [1, -1]) },
   arrowM: { name: '중간 화살표', dur: 1.5, box: [164, 39, 363, 481], still: 0.42, draw: arrow('arrowM', curve([[224, 474], [212, 250], [352, 44]]), 200, [0.5, -1]) },
   arrowL: { name: '큰 화살표', dur: 1.5, box: [45, 36, 446, 459], still: 0.42, draw: arrow('arrowL', curve(BIG), 230, [0.45, 1]) },
+  arrowShort: { name: '큰 짧은 화살표', dur: 1.5, box: [102, 102, 379, 379], still: 0.42, vec: true, draw: shortArrow },
   arrowLW: { name: '큰 화살표 (하양)', dur: 1.5, box: [52, 43, 445, 459], still: 0.42, draw: arrow('arrowLW', curve(BIG.map(([x, y]) => [x + 4, y + 4])), 230, [0.45, 1]) },
 };
 // colors = [이름, 원래 색] (shape.color · color2 로 바꿈). parts = 색마다 다른 그림, mix = 한 그림에 두 색이 섞임
-for (const [k, c] of Object.entries({ exclaim: WHITE, question: WHITE, find: PINK, find2: PINK, anger: '#ac1212', fart: WHITE, drop: '#c3edff', sparkle: YELLOW, note: PINK, arrowS: PINK, arrowM: PINK, arrowL: PINK, circle: PINK, circleDot: PINK, puff: WHITE, haha: PINK, hearts: PINK, zap: YELLOW, sweat: '#a9defa', dots: WHITE, skull: WHITE, loading: PINK, arrowLW: WHITE })) STICKERS[k].colors = [['색상', c]];
+for (const [k, c] of Object.entries({ exclaim: WHITE, question: WHITE, find: PINK, find2: PINK, anger: '#ac1212', fart: WHITE, drop: '#c3edff', sparkle: YELLOW, note: PINK, arrowS: PINK, arrowM: PINK, arrowL: PINK, circle: PINK, circleDot: PINK, puff: WHITE, haha: PINK, hearts: PINK, zap: YELLOW, sweat: '#a9defa', dots: WHITE, skull: WHITE, loading: PINK, arrowShort: PINK, arrowLW: WHITE })) STICKERS[k].colors = [['색상', c]];
 Object.assign(STICKERS.bulb, { colors: [['불빛 색', YELLOW], ['전구 색', WHITE]], mix: true });
 Object.assign(STICKERS.check, { colors: [['체크 색', PINK], ['네모 색', WHITE]], parts: ['check', 'box'] });
 Object.assign(STICKERS.moody, { colors: [['말풍선 색', WHITE], ['낙서 색', '#111111']] });

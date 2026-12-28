@@ -7233,9 +7233,8 @@ async function srcInfo(file) {
 }
 let EXPORT_HWDEC = localStorage.getItem('exHwDec') === '1';   // 그래픽카드로 원본 읽기 — 실측(1080p H.264)에서 CPU보다 느려서 기본 끔
 const PREFETCH_SEC = 2;           // 다음 컷 디코더를 이만큼 미리 열어 둠 (컷마다 기다리던 시간을 없앰)
-// 조정(adj)을 쓴 프로젝트는 원본을 미리보기(브라우저)와 같은 색 규칙으로 읽고, 결과도 bt709 로 만들어 표시까지 적음 — 안 그러면 내보낸 색이 조금 달라짐.
-// 전에는 늘 ffmpeg 기본(bt601)으로 만들고 표시도 없어서, bt709 표시가 있는 HD 원본은 색이 최대 21/255 틀어짐(2026-12-20 잼). 조정을 안 쓴 프로젝트는 전과 똑같이 나오게 그대로 둠
-const usesAdj = (clips) => clips.some(c => R.adjOf(c) || (c.clips && usesAdj(c.clips)));
+// 내보낼 때는 늘 원본을 미리보기(브라우저)와 같은 색 규칙으로 읽고, 결과도 bt709 로 만들어 표시까지 적음.
+// 전에는 조정(adj)을 안 쓴 프로젝트를 ffmpeg 기본(bt601)으로 만들고 표시도 없어서 HD·SD 영상과 사진의 색이 최대 21/255 틀어졌음(2026-12-28 고침)
 // 색 규칙 표시가 없는 영상: 브라우저는 세로 720 이상이면 bt709, 작으면 bt601 로 봄
 async function guessMatrix(file) {
   const l = ((await run(['-hide_banner', '-i', file])).stderr.match(/Video:.*/) || [''])[0], tag = (l.match(/yuv\w*\(([^)]*)\)/) || ['', ''])[1], sz = l.match(/ (\d{2,5})x(\d{2,5})/);
@@ -7514,8 +7513,8 @@ async function exportOnce(out, opt, setP) {
   const gpu = opt.gpu || null;
   const ctx = cv.getContext('2d', { willReadFrequently: !gpu });
   let ctxLost = false; if (gpu) cv.addEventListener('contextlost', () => { ctxLost = true; });
-  const trueColor = usesAdj(project.clips), matrix = {};
-  if (trueColor) for (const c of R.leafClips(project)) { const m = c.type === 'video' && mediaById(c.mediaId); if (m && matrix[m.id] == null && fs.existsSync(resolveMediaPath(m))) matrix[m.id] = await guessMatrix(resolveMediaPath(m)); }
+  const matrix = {};
+  for (const c of R.leafClips(project)) { const m = c.type === 'video' && mediaById(c.mediaId); if (m && matrix[m.id] == null && fs.existsSync(resolveMediaPath(m))) matrix[m.id] = await guessMatrix(resolveMediaPath(m)); }
   const useHw = opt.encoder === 'auto' ? (await hwEncoder()) : (opt.encoder === 'cpu' ? null : opt.encoder);
   const vcodec = useHw === 'h264_nvenc' ? ['-c:v', 'h264_nvenc', '-preset', 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', String(opt.crf + 1), '-b:v', '0', '-spatial-aq', '1']
     : useHw === 'h264_qsv' ? ['-c:v', 'h264_qsv', '-preset', 'medium', '-global_quality', String(opt.crf + 2)]
@@ -7526,7 +7525,7 @@ async function exportOnce(out, opt, setP) {
   const enc = gpu ? spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'h264', '-r', RATE, '-i', 'pipe:0', '-i', audioFile, '-map', '0:v', '-map', '1:a', '-c:v', 'copy',
     '-bsf:v', 'h264_metadata=video_full_range_flag=0:colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1', '-c:a', 'aac', '-b:a', '384k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', out], { windowsHide: true })
     : spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', RATE, '-i', 'pipe:0', '-i', audioFile,
-    ...(trueColor ? ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709'] : []), ...vcodec, '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-r', RATE,
+    '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709', ...vcodec, '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-r', RATE,
     '-c:a', 'aac', '-b:a', '384k', '-ar', '48000', '-ac', '2', '-shortest', '-movflags', '+faststart', out], { windowsHide: true });
   procs.add(enc);
   let encErr = ''; enc.stderr.on('data', d => encErr += d);

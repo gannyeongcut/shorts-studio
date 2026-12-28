@@ -223,7 +223,7 @@ function waitFramesReady(ms) {
   return new Promise((resolve) => {
     const t0 = performance.now();
     const tick = () => {
-      const busy = [...player.els.entries()].some(([id, e]) => { const c = project.clips.find(x => x.id === id); return c && R.isActive(c, time) && (e.el.seeking || e.el.readyState < 2); }) || R.leafClips(project).some(c => vpHandles(c) && R.isActive(c, time) && VP.busy(c));
+      const busy = R.leafClips(project).some(c => c.type === 'video' && R.isActive(c, time) && !LIVE.settled(mediaById(c.mediaId), c, time)) || [...player.els.entries()].some(([id, e]) => { const c = project.clips.find(x => x.id === id); return c && R.isActive(c, time) && (e.el.seeking || e.el.readyState < 2); }) || R.leafClips(project).some(c => vpHandles(c) && R.isActive(c, time) && VP.busy(c));
       if (!busy || performance.now() - t0 > ms) { setTimeout(resolve, 50); return; }   // 화면 다시 그리기(requestAnimationFrame)를 기다리면 창을 최소화했을 때 영원히 안 옴
       setTimeout(tick, 40);
     };

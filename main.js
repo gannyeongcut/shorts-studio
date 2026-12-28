@@ -138,7 +138,7 @@ function createWindow(openFolder) {
   rememberBounds(w);
   if (openFolder) openFor.set(w.webContents.id, openFolder);
   w.on('focus', () => { lastFocused = w; });
-  w.on('closed', () => { if (lastFocused === w) lastFocused = null; if (win === w) win = BrowserWindow.getAllWindows()[0] || null; });
+  w.on('closed', () => { if (lastFocused === w) lastFocused = null; if (win === w) win = BrowserWindow.getAllWindows().filter(x => !x.__live)[0] || null; });
   if (!first) { const [x, y] = (BrowserWindow.getFocusedWindow() || win).getPosition(); w.setPosition(x + 40, y + 40); }
   // 맥: 메뉴를 아예 없애면 ⌘Q·⌘H, 글 칸의 ⌘C/⌘V 가 안 됨 → 앱·편집 메뉴만 둠.
   // 페이지가 먼저 키를 받으므로 앱 단축키(⌘Z 등, keys.js)가 처리하면 메뉴 쪽은 안 불림
@@ -216,6 +216,23 @@ ipcMain.handle('trash', async (_e, p) => { try { await shell.trashItem(p); retur
 ipcMain.on('toggle-devtools', (e) => W(e).webContents.toggleDevTools());
 // 맥: 앱 메뉴를 꺼 둬서 글자 칸의 ⌘C·⌘V 등이 안 먹음 → 페이지가 부탁하면 여기서 실행
 ipcMain.on('edit-cmd', (e, c) => { if (['copy', 'paste', 'cut', 'selectAll', 'undo', 'redo'].includes(c)) e.sender[c](); });
+
+// 바로 재생(src/live.js): 장면 코드를 안 보이는 창에서 그려 부른 창에 한 장씩 보냄 (2026-12-27)
+const liveWins = new Map();   // 묶음 폴더 → { w, to: Set(부른 창) }
+function liveOpen(dir) {
+  const w = new BrowserWindow({ show: false, width: 960, height: 544, useContentSize: true, frame: false, webPreferences: { offscreen: true, nodeIntegration: true, contextIsolation: false, webSecurity: false, backgroundThrottling: false } });
+  w.__live = true; w.webContents.setFrameRate(60); w.webContents.setAudioMuted(true);
+  const L = { w, to: new Set() }; liveWins.set(dir, L);
+  w.webContents.on('paint', (_e, _r, img) => { const s = img.getSize(); if (s.width !== 960 || s.height !== 544) return; const b = img.toBitmap(); for (const t of L.to) if (!t.isDestroyed()) t.send('live-paint', dir, b); });
+  w.webContents.on('ipc-message', (_e, ch, comps) => { if (ch === 'live-ready') for (const t of L.to) if (!t.isDestroyed()) t.send('live-ready', dir, comps); L.comps = comps; });
+  w.webContents.on('console-message', (_e, l, msg) => { if (process.env.SHORTS_TEST) console.log('[live]', msg); });
+  w.on('closed', () => liveWins.delete(dir));
+  w.loadFile(path.join(dir, 'index.html'));
+  return L;
+}
+ipcMain.on('live-open', (e, dir) => { const L = liveWins.get(dir) || liveOpen(dir), t = e.sender; if (L.to.has(t)) return; L.to.add(t); t.once('destroyed', () => { L.to.delete(t); if (!L.to.size && !L.w.isDestroyed()) L.w.destroy(); }); if (L.comps) t.send('live-ready', dir, L.comps); });
+ipcMain.on('live-reload', (_e, dir) => { const L = liveWins.get(dir); if (L && !L.w.isDestroyed()) { L.comps = null; L.w.webContents.reloadIgnoringCache(); } });
+ipcMain.on('live-frame', (_e, dir, c, f, exact) => { const L = liveWins.get(dir); if (L && !L.w.isDestroyed() && L.comps) L.w.webContents.executeJavaScript(`window.__장면&&__장면(${JSON.stringify(c)},${+f},${!!exact})`).catch(() => { }); });
 
 app.whenReady().then(() => createWindow());
 app.on('window-all-closed', () => app.quit());

@@ -27,6 +27,7 @@
 { id: 'm1', path: 'C:/…/원본.mkv', name: '원본.mkv', type: 'video'|'audio'|'image',
   duration: 초, w: 가로px, h: 세로px, hasAudio: bool, audioCodec?: 'eac3',
   thumb?: 'data:image/jpeg;base64,…',   // 없어도 됨(앱이 만듦)
+  live?: { dir: '장면 묶음 폴더', comp: '대목 이름' },   // 바로 재생(2026-12-27, src/live.js): 미리보기만 path 대신 dir/index.html 의 장면을 그려 보여 줌. 내보내기 · 소리는 path
   builtin?: '템플릿 그림 파일 이름'       // 앱 안 템플릿 그림이면 path 대신 이것 }
 ```
 
@@ -84,6 +85,18 @@
     points?: 5, inner?: 0.4 } }             // star: 꼭짓점 수(3~20) · 안쪽 꼭짓점 거리(작을수록 뾰족)
 ```
 
+### image — 애니메이션(움직이는 손그림)
+도형과 같은데 `shape.kind` 가 `'sticker'` 다. 그림은 `assets/stickers`, 움직임은 `src/stickers.js`. 강냉컷 전용(CapCut 내보내기에서는 빠짐).
+```js
+{ type: 'image', name: '느낌표',
+  shape: { kind: 'sticker',
+    key: 'exclaim'|'question'|'find'|'find2'|'anger'|'fart'|'bulb'|'drop'|'sparkle'|'check'|'circle'|'circleDot'|'puff'|'haha'|'moody'|'drain'|'charge'|'hearts'|'zap'|'sweat'|'skull'|'dots'|'loading'|'note'|'arrowS'|'arrowM'|'arrowL'|'arrowLW',
+    w, h,                 // 크기(화면 가로 비율). stickers.js 의 stickerShape(key) 값을 그대로 씀
+    color?: '#ff98ea', color2?: '#ffffff',   // 안 적으면 원래 색. color2 는 전구(전구 색)·체크(네모 색)·심란(낙서 색)·배터리(충전 색)만
+    speed?: 1,            // 움직임 빠르기 0.1~5
+    t0?: 0 } }            // 움직임을 몇 초째부터 보일지 (클립을 자르면 뒤 조각에 저절로 적힘)
+```
+
 ## text
 ```js
 { text: '첫 줄\n둘째 줄',          // 줄바꿈은 \n
@@ -99,6 +112,7 @@
   stroke: { color: '#000000', w: 0.06 } | null,
   shadow: { color, alpha, dist, blur, angle } | null,
   // bg.lineW?: 0.05, bg.lineColor?, bg.lineAlpha?, bg.lineStyle?: 'solid'|'dashed'|'double'   // 배경 상자 테두리(굵기 = 글자 px 배수, 상자 바깥으로 두름). 강냉컷 전용
+  // bg.cut?: 0.56, bg.cutColor?, bg.cutShade?, bg.drop?: { alpha, y, blur }, bg.mark?: { kind: 'full'|'half'|'ring'|'dots', color, x, r }   // 오른쪽 위 귀가 접힌 상자(render.js foldBox). mode 'block'에서만. 길이는 글자 px 배수, 글을 고치면 상자도 같이 늘고 줆. 강냉컷 전용
   special?: true                   // 특수 자막 (등장 효과 안 넣음)
   underline?: { w: 0.04, gap: 0.64, color? }   // 밑줄: 줄마다 글자 폭만큼. w = 굵기, gap = 줄 가운데→선 가운데, 둘 다 글자 px 배수. 색 없으면 글자 색. 글자와 같은 그림자(빛 번짐)를 받음. 강냉컷 전용(CapCut 내보내기는 무시)
   // shadow.repeat?: 2               // 그림자를 그 횟수만큼 겹쳐 빛 번짐을 진하게(최대 6). 겹친 뒤 글자는 한 번 더 그림자 없이 그려 글자 위가 물들지 않음. 강냉컷 전용

@@ -1960,7 +1960,7 @@ function selGeom(c) {
   const bottom = pt(0, hh);
   const off = 26; // 회전 손잡이: 상자 아래쪽으로 26px
   const rotH = [bottom[0] - sin * off, bottom[1] + cos * off];
-  const sides = c.type === 'text' ? [pt(-hw, 0), pt(hw, 0)] : c.shape ? [pt(-hw, 0), pt(hw, 0), pt(0, -hh), pt(0, hh)] : [];   // 글자: 좌우 손잡이로 상자 폭(줄 바꿈 폭) 조절 · 도형: 네 변 손잡이로 가로·세로 따로
+  const sides = c.type === 'text' ? [pt(-hw, 0), pt(hw, 0)] : c.shape && !isSticker(c) ? [pt(-hw, 0), pt(hw, 0), pt(0, -hh), pt(0, hh)] : [];   // 글자: 좌우 손잡이로 상자 폭(줄 바꿈 폭) 조절 · 도형: 네 변 손잡이로 가로·세로 따로
   return { c, tf, b, sr, corners, center, rotH, sides, a };
 }
 // 「불러오는 중」은 보여 줄 장면이 하나도 없어 화면이 빌 때만 (앞 장면이라도 보이면 안 띄움 — 가려서 더 느려 보임), 1초 넘게 걸릴 때만
@@ -2089,7 +2089,7 @@ function insideBox(c, px, py) {
 // 그 자리가 실제로 보이는(불투명한) 곳인가 — 복합 클립·이미지의 빈 자리는 아래 클립을 잡게
 const alphaCanvases = new Map();
 function opaqueAt(c, px, py) {
-  if (c.type !== 'compound' && c.type !== 'image') return true;
+  if (c.type !== 'compound' && c.type !== 'image' || isSticker(c)) return true;   // 움직이는 그림은 상자 어디를 눌러도 잡힘
   const tf = R.transformAt(c, T()), b = clipBox(c, tf); if (!b) return true;
   const a = -tf.rot * Math.PI / 180, dx = px - b.cx, dy = py - b.cy;
   let lx = (dx * Math.cos(a) - dy * Math.sin(a)) / b.w + 0.5, ly = (dx * Math.sin(a) + dy * Math.cos(a)) / b.h + 0.5;
@@ -2821,8 +2821,23 @@ function clipSub(c) {
   if (c.volume != null && c.volume !== 1 && c.type !== 'text') sub += `${Math.round(c.volume * 100)}% `;
   return sub;
 }
+const isSticker = (c) => !!(c && c.shape && c.shape.kind === 'sticker');   // 「애니메이션」 탭의 움직이는 그림 (stickers.js)
+const stickerThumbs = new Map();
+function stickerThumb(sh) {
+  const id = sh.key + R.stickerColors(sh).join(); let u = stickerThumbs.get(id); if (u) return u;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 96; if (!paintSticker(cv, sh, R.STICKERS[sh.key].still)) return '';
+  u = cv.toDataURL(); if (stickerThumbs.size > 200) stickerThumbs.clear(); stickerThumbs.set(id, u); return u;
+}
+// 네모 칸 한가운데에 그 시각의 모습을 (목록 칸·타임라인 그림)
+function paintSticker(cv, sh0, t, fill = 0.98) {
+  const sh = { ...sh0, ...R.stickerShape(sh0.key) };   // 빠르기·이어 움직이기·늘린 비율은 빼고 색만
+  delete sh.speed; const f = cv.width * fill / Math.max(sh.w, sh.h), w = sh.w * f, h = sh.h * f, k = R.stickerCanvas(sh, w, h, t); if (!k) return false;
+  const g = cv.getContext('2d'), x = (cv.width - w) / 2, y = (cv.height - h) / 2; g.clearRect(0, 0, cv.width, cv.height);
+  g.drawImage(k.cv, x + k.x * w, y + k.y * h, k.w * w, k.h * h); return true;
+}
 const shapeThumbs = new Map();
 function shapeThumb(sh) {   // 타임라인 클립에 보일 작은 그림
+  if (sh.kind === 'sticker') return R.STICKERS[sh.key] ? stickerThumb(sh) : '';
   const k = JSON.stringify(sh); let u = shapeThumbs.get(k);
   if (!u) { const z = R.shapeSize(sh, 1080), f = 64 / Math.max(z.w, z.h); u = R.shapeCanvas(sh, z.w * f, z.h * f, 1080 * f).toDataURL(); if (shapeThumbs.size > 200) shapeThumbs.clear(); shapeThumbs.set(k, u); }
   return u;
@@ -3597,7 +3612,7 @@ function mergeClips() {
       if (a.mediaId !== b.mediaId) { toast('같은 영상(소리)에서 나온 조각만 합칠 수 있어요'); return; }
       if (Math.abs((b.speed || 1) - sp) > 1e-4) { toast('속도가 다른 조각은 합칠 수 없어요 — 속도를 같게 맞춘 뒤 합치세요', 3500); return; }
       if (Math.abs(b.in - (a.in + a.dur * sp)) > f * 1.5 * sp) { toast('원본이 이어지지 않아요 — 한 클립을 자른 조각처럼, 원본이 끊김 없이 이어질 때만 합칠 수 있어요', 4000); return; }
-    } else if (a.type === 'image') { if (a.mediaId !== b.mediaId || !eq(a, b, 'shape')) { toast(a.shape || b.shape ? '똑같은 도형 조각만 합칠 수 있어요' : '같은 이미지 조각만 합칠 수 있어요'); return; } }
+    } else if (a.type === 'image') { if (a.mediaId !== b.mediaId || !(isSticker(a) && isSticker(b) ? eq({ s: { ...a.shape, t0: 0 } }, { s: { ...b.shape, t0: 0 } }, 's') : eq(a, b, 'shape'))) { toast(a.shape || b.shape ? '똑같은 도형 조각만 합칠 수 있어요' : '같은 이미지 조각만 합칠 수 있어요'); return; } }
     else if (a.type === 'text') { if (a.text !== b.text) { toast('글자가 같은 자막 조각만 합칠 수 있어요'); return; } }
     else { toast('이 종류는 합칠 수 없어요'); return; }
   }
@@ -3642,6 +3657,7 @@ function splitClip(c, t) {
     b.start = t; b.dur = c.dur - lt;
     if (c.autoFit) { c.autoFit = false; b.autoFit = false; }   // 자른 사전 설정은 「영상 끝까지 자동으로」를 끔 — 안 끄면 한 조각을 지워도 남은 조각이 다시 늘어나 덮음
     if (c.in != null) b.in = c.in + lt * (c.speed || 1);
+    if (isSticker(c)) b.shape.t0 = +((c.shape.t0 || 0) + lt).toFixed(4);   // 움직이는 그림: 뒤 조각이 처음부터 다시 나오지 않고 이어짐
     if (c.kfs) {
       const bk = {}, ck = {};
       for (const [g, list] of Object.entries(c.kfs)) {
@@ -4681,13 +4697,14 @@ const P = {
   spPoints: { min: 3, max: 20, step: 1, unit: '개', dec: 0, v: m => m, m: v => clamp(Math.round(v), 3, 20) },
   spInner: { min: 5, max: 95, step: 1, unit: '%', dec: 0, v: m => (1 - m) * 100, m: v => +(1 - clamp(v, 5, 95) / 100).toFixed(4) },
   spLine: { min: 1, max: 100, step: 1, unit: 'px', dec: 0, v: m => m * project.width, m: v => clamp(v, 1, 1000) / project.width },
+  spSpeed: { min: 0.3, max: 3, step: 0.05, unit: 'x', dec: 2, v: m => m, m: v => +clamp(v, 0.1, 5).toFixed(2) },
   maskRound: { min: 0, max: 100, step: 1, unit: '%', dec: 0, v: m => m * 100, m: v => v / 100 }
 };
 for (const [k, a] of Object.entries(R.ADJ)) P['adj_' + k] = { min: a.min ?? -100, max: 100, step: 1, dec: 0, v: m => m, m: v => clamp(Math.round(v), a.min ?? -100, 100) };
 // 배경·그림자·글로우 칸: 속성 키 → [clip 안 객체, 값 이름]. 기본값은 캡컷 기본값
 const SUB_K = { bgLineW: ['bg', 'lineW'], bgAlpha: ['bg', 'alpha'], bgRadius: ['bg', 'radius'], bgPadY: ['bg', 'padY'], bgPadX: ['bg', 'padX'], bgOffY: ['bg', 'oy'], bgOffX: ['bg', 'ox'],
   shAlpha: ['shadow', 'alpha'], shBlur: ['shadow', 'blur'], shDist: ['shadow', 'dist'], shAngle: ['shadow', 'angle'],
-  spW: ['shape', 'w'], spH: ['shape', 'h'], spRound: ['shape', 'round'], spPoints: ['shape', 'points'], spInner: ['shape', 'inner'], spLine: ['shape', 'line'],
+  spW: ['shape', 'w'], spH: ['shape', 'h'], spRound: ['shape', 'round'], spPoints: ['shape', 'points'], spInner: ['shape', 'inner'], spLine: ['shape', 'line'], spSpeed: ['shape', 'speed'],
   st2W: ['stroke2', 'w'], st2Blur: ['stroke2', 'blur'], ryAlpha: ['rays', 'alpha'], ryW: ['rays', 'w'], ryH: ['rays', 'h'], ryLen: ['rays', 'len'], ryAngle: ['rays', 'angle'], ryGlow: ['rays', 'glow'],
   glStrength: ['glow', 'strength'], glRange: ['glow', 'range'], glOffY: ['glow', 'oy'], glOffX: ['glow', 'ox'] };
 const SUB_DEF = {
@@ -4846,6 +4863,12 @@ function clipFxPaneHtml(c, KN) {
 // ── 도형 칸 (그리기는 render.js shapeCanvas) ──
 function shapeSec(c) {
   const s = (f) => subv(c, 'shape', f), kind = c.shape.kind;
+  if (kind === 'sticker') {
+    const S = R.STICKERS[c.shape.key]; if (!S) return '';
+    const now = R.stickerColors(c.shape), changed = c.shape.color || c.shape.color2;
+    return sec('shape', S.name, S.colors.map(([l], i) => `<div class="prow inline"><div class="pl">${l}</div><div class="pc">${colorBtn('iStk' + i, now[i])}</div></div>`).join('') +
+      (changed ? '<div class="row-btns"><button id="iStkReset">원래 색으로</button></div>' : '') + prop('움직임 빠르기', 'spSpeed', c.shape.speed || 1));
+  }
   return sec('shape', R.SHAPES[kind] || '도형', `${prop('가로', 'spW', s('w'))}${prop('세로', 'spH', s('h'))}
       ${kind === 'rect' ? prop('모서리 둥글게', 'spRound', s('round')) : ''}
       ${kind === 'star' ? prop('꼭짓점 수', 'spPoints', s('points')) + prop('뾰족하게', 'spInner', s('inner')) + prop('끝 둥글게', 'spRound', s('round')) : ''}`) +
@@ -5075,7 +5098,7 @@ function renderInspectorInner() {
         <button data-al2="left" title="왼쪽 맞춤">${alignIcon('left')}</button><button data-al2="hc" title="가로 가운데">${alignIcon('hc')}</button><button data-al2="right" title="오른쪽 맞춤">${alignIcon('right')}</button>
         <button data-al2="top" title="위 맞춤">${alignIcon('top')}</button><button data-al2="vc" title="세로 가운데">${alignIcon('vc')}</button><button data-al2="bottom" title="아래 맞춤">${alignIcon('bottom')}</button>
       </div>
-      ${c.shape ? `<div class="row-btns"><button id="iShapeFit">화면에 꽉 차게</button></div>` : c.type === 'video' || c.type === 'image' ? `<div class="row-btns"><button id="iCover">꽉 채우기</button><button id="iContain">맞추기</button><button id="iFlip">좌우 반전</button></div>` : ''}
+      ${isSticker(c) ? `<div class="row-btns"><button id="iFlip">좌우 반전</button></div>` : c.shape ? `<div class="row-btns"><button id="iShapeFit">화면에 꽉 차게</button></div>` : c.type === 'video' || c.type === 'image' ? `<div class="row-btns"><button id="iCover">꽉 채우기</button><button id="iContain">맞추기</button><button id="iFlip">좌우 반전</button></div>` : ''}
       ${hasKf ? `<div class="mini">키프레임 ${kfTimes(c, TF_GROUPS).length}곳 · 키프레임이 있는 값은 바꾸면 재생 위치에 키프레임이 생겨요 <button class="kf-btn" id="iKfClear">모두 지우기</button></div>` : ''}`,
     { reset: true, kf: kfNav(c, TF_GROUPS) });
   const blendSec = () => sec('blend', '혼합', prop('불투명도', 'opacity', tf.opacity, KN('opacity')) + prop('흐리게', 'blur', c.blur || 0), { reset: true, kf: KN('opacity') });
@@ -5118,7 +5141,7 @@ function renderInspectorInner() {
     const cr = c.crop || {};
     const cropPane = c.type === 'compound' ? '<div class="mini" style="margin-top:10px">복합 클립은 자르기를 못 해요.</div>' : sec('crop', '자르기', `${prop('왼쪽', 'cropL', cr.l || 0)}${prop('오른쪽', 'cropR', cr.r || 0)}${prop('위', 'cropT', cr.t || 0)}${prop('아래', 'cropB', cr.b || 0)}
         <div class="row-btns"><button id="iCropCover">자른 화면으로 꽉 채우기</button></div><div class="mini">원본에서 잘라 낸 부분은 안 보이고, 남은 화면이 클립 크기가 돼요.</div>`, { reset: true });
-    panes.push(['video', c.shape ? '도형' : c.type === 'image' ? '이미지' : '동영상', segBar(c.type === 'compound' ? ['기본', '자르기', '마스크'] : ['기본', '자르기', '마스크', '효과'], segIdx) +
+    panes.push(['video', isSticker(c) ? '애니메이션' : c.shape ? '도형' : c.type === 'image' ? '이미지' : '동영상', segBar(c.type === 'compound' ? ['기본', '자르기', '마스크'] : ['기본', '자르기', '마스크', '효과'], segIdx) +
       `<div class="segpane ${segIdx === 0 ? '' : 'hidden'}" data-segpane="0">` + (c.shape ? shapeSec(c) : '') + transformSec() + blendSec() +
       (c.type !== 'compound' && !c.shape ? sec('bgblur', '배경 흐림 채우기', c.bgBlur ? `${prop('흐림', 'bgBlurAmt', c.bgBlur.amt == null ? 0.5 : c.bgBlur.amt)}${prop('어둡게', 'bgBlurDim', c.bgBlur.dim == null ? 0.15 : c.bgBlur.dim)}<div class="mini">같은 장면을 화면에 꽉 차게 키워 흐리게 뒤에 깔아요 — 영상을 억지로 늘리지 않고 빈칸을 채울 때. 클립 크기·위치는 그대로.</div>` : '<div class="mini">켜면 빈칸(검은 부분)을 같은 장면을 흐리게 키워 채워요.</div>', { check: !!c.bgBlur }) : '') +
       (c.type === 'compound' ? sec('cmp', '복합 클립', `<div class="row-btns"><button id="iEnter">안으로 들어가기</button><button id="iUnwrap">복합 클립 풀기</button><button id="iFitEnd">끝까지 늘리기</button></div>
@@ -5179,7 +5202,7 @@ function renderInspectorInner() {
     renderTimeline();   // 속도 탭이면 컷 양 끝이 속도 손잡이로 바뀜
   });
   if (multiCtx) {   // 같은 종류 여러 개: 맨 위에 안내 + 여러 클립 버튼
-    const kind = c.shape ? '도형' : { text: '자막', video: '영상', audio: '소리', image: '그림' }[c.type];
+    const kind = isSticker(c) ? '애니메이션' : c.shape ? '도형' : { text: '자막', video: '영상', audio: '소리', image: '그림' }[c.type];
     const btns = c.type === 'text' ? '<button id="iFxAll">고른 자막에 효과</button>' : c.type === 'image' ? '' : '<button id="iNormAll">고른 클립 음량 맞추기</button><button id="iSfxAll">고른 소리를 효과음으로 맞추기</button>';
     insp.querySelector('.ibody').insertAdjacentHTML('afterbegin', `<div class="multi-bar"><b>${kind} ${cs.length}개 선택</b> · 바꾼 칸만 전부에 들어가요 (나머지 값은 각자 그대로)${c.type === 'audio' ? '' : '. 위치는 움직인 만큼 다 같이'}${btns ? `<div class="row-btns">${btns}</div>` : ''}</div>${multiSpeedSec(cs)}`);
     bindMultiSpeed();
@@ -5411,6 +5434,9 @@ function bindInspector(c) {
   if (q('#iRipple')) q('#iRipple').onchange = (e) => localStorage.setItem('ripple', e.target.checked ? '1' : '0');
   if (q('#iStretch')) q('#iStretch').onchange = (e) => localStorage.setItem('stretchSubs', e.target.checked ? '1' : '0');
   act('#iShapeFit', () => eachSel(fitShape));
+  // 움직이는 그림의 색
+  ['color', 'color2'].forEach((f, i) => { const el = q('#iStk' + i); if (el) el.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, R.stickerColors(c.shape)[i], { input: (col) => { c.shape[f] = col; requestDraw(); }, done: (ch) => { if (ch) { force(['shape', f]); commit(b); renderInspector(); renderTimeline(); requestDraw(); } } }); }; });
+  { const el = q('#iStkReset'); if (el) el.onclick = () => { const b = snapshot(); delete c.shape.color; delete c.shape.color2; force(['shape', 'color'], ['shape', 'color2']); commit(b); renderInspector(); renderTimeline(); requestDraw(); }; }
   for (const [sel, f] of [['#iSpFill', 'fill'], ['#iSpLine', 'lineColor']]) {
     const el = q(sel); if (el) el.onclick = (e) => { const b = snapshot(); openColorPicker(e.currentTarget, subv(c, 'shape', f), { input: (col) => { c.shape[f] = col; requestDraw(); }, done: (ch) => { if (ch) { force(['shape', f]); commit(b); renderInspector(); renderTimeline(); } } }); };
   }
@@ -5926,7 +5952,8 @@ function buildCapcutDraft(proj, base) {
   const kfEntry = (prop, list, f) => ({ id: ccUuid(), material_id: '', property_type: prop, keyframe_list: list.map(k => ({ id: ccUuid(), curveType: 'Line', time_offset: usOf(k.t), left_control: { x: 0, y: 0 }, right_control: { x: 0, y: 0 }, values: [f(k)], string_value: '', graphID: '' })) });
   let total = 0;
   for (const tr of ordered) {
-    if (clips.some(c => c.track === tr.id && c.shape)) warn.add('도형 (CapCut에서 다시 넣어 주세요)');
+    if (clips.some(c => c.track === tr.id && c.shape && !isSticker(c))) warn.add('도형 (CapCut에서 다시 넣어 주세요)');
+    if (clips.some(c => c.track === tr.id && isSticker(c))) warn.add('애니메이션 그림 (느낌표·전구 등)');
     const cs = clips.filter(c => c.track === tr.id && !c.shape).sort((a, b) => a.start - b.start);
     if (!cs.length) continue;
     const kind0 = cs[0].type === 'text' ? 'text' : cs[0].type === 'audio' ? 'audio' : 'video';
@@ -7435,7 +7462,7 @@ async function exportOnce(out, opt, setP) {
   // 취소하면 기다리던 것(인코더가 더 받을 준비, 원본 장면 읽기)도 바로 풀어 줌 — 안 그러면 꺼진 ffmpeg 를 영영 기다려 앱이 멈춤 (2026-12-18)
   let cancelRes; const cancelP = new Promise(r => { cancelRes = r; });
   exportCancel = () => { cancelled = true; cancelRes(); for (const p of procs) try { p.kill(); } catch { } };
-  await ensureAllFonts();
+  await ensureAllFonts(); await R.loadStickers();
   // 이미지 미리 불러오기
   for (const c of R.leafClips(project)) if (c.type === 'image') { const m = mediaById(c.mediaId); if (m) await loadImage(resolveMediaPath(m)); }
 
@@ -7841,6 +7868,32 @@ function renderShapes() {
     box.appendChild(b);
   }
 }
+// ── 애니메이션(움직이는 손그림) ── (type 'image' + shape.kind 'sticker', 그림은 assets/stickers, 움직임은 stickers.js) (2026-12-23)
+function addStickerClip(key, at, trackId) {
+  const S = R.STICKERS[key]; if (!S) return null;
+  const before = snapshot();
+  const c = { id: 'c' + uid(), type: 'image', name: S.name, shape: R.stickerShape(key), start: Math.max(0, at ?? time), dur: S.dur, in: 0, speed: 1, volume: 1, x: 0, y: 0, scale: 1, rot: 0, opacity: 1 };
+  if (trackId && fitsTrack('image', trackById(trackId)) && !overlaps({}, trackId, c.start, c.dur)) c.track = trackId;
+  else { const tr = { id: 'tr' + uid(), name: '애니메이션' }; project.tracks.unshift(tr); c.track = tr.id; }
+  project.clips.push(c);
+  selection = [c.id]; inspTab.image = 'video'; segSel.image = 0;
+  commit(before); renderTimeline(); renderInspector(); requestDraw();
+  return c;
+}
+function renderStickers() {
+  const box = $('#stickerList'); if (!box) return; box.innerHTML = '';
+  for (const [k, S] of Object.entries(R.STICKERS)) {
+    const b = document.createElement('button'); b.className = 'tpl-btn'; b.title = `${S.name} · ${S.dur}초`;
+    b.innerHTML = `<div class="tpl-box sticker"><canvas width="160" height="160"></canvas></div><div class="tn">${escapeHtml(S.name)}</div>`;
+    const cv = b.querySelector('canvas'), still = () => paintSticker(cv, { key: k }, S.still, 0.72); still();
+    let raf = 0;   // 마우스를 올리면 움직임을 되풀이해 보여 줌
+    b.addEventListener('mouseenter', () => { const t0 = performance.now(), go = () => { paintSticker(cv, { key: k }, ((performance.now() - t0) / 1000) % (S.dur + 0.3), 0.72); raf = requestAnimationFrame(go); }; cancelAnimationFrame(raf); go(); });
+    const stop = () => { cancelAnimationFrame(raf); raf = 0; still(); };
+    b.addEventListener('mouseleave', stop); b.addEventListener('dragend', stop);
+    dragToTimeline(b, (t, tid) => addStickerClip(k, t, tid), { kind: 'media', type: 'image', label: S.name, span: (t) => [t, S.dur] });
+    box.appendChild(b);
+  }
+}
 const hasEffects = () => Object.keys(R.EFFECTS).length > 0;
 function renderEffects() {
   const tabBtn = document.querySelector('.tabs [data-tab="effect"]');
@@ -8075,13 +8128,13 @@ bootWhenReady(async function boot() {
   const bundled = path.join(PATHS.resources, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
   // 맥에서 Finder·Dock 으로 켜면 PATH 에 homebrew 가 없음 → 흔한 자리를 직접 찾아봄
   FFMPEG = fs.existsSync(bundled) ? bundled : (['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg'].find(p => process.platform === 'darwin' && fs.existsSync(p)) || 'ffmpeg');
-  scanFonts();
+  scanFonts(); await R.loadStickers();   // 「애니메이션」 탭의 그림
   await Promise.all(['GmarketSansTTFBold', 'GmarketSansTTFMedium'].map(ensureFont));
   if (!fontFiles.has('GmarketSansTTFBold')) toast('G마켓산스 폰트가 PC에 없어요. 설치하면 자막이 캡컷과 똑같이 나와요.', 5000);
   if (PATHS.cli && PATHS.cli.exportIn) { setRoot(newProject()); loadTemplates(); requestAnimationFrame(loop); await runHeadlessExport(PATHS.cli); return; }
   setRoot(newProject());
   loadTemplates(); loadTextPresetsExtra();
-  renderTextPresets(); renderTemplates(); renderShapes(); renderEffects();
+  renderTextPresets(); renderTemplates(); renderShapes(); renderStickers(); renderEffects();
   afterLoad(); updateTitle();
   requestAnimationFrame(loop);
   importLegacyAutosave();

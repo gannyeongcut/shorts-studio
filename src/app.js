@@ -7893,7 +7893,7 @@ function addStickerClip(key, at, trackId) {
 }
 function renderStickers() {
   const box = $('#stickerList'); if (!box) return; box.innerHTML = '';
-  for (const [k, S] of Object.entries(R.STICKERS)) {
+  for (const [k, S] of Object.entries(R.STICKERS)) { if (S.hidden) continue;
     const b = document.createElement('button'); b.className = 'tpl-btn'; b.title = `${S.name} · ${S.dur}초`;
     b.innerHTML = `<div class="tpl-box sticker"><canvas width="160" height="160"></canvas></div><div class="tn">${escapeHtml(S.name)}</div>`;
     const cv = b.querySelector('canvas'), still = () => paintSticker(cv, { key: k }, S.still, 0.72); still();

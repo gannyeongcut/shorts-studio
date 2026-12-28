@@ -391,7 +391,7 @@ const STICKERS = {
   arrowM: { name: '중간 화살표', dur: 1.5, box: [164, 39, 363, 481], still: 0.42, draw: arrow('arrowM', curve([[224, 474], [212, 250], [352, 44]]), 200, [0.5, -1]) },
   arrowL: { name: '큰 화살표', dur: 1.5, box: [45, 36, 446, 459], still: 0.42, draw: arrow('arrowL', curve(BIG), 230, [0.45, 1]) },
   arrowShort: { name: '큰 짧은 화살표', dur: 1.5, box: [102, 102, 379, 379], still: 0.42, vec: true, draw: shortArrow },
-  arrowLW: { name: '큰 화살표 (하양)', dur: 1.5, box: [52, 43, 445, 459], still: 0.42, draw: arrow('arrowLW', curve(BIG.map(([x, y]) => [x + 4, y + 4])), 230, [0.45, 1]) },
+  arrowLW: { name: '큰 화살표 (하양)', dur: 1.5, hidden: true, box: [52, 43, 445, 459], still: 0.42, draw: arrow('arrowLW', curve(BIG.map(([x, y]) => [x + 4, y + 4])), 230, [0.45, 1]) },   // 목록에서는 뺌(큰 화살표에서 색을 바꾸면 됨). 이미 넣은 작업에서 사라지지 않게 그리기만 남김
 };
 // colors = [이름, 원래 색] (shape.color · color2 로 바꿈). parts = 색마다 다른 그림, mix = 한 그림에 두 색이 섞임
 for (const [k, c] of Object.entries({ exclaim: WHITE, question: WHITE, find: PINK, find2: PINK, anger: '#ac1212', fart: WHITE, drop: '#c3edff', sparkle: YELLOW, note: PINK, arrowS: PINK, arrowM: PINK, arrowL: PINK, circle: PINK, circleDot: PINK, puff: WHITE, haha: PINK, hearts: PINK, zap: YELLOW, sweat: '#a9defa', dots: WHITE, skull: WHITE, loading: PINK, arrowShort: PINK, arrowLW: WHITE })) STICKERS[k].colors = [['색상', c]];

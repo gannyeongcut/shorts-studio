@@ -3301,6 +3301,7 @@ function startClipDrag(e, c, mode) {
     selAnchor = c.id;
   } else { if (!selection.includes(c.id)) selection = [c.id]; selAnchor = c.id; }
   renderSel(); renderInspector(); requestDraw();
+  if (mode === 'move' && !selection.includes(c.id)) return;   // 눌러서 고르기를 푼 클립은 끌지 않음 (남은 것만 끌려다 오류가 났음)
   const before = snapshot();
   const x0 = e.clientX, y0 = e.clientY, sl0 = tlScroll.scrollLeft, st0 = tlScroll.scrollTop;
   let lastEv = null;

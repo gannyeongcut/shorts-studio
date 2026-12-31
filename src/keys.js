@@ -56,6 +56,7 @@ const KEY_ACTIONS = [
   { id: 'keyframe', label: '키프레임 넣기·빼기', keys: ['K'], run: () => toggleKeyframe() },
   { id: 'fit', label: '화면 꽉 채우기', keys: ['F'], run: () => fitSel('cover') },
   { id: 'note', label: '메모 남기기', keys: ['M'], run: () => addNoteHere() },
+  { id: 'skill', label: '클로드 탭 (고급 기능 · 내 스킬)', keys: ['C'], run: () => openSkills() },
   { id: 'notePrev', label: '이전 메모 (메모 탭이 열려 있을 때만)', keys: ['Q'], run: () => memoStep(-1) },
   { id: 'noteNext', label: '다음 메모 (메모 탭이 열려 있을 때만)', keys: ['E'], run: () => memoStep(1) },
   { id: 'pull', label: '빈자리 당기기 (오른쪽 요소를 흰 막대로)', keys: ['G'], run: () => { if (player.playing) player.pause(); pullToPlayhead(); } },
@@ -78,7 +79,7 @@ const KEY_ACTIONS = [
   { id: 'merge', label: '합치기', keys: [], run: () => mergeClips() },
   { id: 'scene', label: '장면 분할', keys: [], run: () => sceneSplit() },
   { id: 'settings', label: '설정 창 열기', keys: [], run: () => showSettings() },
-];
+].filter(a => memoOn || !['note', 'notePrev', 'noteNext'].includes(a.id));
 // 바꿀 수 없는 키 (안내에만 보임)
 const FIXED_KEYS = [
   ['← →', '재생선 한 프레임 — 클립을 골랐어도 늘 재생선 (Shift: 1초, 영상·자막을 안 골랐을 때)'],

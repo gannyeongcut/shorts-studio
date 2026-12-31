@@ -130,6 +130,7 @@ function createWindow(openFolder) {
     minWidth: 1200, minHeight: 720, show: !EXPORT_MODE,
     backgroundColor: '#17181c',
     title: '강냉컷',
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 12, y: 9 } } : {}),   // 맥: 제목 줄은 화면이 직접 그림(#winbar) — 내보내기 버튼을 그 줄에 (2026-12-30 사용자)
     autoHideMenuBar: process.platform !== 'darwin',   // 윈도우: 메뉴 막대 숨김 (Alt 로 보임)
     icon: path.join(__dirname, 'assets', 'icon.png'),
     webPreferences: { nodeIntegration: true, contextIsolation: false, webSecurity: false, backgroundThrottling: false }

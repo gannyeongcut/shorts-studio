@@ -96,7 +96,7 @@ function noteBandDrag(n, band, pin, edge, e) {
 // M 키는 keys.js 단축키 표에서 처리
 // 구간 메모 — 눈금 줄을 Shift+끌기 하면 그 구간에 메모 (2026-12-21 사용자). 짧게(0.1초 아래) 누르면 그냥 그 자리 메모
 tlRuler.addEventListener('mousedown', (e) => {
-  if (!e.shiftKey || e.button !== 0 || homeOpen || scopePath.length || e.target.closest('.note-pin, .note-band')) return;
+  if (!memoOn || !e.shiftKey || e.button !== 0 || homeOpen || scopePath.length || e.target.closest('.note-pin, .note-band')) return;
   e.preventDefault(); e.stopImmediatePropagation();
   if (player.playing) player.pause();
   const tAt = (x) => Math.max(0, Math.min(R.projectDuration(project), (x - tlRows.getBoundingClientRect().left) / pps));
@@ -493,6 +493,7 @@ async function rpc(method, p) {
       return picked.length ? picked : open;   // 사용자가 「이번에 맡길 것」을 골라 뒀으면 그것만 (2026-12-21)
     }
     case 'note_add': { needOpen(); const before = snapshot(); const n = { id: 'n' + uid(), t: +(+p.t).toFixed(3), text: String(p.text || ''), done: false, reply: '', at: Date.now(), by: 'claude', ...(['brief', 'fix', 'decision'].includes(p.kind) ? { kind: p.kind } : {}), ...(['edit', 'sub', 'narr', 'sound', 'screen', 'plan', 'etc'].includes(p.area) ? { area: p.area } : {}) }; notesOf().push(n); notesOf().sort((a, b) => a.t - b.t); ctlSource = 'claude'; try { commit(before); } finally { ctlSource = null; } renderTimeline(); return n; }
+    case 'skill_add': { const v = putSkill(p); toast(`「${v.name}」 스킬 버튼이 생겼어요 — 클로드 탭에 있어요`, 5000); return { ok: true, id: v.id, name: v.name, tokens: v.ops ? 0 : 'Claude' }; }   // 클로드 탭(skills.js)에 버튼 더하기
     case 'note_done': {
       needOpen(); const n = notesOf().find(x => x.id === p.id); if (!n) throw new Error('없는 메모: ' + p.id);
       const before = snapshot(); n.done = p.done !== false; if (p.reply != null) n.reply = String(p.reply); if (n.done) delete n.ask;

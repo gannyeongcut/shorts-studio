@@ -12,6 +12,8 @@ const LIVE = require('./live.js');   // 바로 재생(장면 코드) — 2026-12
 const $ = (s) => document.querySelector(s);
 // 맥: 윈도우의 Ctrl 자리는 Command(⌘), Alt 자리는 Option(⌥). 맥의 Control+클릭은 우클릭이라 쓰지 않음
 const IS_MAC = process.platform === 'darwin';
+// 메모(탭·M 키·홈 「요청 남은」)를 쓸지 — 맥은 스킬 버튼(skills.js)으로 시키니 기본 꺼짐, 윈도우는 그대로 켜짐 (2026-12-30 사용자). 설정에서 바꾸고 다시 켜면 적용
+const memoOn = (() => { const v = localStorage.getItem('memoOn'); return v == null ? !IS_MAC : v === '1'; })();
 const modKey = (e) => IS_MAC ? e.metaKey : e.ctrlKey;
 const ASSETS = path.join(__dirname, '..', 'assets');
 const PREVIEW_SCALE = 2 / 3;            // 미리보기 캔버스 720x1280
@@ -276,6 +278,7 @@ function updateTitle() {
   $('#playerName').textContent = '— ' + nm;
   // 창 제목 = 작업 표시줄에서 창 구별 (창 여러 개)
   document.title = homeOpen || !root ? '강냉컷' : '강냉컷 — ' + nm + (typeof claudeFolder !== 'undefined' && claudeFolder && projFolder && claudeFolder === projFolder ? ' · 클로드 작업 중' : '');
+  $('#winbar span').textContent = document.title;
   if (typeof ctlPublish === 'function') ctlPublish();   // 창 목록 파일도 바로 (다른 세션이 이 창을 홈 화면으로 잘못 보지 않게)
 }
 function afterLoad() {
@@ -1353,11 +1356,17 @@ function renderTemplates() {
       if (tp.cc) items.push(['수정', '', true, () => editPreset(tp)]);
       if (fd.folders.length) items.push(...fd.folders.filter(f => f.id !== inFolder(tp)).map(f => [`「${f.name}」 폴더로`, '', true, () => putTplInFolder(tp, f.id)]));
       if (inFolder(tp)) items.push(['폴더에서 빼기', '', true, () => putTplInFolder(tp, null)]);
-      if (tp.cc) items.push(['삭제…', '', true, () => deletePreset(tp)]);
+      if (presetFile(tp)) items.push(['삭제…', '', true, () => deletePreset(tp)]);
       popMenu(items, e.clientX, e.clientY);
     });
     dragToTimeline(b, (t) => applyTemplate(tp, t), { kind: 'tpl', type: 'compound', label: tp.name, tp, span: (t) => { const st = t < 0.3 ? 0 : t; return [st, tp.cc ? 3 : Math.max(1, (contentEnd() || 60) - st)]; } });
     b.onclick = null;
+    if (presetFile(tp)) {
+      const x = document.createElement('span'); x.className = 'tpl-del'; x.title = '이 사전 설정 지우기'; x.innerHTML = '<svg class="ic sm"><use href="#i-trash"/></svg>';
+      for (const ev of ['pointerdown', 'mousedown', 'dblclick']) x.addEventListener(ev, (e) => e.stopPropagation());
+      x.onclick = (e) => { e.stopPropagation(); e.preventDefault(); deletePreset(tp); };
+      tbox.appendChild(x);
+    }
     tplReorderTarget(b, tp, shown);
     box.appendChild(b);
     if (tp.cc) { if (tp.thumb) { cv.remove(); tbox.style.backgroundImage = `url('${fileUrl(tp.thumb)}')`; tbox.style.backgroundSize = 'contain'; tbox.style.backgroundPosition = 'center'; tbox.style.backgroundRepeat = 'no-repeat'; } }
@@ -1471,9 +1480,11 @@ function applyCcPreset(tp, at, swap) {
 // 타임라인(맨 바깥)에 깔린 템플릿을 고른 템플릿으로 바꿈. 자리·길이·줄은 그대로, 제목·작품명 같은 글자는 새 템플릿의 같은 이름 칸으로 옮김
 function currentTemplateClip() {
   const total = R.projectDuration(root);
-  const sel = selClips().find(c => isTemplateClip(c, total));
+  // 소리·영상만 든 복합 클립(BGM 묶음 등)은 갈아끼우면 통째로 사라지므로 뺌
+  const drawn = (c) => c.tpl || (c.clips || []).some(k => k.type === 'compound' ? drawn(k) : k.type !== 'audio' && k.type !== 'video');
+  const sel = selClips().find(c => isTemplateClip(c, total) && drawn(c));
   if (sel && root.clips.includes(sel)) return sel;
-  const cands = root.clips.filter(c => isTemplateClip(c, total));
+  const cands = root.clips.filter(c => isTemplateClip(c, total) && drawn(c));
   return cands.find(c => c.tpl) || cands.sort((a, b) => b.dur - a.dur)[0] || null;
 }
 function swapTemplate(tp) {
@@ -1670,7 +1681,7 @@ const vaSrc = (c) => {   // 새 재생기가 소리를 맡을 컷이면 원본 �
 };
 const vaStartMemo = new Map();
 const VA = require('./vaudio.js').createVAudio({
-  ctx: () => player.ctx(), ffmpeg: () => FFMPEG, spawn,
+  ctx: () => player.ctx(), out: (ac) => LIMITER.out(ac), ffmpeg: () => FFMPEG, spawn,
   startOf: (p) => {   // 파일 시작 시각 (ffmpeg 「start:」) — 한 번만 재고 기억
     if (!vaStartMemo.has(p)) vaStartMemo.set(p, run(['-hide_banner', '-i', p]).then(r => { const m = r.stderr.match(/start: (-?[\d.]+)/); return m ? +m[1] : 0; }));
     return vaStartMemo.get(p);
@@ -1691,7 +1702,7 @@ setTimeout(() => { if (newPlayerOn()) try { player.ctx(); } catch { } }, 500);
 const vaTakes = (c) => newPlayerOn() && (c.type === 'audio' || vpHandles(c)) && (!vaSrc(c) || VA.ready(c, player.rate));   // 기본 재생기가 이 컷을 안 열어도 됨
 const player = {
   playing: false, t0: 0, time0: 0, rate: 1, els: new Map(), actx: null,
-  ctx() { if (!this.actx) this.actx = new AudioContext(); return this.actx; },
+  ctx() { if (!this.actx) { this.actx = new AudioContext(); LIMITER.out(this.actx); } return this.actx; },
   // 다 쓴 영상 창은 버리지 않고 잠깐 맡아 둠 — 같은 영상의 다른 컷이 다시 쓰면 파일을 새로 열지 않아 빨리 나옴
   pool: new Map(), poolN: 0,
   resetAll() { VP.resetAll(); for (const id of [...this.els.keys()]) this.drop(id); for (const list of this.pool.values()) list.forEach(e => this.kill(e)); this.pool.clear(); this.poolN = 0; },
@@ -1721,7 +1732,7 @@ const player = {
     if (e && e.key !== key) { this.drop(clip.id); e = null; }
     if (!e) { const list = this.pool.get(key); if (list && list.length) { e = list.pop(); this.poolN--; e.wait = true; e.still = null; e.stillAt = null; e._pre = false; this.els.set(clip.id, e); return e; } }
     if (!e) {
-      const route = (el) => { try { const ac = this.ctx(); const src = ac.createMediaElementSource(el); const g = ac.createGain(); src.connect(g).connect(ac.destination); return g; } catch (err) { console.warn(err); return null; } };
+      const route = (el) => { try { const ac = this.ctx(); const src = ac.createMediaElementSource(el); const g = ac.createGain(); src.connect(g).connect(LIMITER.out(ac)); return g; } catch (err) { console.warn(err); return null; } };
       const el = document.createElement(asAudio || m.type === 'audio' ? 'audio' : 'video');
       el.preload = 'auto'; el.preservesPitch = true;
       el.src = fileUrl(vp || ((asAudio || m.type === 'audio') && ap ? ap : p));
@@ -2093,9 +2104,11 @@ function insideBox(c, px, py) {
 // 그 자리가 실제로 보이는(불투명한) 곳인가 — 복합 클립·이미지의 빈 자리는 아래 클립을 잡게
 const alphaCanvases = new Map();
 function opaqueAt(c, px, py) {
-  if (c.type !== 'compound' && c.type !== 'image' || isSticker(c)) return true;   // 움직이는 그림은 상자 어디를 눌러도 잡힘
   const tf = R.transformAt(c, T()), b = clipBox(c, tf); if (!b) return true;
   const a = -tf.rot * Math.PI / 180, dx = px - b.cx, dy = py - b.cy;
+  // 마스크로 잘린 곳은 안 보이니 아래 클립을 잡게 (배경 흐림은 잘린 곳도 제 그림으로 채우니 그대로 잡힘)
+  if (!c.bgBlur && R.maskHides(tf.masks, b.w, b.h, (dx * Math.cos(a) - dy * Math.sin(a)) * (c.flipX ? -1 : 1), dx * Math.sin(a) + dy * Math.cos(a))) return false;
+  if (c.type !== 'compound' && c.type !== 'image' || isSticker(c)) return true;   // 움직이는 그림은 상자 어디를 눌러도 잡힘
   let lx = (dx * Math.cos(a) - dy * Math.sin(a)) / b.w + 0.5, ly = (dx * Math.sin(a) + dy * Math.cos(a)) / b.h + 0.5;
   if (c.flipX) lx = 1 - lx;
   try {
@@ -2115,13 +2128,18 @@ function opaqueAt(c, px, py) {
     return cv.getContext('2d').getImageData(Math.floor(lx * cv.width), Math.floor(ly * cv.height), 1, 1).data[3] > 16;
   } catch { return true; }
 }
-function hitTest(px, py) {
+// want 를 주면 그중에서만 찾음
+function hitTest(px, py, want = null) {
   for (const tr of project.tracks) {
     if (tr.hidden) continue;
-    for (const c of project.clips.filter(c => c.track === tr.id && R.isActive(c, T()) && c.type !== 'audio')) if (insideBox(c, px, py) && opaqueAt(c, px, py)) return c;
+    for (const c of project.clips.filter(c => c.track === tr.id && R.isActive(c, T()) && c.type !== 'audio')) if ((!want || want(c)) && insideBox(c, px, py) && opaqueAt(c, px, py)) return c;
   }
   return null;
 }
+// 겹친 자리를 누르면 타임라인에서 골라 둔 것이 먼저 잡힘 (2026-12-31 사용자). 미리보기에서 눌러 고른 것(stagePick)은 그런 힘이 없어 맨 위 것이 잡힘
+let stagePick = null;
+document.querySelector('#timeline').addEventListener('mousedown', () => { stagePick = null; }, true);
+const heldAt = (px, py) => hitTest(px, py, c => selection.includes(c.id) && c.id !== stagePick && !isLocked(c));
 // ── 미리보기에서 마스크 잡기 (마스크 칸이 열려 있을 때) ──
 const maskEditOn = (c) => !!(c && c.masks && c.masks.length && activeMask(c) && selection.length === 1 && insp.querySelector('.ipane:not(.hidden) .segpane:not(.hidden) .mk-head'));   // 마스크 칸(클립·효과)이 열려 있을 때
 function maskFrame(c, g) {   // 마스크 틀 ↔ 화면 좌표 변환 (g = selGeom)
@@ -2328,10 +2346,10 @@ overlay.addEventListener('mousedown', (e) => {
   { const mh = maskHandleAt(e); if (mh) { e.preventDefault(); dragMask(mh, e); return; } }
   const hd = handleAt(e);
   const [px, py] = stagePoint(e);
-  let c = hd ? hd.g.c : hitTest(px, py);   // 맨 위에 보이는 것을 잡음 (자막이 영상보다 위)
+  let c = hd ? hd.g.c : heldAt(px, py) || hitTest(px, py);   // 타임라인에서 고른 것, 없으면 맨 위에 보이는 것 (자막이 영상보다 위)
   if (isLocked(c)) c = null;                // 잠긴 줄은 미리보기에서도 못 잡음
   if (!c) { selection = []; renderTimeline(); renderInspector(); requestDraw(); return; }
-  if (!selection.includes(c.id)) { selection = [c.id]; revealClip(c); }
+  if (!selection.includes(c.id)) { selection = [c.id]; stagePick = c.id; revealClip(c); }
   const before = snapshot();
   const tf0 = R.transformAt(c, T()), b0 = clipBox(c, tf0);
   const pos0 = c.kfs && c.kfs.pos ? clone(c.kfs.pos) : null, base0 = { x: c.x || 0, y: c.y || 0 };
@@ -2441,7 +2459,7 @@ overlay.addEventListener('dblclick', (e) => {
   const [px, py] = stagePoint(e);
   const c = hitTest(px, py);
   if (!c) return;
-  if (c.type === 'text') { selection = [c.id]; revealClip(c); setTimeout(() => { const ta = $('#inspector textarea.txt'); if (ta) { ta.focus(); ta.select(); } }, 30); return; }
+  if (c.type === 'text') { selection = [c.id]; stagePick = c.id; revealClip(c); setTimeout(() => { const ta = $('#inspector textarea.txt'); if (ta) { ta.focus(); ta.select(); } }, 30); return; }
   if (c.type !== 'compound') return;
   const tf = R.transformAt(c, T()), b = clipBox(c, tf), W = project.width, H = project.height;
   const a = -tf.rot * Math.PI / 180, dx = px - b.cx, dy = py - b.cy;
@@ -4341,14 +4359,19 @@ function choose2(title, msg, buttons) {
     m.querySelector('.accent').focus();
   });
 }
-// 사전 설정 지우기 (우클릭 → 삭제). 내 것은 my-cc-presets.json, 캡컷에서 가져온 것은 capcut-presets.json 에서 뺌 (캡컷 원본은 그대로)
+// 사전 설정이 들어 있는 개인 파일 이름 (앱에 딸린 기본 템플릿이면 '' = 못 지움)
+function presetFile(tp) {
+  if (!MINE.has(tp)) return tp.cc ? 'capcut-presets.json' : '';
+  return tp.cc ? 'my-cc-presets.json' : 'my-templates.json';
+}
+// 사전 설정 지우기 (카드의 휴지통 · 우클릭 → 삭제). 그 사전 설정이 든 개인 파일에서 뺌 (캡컷 원본은 그대로)
 async function deletePreset(tp) {
-  const i = await choose2(`「${tp.name}」 사전 설정을 지울까요?`, MINE.has(tp) ? '되돌릴 수 없어요.' : '캡컷에서 가져온 사본만 지워요. 캡컷 원본은 그대로예요.', ['삭제', '취소']);
+  const i = await choose2(`「${tp.name}」 사전 설정을 지울까요?`, MINE.has(tp) ? '되돌릴 수 없어요. 이미 타임라인에 깐 것은 그대로 남아요.' : '캡컷에서 가져온 사본만 지워요. 캡컷 원본은 그대로예요.', ['삭제', '취소']);
   if (i !== 0) return;
-  const file = path.join(PATHS.userData, MINE.has(tp) ? 'my-cc-presets.json' : 'capcut-presets.json');
+  const file = path.join(PATHS.userData, presetFile(tp));
   let list = []; try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { }
-  list = list.filter(x => x.id !== tp.id); fs.writeFileSync(file, JSON.stringify(list, null, 1));
-  if (tp.thumb && tp.thumb.includes('preset-thumbs')) try { fs.unlinkSync(tp.thumb); } catch { }
+  list = list.filter(x => tplKey(x) !== tplKey(tp)); fs.writeFileSync(file, JSON.stringify(list, null, 1));
+  if (tp.thumb && tp.thumb.startsWith(path.join(PATHS.userData, 'preset-thumbs') + path.sep)) try { fs.unlinkSync(tp.thumb); } catch { }
   loadTemplates(); renderTemplates(); toast(`「${tp.name}」 사전 설정을 지웠어요`);
 }
 // 수정 중 뒤로 가기: 바뀐 게 있으면 저장할지 물어봄
@@ -4732,7 +4755,8 @@ const SPEED_MIN = 0.1, SPEED_MAX = 10;
 const spToPos = (s) => (Math.log10(clamp(s, SPEED_MIN, SPEED_MAX)) + 1) / 2 * 1000;
 const posToSp = (p) => +Math.pow(10, p / 1000 * 2 - 1).toFixed(2);
 let inspTab = { video: 'video', audio: 'audio', text: 'text', image: 'video' };
-const collapsed = new Set();
+const collapsed = new Set(), unfolded = new Set();   // 손으로 접은 구역 · 처음엔 접혀 있는 구역 중 손으로 편 것
+let blendUsed = null;   // 혼합 값을 쓴 클립 — 끌다가 원래 값이 돼도 손 밑에서 접히지 않게
 
 function nbox(k, m, opts = {}) {
   const p = P[k];
@@ -4755,7 +4779,7 @@ function prop(label, k, m, kf) {
 }
 function sec(id, title, body, opts = {}) {
   const off = opts.check === false;   // 체크 칸이 꺼져 있으면 펼칠 게 없음 → 접기 화살표 안 보임
-  const shut = collapsed.has(id);
+  const shut = collapsed.has(id) || !!opts.fold && !unfolded.has(id);
   return `<div class="sec ${shut ? 'shut' : ''} ${off ? 'off' : ''}" data-sec="${id}"><div class="sh">${opts.check != null ? `<label class="ck"><input type="checkbox" data-check="${id}" ${opts.check ? 'checked' : ''}></label>` : ''}<span class="st">${title}</span><span class="caret"></span><span class="spacer"></span>${opts.reset ? `<button class="rst" data-reset="${id}" title="초기화">↺</button>` : ''}${opts.kf || ''}</div><div class="sb">${body}</div></div>`;
 }
 const segSel = {};
@@ -5105,7 +5129,8 @@ function renderInspectorInner() {
       ${isSticker(c) ? `<div class="row-btns"><button id="iFlip">좌우 반전</button></div>` : c.shape ? `<div class="row-btns"><button id="iShapeFit">화면에 꽉 차게</button></div>` : c.type === 'video' || c.type === 'image' ? `<div class="row-btns"><button id="iCover">꽉 채우기</button><button id="iContain">맞추기</button><button id="iFlip">좌우 반전</button></div>` : ''}
       ${hasKf ? `<div class="mini">키프레임 ${kfTimes(c, TF_GROUPS).length}곳 · 키프레임이 있는 값은 바꾸면 재생 위치에 키프레임이 생겨요 <button class="kf-btn" id="iKfClear">모두 지우기</button></div>` : ''}`,
     { reset: true, kf: kfNav(c, TF_GROUPS) });
-  const blendSec = () => sec('blend', '혼합', prop('불투명도', 'opacity', tf.opacity, KN('opacity')) + prop('흐리게', 'blur', c.blur || 0), { reset: true, kf: KN('opacity') });
+  if (tf.opacity !== 1 || c.blur || kfList(c, 'opacity').length) blendUsed = c.id;
+  const blendSec = () => sec('blend', '혼합', prop('불투명도', 'opacity', tf.opacity, KN('opacity')) + prop('흐리게', 'blur', c.blur || 0), { reset: true, kf: KN('opacity'), fold: blendUsed !== c.id });   // 안 쓰면 접어 둠 (2026-12-30 사용자)
 
   if (c.type === 'text') {
     const fonts = [...fontFiles.keys()].sort((a, b) => (/Gmarket/.test(b) - /Gmarket/.test(a)) || (/[가-힣]/.test(fontLabel(b)) - /[가-힣]/.test(fontLabel(a))) || fontLabel(a).localeCompare(fontLabel(b), 'ko'));
@@ -5315,7 +5340,8 @@ function bindInspector(c) {
     begin(); const mv = P[k].m(v); setVal(k, mv); end(); sync(k, mv); if (GROUP_OF[k] || k.startsWith('mask')) renderInspector();
   });
   // 접기 · 체크 · 초기화
-  insp.querySelectorAll('.sh .st, .sh .caret').forEach(el => el.onclick = () => { const s = el.closest('.sec'); if (s.classList.contains('off')) return; const id = s.dataset.sec; collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id); s.classList.toggle('shut'); });
+  insp.querySelectorAll('.sh .st, .sh .caret').forEach(el => el.onclick = () => { const s = el.closest('.sec'); if (s.classList.contains('off')) return; const id = s.dataset.sec; if (s.classList.toggle('shut')) { collapsed.add(id); unfolded.delete(id); } else { collapsed.delete(id); unfolded.add(id); } });
+  insp.querySelectorAll('.nbox').forEach(el => el.addEventListener('mousedown', (e) => { if (e.target.closest('input, button')) return; e.preventDefault(); el.querySelector('input').focus(); }));   // 숫자 옆 빈 자리를 눌러도 입력
   const act = (sel, fn) => insp.querySelectorAll(sel).forEach(el => el.onclick = () => { const b = snapshot(); fn(el); commit(b); renderInspector(); renderTimeline(); requestDraw(); });
   const eachSel = (fn) => { if (!multiCtx) return fn(c); multiCtx.ownAll = true; selClips().filter(o => !isLocked(o)).forEach(fn); };   // 여러 개: 저마다 자기 값으로
   act('[data-reset="tf"]', () => eachSel((c) => { if (c.kfs) { TF_GROUPS.forEach(g => delete c.kfs[g]); if (!Object.keys(c.kfs).length) delete c.kfs; } Object.assign(c, { x: 0, y: c.type === 'text' ? c.y : 0, rot: 0, scale: c.type === 'text' ? c.scale : defaultScale(c) }); }));
@@ -6469,6 +6495,7 @@ function showBrief(open) { if (open) openMemoTab(); renderMemoPane(); }   // 예
 function memoCommit(fn) { const before = snapshot(); fn(); commit(before); renderTimeline(); renderMemoPane(); }
 function renderMemoPane(scrollSel) {
   const box = $('#memoPane'), badge = $('#memoBadge'); if (!box) return;
+  document.documentElement.classList.toggle('nomemo', !memoOn && !(root && ((root.notes || []).length || root.brief)));   // 꺼 뒀어도 메모가 든 프로젝트에선 보임(Claude 가 남긴 「확인 필요」를 놓치지 않게)
   const notes = (!homeOpen && root && Array.isArray(root.notes)) ? root.notes : [];
   for (const id of [...memoReplyOpen]) if (id !== memoSel) memoReplyOpen.delete(id);   // 고른 게 풀리거나 다른 메모를 고르면 처리 메모는 다시 접힘 (2026-12-21 사용자)
   const real = notes.filter(n => n.kind !== 'brief');
@@ -7390,7 +7417,7 @@ async function mixAudio(items, total, tail, outLen, wav, tmpDir, runFn, { min = 
     if (bad) return bad;
     items = [...items.filter(x => x.dur > 30), ...made];
   }
-  return one(items, 0, total, wav, tail, ['-t', outLen.toFixed(4)]);
+  return one(items, 0, total, wav, tail, ['-c:a', 'pcm_f32le', '-t', outLen.toFixed(4)]);   // 실수로 둬야 0dB 를 넘은 소리가 잘리지 않고 다음 단계에서 줄어듦
 }
 
 // ── 그래픽카드로 빠르게 뽑기: 그린 화면을 메모리로 꺼내지 않고 그래픽카드가 바로 H.264 로 만듦 (WebCodecs)
@@ -7509,14 +7536,20 @@ async function exportOnce(out, opt, setP) {
     const js = (m1.stderr.match(/\{[\s\S]*?"input_i"[\s\S]*?\}/) || [])[0];
     let meas = null; try { meas = JSON.parse(js); } catch { }
     if (meas && isFinite(+meas.input_i) && +meas.input_i > -70) {
-      const norm = path.join(tmpDir, 'norm.wav');
+      const norm = path.join(tmpDir, 'norm.wav'), down = +meas.input_i > -2 ? -14 - meas.input_i : 0, lv = (v) => (+v + down).toFixed(2);   // loudnorm 은 0 LUFS 를 넘는 값을 안 받아서 미리 줄여 둠
       const r2 = await run(['-hide_banner', '-loglevel', 'error', '-y', '-i', wav, '-af',
-        `loudnorm=${target}:measured_I=${meas.input_i}:measured_TP=${meas.input_tp}:measured_LRA=${meas.input_lra}:measured_thresh=${meas.input_thresh}:offset=${meas.target_offset}:linear=true:print_format=summary,aresample=48000`,
+        `volume=${down.toFixed(2)}dB,loudnorm=${target}:measured_I=${lv(meas.input_i)}:measured_TP=${lv(meas.input_tp)}:measured_LRA=${meas.input_lra}:measured_thresh=${lv(meas.input_thresh)}:offset=${meas.target_offset}:linear=true:print_format=summary,aresample=48000`,
         '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', norm], { onProc: p => procs.add(p) });
       if (cancelled) { rmTmp(); return 'cancel'; }
       if (r2.code === 0 && fs.existsSync(norm)) audioFile = norm;
       if (process.env.SHORTS_TEST) console.log('LOUDNESS before ' + meas.input_i + ' LUFS, TP ' + meas.input_tp);
     }
+  }
+  if (audioFile === wav && items.length) {   // 음량 맞추기를 안 했으면 넘치는 순간만 줄임 (안 넘치면 그대로)
+    const lim = path.join(tmpDir, 'lim.wav');
+    const r3 = await run(['-hide_banner', '-loglevel', 'error', '-y', '-i', wav, '-af', 'alimiter=limit=0.98:attack=5:release=50:level=0:latency=1', '-c:a', 'pcm_s16le', lim], { onProc: p => procs.add(p) });
+    if (cancelled) { rmTmp(); return 'cancel'; }
+    if (r3.code === 0 && fs.existsSync(lim)) audioFile = lim;
   }
 
   // 2) 화면 그리기 → ffmpeg 로 바로 인코딩
@@ -7716,6 +7749,7 @@ const CENTER_MIN = 560;   // 맥 가운데(플레이어) 칸 최소 너비 — s
 document.documentElement.classList.add('lay');
 document.documentElement.classList.add('notop');   // 위 메뉴 줄 없음 — 맥·윈도우 모두 (2026-12-20 사용자)
 $('#right').prepend($('#btnExport'));   // 내보내기는 오른쪽 칸 위
+if (IS_MAC) $('#winbar').append($('#btnExport'));   // 맥은 맨 위 제목 줄로 (2026-12-30 사용자)
 if (IS_MAC) document.documentElement.classList.add('mac');   // 윈도우도 홈·메뉴 버튼·프로젝트 이름 없이 (2026-12-20 사용자)
 {
   // 플레이어 칸이 타임라인 도구 줄 가운데 자리까지 내려옴 (style.css #center margin-bottom), 그만큼 미리보기 크게 (2026-12-19 사용자 그림, 2026-12-21 재생 줄 없앰)
@@ -8069,6 +8103,7 @@ function showSettings() {
     ['proxyAll', '모든 영상 미리보기 사본 만들기 (1080p도) — 재생선을 빠르게 왔다갔다 할 때 멈칫하지 않음. 처음 한 번 기다리고 디스크를 더 씀 (10분 넘는 영상은 빼고, 내보내기는 원본)', false],
     ['feelNew', '새 편집 손맛(시험) — 프레임 칸에 맞춰 끌기 · 손떨림 무시 · 확대할 때 재생선 고정 · 재생 중 부드럽게 따라가기 · 아무것도 안 고르고 자르면 재생선 위 전부 · 여러 클립에 키프레임·휠 같이', false],
     ...(project && project.media && project.media.some(m => m.live) ? [['livePlay', '바로 재생 — 장면 코드가 붙은 영상은 뽑은 파일 대신 장면을 그 자리에서 그려 보여 줌 (끄면 파일 화면. 내보내기는 늘 파일)', true]] : []),
+    ['memoOn', '메모 쓰기 — 왼쪽 「메모」 탭 · M 키 · 홈 「요청 남은」 (강냉컷을 다시 켜면 적용)', !IS_MAC],
     ['newPlayer', '새 재생기(시험) — 영상·소리를 강냉컷이 직접 풀어서 짧은 컷이 많아도 안 끊기게 (끄면 기본 재생기)', false]
   ];
   const on = (k, def) => { const v = localStorage.getItem(k); return v == null ? def : v === '1'; };

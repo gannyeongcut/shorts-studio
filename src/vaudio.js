@@ -16,7 +16,7 @@ const MAX_JOBS = 3;          // ffmpeg 동시 실행 수
 const BUDGET = 400e6;        // 소리 보관 한도(바이트) — 1초 ≈ 0.38MB
 
 function createVAudio(dep) {
-  // dep: { ctx() → AudioContext, ffmpeg() → 경로, spawn, srcOf(clip) → 파일 경로|null, gainOf(clip, t) → 음량, requestDraw() }
+  // dep: { ctx() → AudioContext, ffmpeg() → 경로, spawn, srcOf(clip) → 파일 경로|null, gainOf(clip, t) → 음량, out(ctx) → 소리를 내보낼 곳, requestDraw() }
   const bufs = new Map();      // 키 → { buf, bytes, used, state: 'wait'|'run'|'ok'|'fail', pri }
   const sched = new Map();     // 클립 id → { src, gain, sig, start(ctx 시각), rampUntil }
   let jobs = 0, bytes = 0;
@@ -148,7 +148,7 @@ function createVAudio(dep) {
         if (off >= e.buf.duration - 0.005) continue;
         const src = ac.createBufferSource(); src.buffer = e.buf;
         const gain = ac.createGain();
-        src.connect(gain).connect(ac.destination);
+        src.connect(gain).connect(dep.out(ac));
         const mid = tl - c.start > 0.05;   // 컷 중간부터(되감기·바꿔 끼우기) → 짧게 겹치며 들어옴
         if (mid) { gain.gain.setValueAtTime(0, when); gain.gain.linearRampToValueAtTime(g, when + SWAP_FADE); stat.swaps++; }
         else gain.gain.setValueAtTime(g, Math.max(cNow, when - 0.001));

@@ -1200,6 +1200,16 @@ function maskShape(g, m, dw, dh) {
   }
   g.beginPath(); maskPathOnly(g, m, dw, dh); g.fill();
 }
+// 클립 상자 가운데 기준 (x, y)px 자리가 마스크로 가려졌나 — 흐린 가장자리는 가운데 선 기준 (2026-12-30 사용자: 잘린 빈 곳은 뒤 클립을 잡게)
+let maskHitG = null;
+function maskHides(masks, dw, dh, x, y) {
+  if (!masks || !masks.length) return false;
+  const g = maskHitG || (maskHitG = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }));
+  return !masks.some(m => {
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 1, 1); g.translate(0.5 - x, 0.5 - y); g.fillStyle = '#fff'; maskShape(g, m, dw, dh);
+    return (g.getImageData(0, 0, 1, 1).data[3] > 127) !== !!m.invert;
+  });
+}
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 // 꼭짓점을 둥글게 한 다각형 (k 0~1: 1 = 꼭짓점마다 옆 변 절반까지 닿는 가장 큰 둥글기)
 function roundPoly(g, P, k0, ks) {   // ks = 꼭짓점 번갈아 곱할 값 (없으면 1)
@@ -1288,10 +1298,16 @@ function drawBlurBox(ctx, clip) {
   const A = fxArea(ctx), cv = ctx.canvas, k = ctx.getTransform().a || 1, r = Math.max(0.5, effVal(clip, 'blur') * k), m = Math.ceil(r * 2);
   const x0 = Math.max(0, Math.floor(A.x - m)), y0 = Math.max(0, Math.floor(A.y - m)), x1 = Math.min(cv.width, Math.ceil(A.x + A.w + m)), y1 = Math.min(cv.height, Math.ceil(A.y + A.h + m));
   const w = x1 - x0, h = y1 - y0; if (w < 2 || h < 2) return;
-  const [c, g] = fxCv(6, w, h); g.filter = `blur(${r}px)`; g.drawImage(cv, x0, y0, w, h, 0, 0, w, h); g.filter = 'none';
+  // 그림이 끝나는 곳(화면 끝, 클립에 건 효과면 클립 끝) 바깥은 투명이라, 그대로 흐리면 가장자리가 반투명해져 밑의 선명한 원본이 비침 → 바깥을 거울처럼 비춰 채워 놓고 흐림
+  const [sx0, sy0, sx1, sy1] = clip.kfPre ? [Math.round(A.x), Math.round(A.y), Math.round(A.x + A.w), Math.round(A.y + A.h)] : [x0, y0, x1, y1], sw = sx1 - sx0, sh = sy1 - sy0;
+  if (sw < 4 || sh < 4) return;
+  const [p, pg] = fxCv(19, sw + 2 * m, sh + 2 * m), cut = (o, n) => { const e = Math.min(m, n); return [[o, e, 0, m, -1], [o + n - e, e, m + n, m, -1], [o, n, m, n, 1]]; };   // [원본 자리, 길이, 놓을 자리, 길이, 뒤집기]
+  for (const [ix, iw, ox, ow, fx] of cut(sx0, sw)) for (const [iy, ih, oy, oh, fy] of cut(sy0, sh)) { pg.setTransform(fx, 0, 0, fy, fx < 0 ? 2 * ox + ow : 0, fy < 0 ? 2 * oy + oh : 0); pg.drawImage(cv, ix, iy, iw, ih, ox, oy, ow, oh); }
+  pg.setTransform(1, 0, 0, 1, 0, 0);
+  const [c, g] = fxCv(6, w, h); g.filter = `blur(${r}px)`; g.drawImage(p, sx0 - m - x0, sy0 - m - y0); g.filter = 'none';
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
   ctx.beginPath(); ctx.rect(A.x, A.y, A.w, A.h); ctx.clip();
-  for (let i = 0; i < 2; i++) ctx.drawImage(c, x0, y0);   // 두 번 = 가장자리 투명한 번짐까지 채움
+  for (let i = 0; i < 2; i++) ctx.drawImage(c, x0, y0);   // 두 번 = 남은 투명한 번짐까지 채움
   ctx.restore();
 }
 const BOX_NOTE = '미리보기 점선 칸을 끌어 가릴 곳에 맞추세요. 움직이는 것을 따라가려면 「범위」의 ◇로 칸 키프레임을 넣어요.';
@@ -1757,4 +1773,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: clip.boxW ? Math.max(mw, w) : w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { STICKERS: ST.STICKERS, loadStickers: ST.load, stickersReady: ST.ready, stickersFile: ST.file, stickerColors: ST.colorsOf, stickerShape: ST.stickerShape, stickerCanvas: ST.stickerCanvas, SHAPES, SHAPE_DEF, shapeSize, shapeCanvas, ADJ, HSL_BANDS, parseCube, lutOf, lutCache, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, ANIM_FULL, animLen, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { STICKERS: ST.STICKERS, loadStickers: ST.load, stickersReady: ST.ready, stickersFile: ST.file, stickerColors: ST.colorsOf, stickerShape: ST.stickerShape, stickerCanvas: ST.stickerCanvas, SHAPES, SHAPE_DEF, shapeSize, shapeCanvas, ADJ, HSL_BANDS, parseCube, lutOf, lutCache, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, ANIM_FULL, animLen, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskHides, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

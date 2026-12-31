@@ -82,7 +82,7 @@ function toggleLibPreview(kind, it, row) {
   if (libPlaying === key) { stopLibPreview(); return; }
   stopLibPreview();
   libAudio = new Audio(fileUrl(libPath(kind, it))); libPlaying = key; libPlayingKind = kind; libPlayingIt = it; libGain = null;
-  try { libCtx = libCtx || new AudioContext(); if (libCtx.state === 'suspended') libCtx.resume(); const src = libCtx.createMediaElementSource(libAudio); libGain = libCtx.createGain(); src.connect(libGain).connect(libCtx.destination); } catch { libGain = null; }   // +dB 까지 실제로 커지게
+  try { libCtx = libCtx || new AudioContext(); if (libCtx.state === 'suspended') libCtx.resume(); const src = libCtx.createMediaElementSource(libAudio); libGain = libCtx.createGain(); src.connect(libGain).connect(LIMITER.out(libCtx)); } catch { libGain = null; }   // +dB 까지 실제로 커지게
   applyLibVolume(); row.classList.add('playing');
   libAudio.onended = stopLibPreview;
   libAudio.play().catch(() => { toast('미리 듣기를 못 했어요 — 타임라인에 넣으면 들을 수 있어요'); stopLibPreview(); });

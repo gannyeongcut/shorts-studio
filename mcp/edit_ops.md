@@ -37,7 +37,7 @@
 - fx: 효과 이름 — state 결과의 effects 에 이름·기본 길이·값 목록, 없으면 첫 효과.
 - at: 가운데 시각(컷 전환 시각을 주면 감쌈) 또는 start.
 - eff: 그 효과의 값들(effects 의 def 키).
-- range: "main"=메인 영상 칸(기본) · "full"=화면 전체 · {x,y,w,h} 직접 칸.
+- range: "main"=메인 영상 칸(기본) · "full"=화면 전체 · {x,y,w,h} 직접 칸(w·h 는 화면 대비 0.02~2, 화면 밖으로 나가도 됨).
 - range_kfs: 칸 키프레임 [{at(타임라인 초), x,y,w,h}] — 칸이 시간에 따라 움직임, 빠진 값은 range 값.
 - 가리기 효과 = fx "mosaic"(모자이크, eff.block 블록 크기 px) · "blurBox"(흐림, eff.blur px) — 기본 range 가운데 작은 칸, 칸 안만 가림. 이 둘은 at·start 가 시작 시각(기본 2초).
 - 효과 줄(기본: 메인 영상 줄 바로 위)보다 아래 줄에만 걸려서 자막·제목은 그대로.

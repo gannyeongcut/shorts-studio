@@ -12,7 +12,9 @@ const CTL_DIR = path.join(path.dirname(CTL), 'control');
 /* 창 여러 개 (2026-12-18): 앱 창마다 control/w<창>.json. 이 서버(= 클로드 세션 하나)는 open 한 프로젝트의 창을 기억해(bound)
    그 뒤 명령은 그 창에만 보냄 → 다른 세션·사용자가 다른 창에서 다른 프로젝트를 열어도 안 섞임.
    open 규칙: 그 프로젝트가 이미 어느 창에 열려 있으면 그 창을 같이 씀 / 아니면 새 창 (창이 하나뿐이고 홈 화면이면 그 창) */
-let bound = null;   // { win, folder }
+// 앱의 스킬 버튼(skills.js)이 띄운 서버는 처음부터 그 창·그 프로젝트에 붙박이 — 끊겨도 다른 창으로 안 넘어감 (2026-12-30)
+const PIN = process.env.GANNYEONGCUT_WIN && process.env.GANNYEONGCUT_FOLDER ? { win: +process.env.GANNYEONGCUT_WIN, folder: process.env.GANNYEONGCUT_FOLDER } : null;
+let bound = PIN;   // { win, folder }
 const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const sameFolder = (a, b) => !!a && !!b && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 function windows() {
@@ -27,8 +29,8 @@ function target() {
   if (!ws.length) throw new Error('강냉컷이 안 켜져 있어요 — 앱을 먼저 켜 주세요');
   if (!bound) return ws[0];   // 아직 open 안 했으면 마지막으로 앞에 있던 창
   const w = ws.find(x => x.win === bound.win);
-  if (!w) { bound = null; throw new Error('연결된 강냉컷 창이 닫혔어요 — open 으로 프로젝트를 다시 열어 주세요'); }
-  if (!sameFolder(w.folder, bound.folder)) { const f = bound.folder; bound = null; throw new Error('연결된 창에서 다른 프로젝트를 열었거나 홈으로 갔어요(원래: ' + f + ') — open 으로 다시 열어 주세요'); }
+  if (!w) { bound = PIN; throw new Error('연결된 강냉컷 창이 닫혔어요 — open 으로 프로젝트를 다시 열어 주세요'); }
+  if (!sameFolder(w.folder, bound.folder)) { const f = bound.folder; bound = PIN; throw new Error('연결된 창에서 다른 프로젝트를 열었거나 홈으로 갔어요(원래: ' + f + ') — open 으로 다시 열어 주세요'); }
   return w;
 }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -93,6 +95,7 @@ const TOOLS = [
   { name: 'undo', desc: '되돌리기 한 번(Ctrl+Z와 같음).', props: {} },
   { name: 'redo', desc: '다시 하기 한 번.', props: {} },
   { name: 'notes', desc: '타임라인 메모. 기본 = 사용자가 남긴 「요청」 메모 중 처리 안 된 것(ask 로 고른 게 있으면 그것만). who=claude 면 Claude가 남긴 「보고」(확인 필요·Claude), all 이면 둘 다. all=true면 완료한 것까지. 각 메모: id·t·t2(구간 끝)·text·done·reply·kind(fix·decision·brief)·re(사용자가 답한 보고 메모 id)·area(edit 자막·소리·화면(옛 sub·sound·screen) · narr 나레이션 · plan 전체 지시(옛 etc·없음) — 그 항목 클립만 보면 됨). 소리·나레이션은 화면을 안 찍고 음량·시각으로 확인. narr 는 ElevenLabs 를 묻지 않고 바로 써도 됨.', props: { all: { type: 'boolean' }, who: { type: 'string', enum: ['user', 'claude', 'all'] } } },
+  { name: 'skill_add', desc: '앱의 왼쪽 「클로드」 탭 「내 스킬」에 사용자 버튼을 하나 더함 — 사용자가 「이거 버튼으로/스킬로 만들어줘」 할 때. ops(편집 명령, 누르면 앱이 바로 함·토큰 0)와 ask(누를 때마다 Claude 가 할 일, 화면·내용을 봐야 할 때만) 중 하나만. 문구를 새로 쓰는 일(제목·번역·태그)은 ask 에 pick:true — 후보를 보여 주고 사용자가 골라 넣음, 지킬 규칙과 본보기는 ask 안에 적을 것. ops 는 set·shift·split·delete·add_text·add_effect·text_fx·global_speed, 값에 "$id"(고른 클립마다)·"$ids"·"$time"·"$total"·"$start"·"$end"·"$dur"·"$volume"·"$x"·"$y"·"$scale"·"$size" 등과 "$volume*0.5" 같은 셈 하나.', props: { name: str, tip: str, need: { type: 'boolean', description: '고른 클립이 있어야 하면 true' }, types: { type: 'array', items: str, description: 'text·video·image·audio·effect·compound (상관없으면 빼기)' }, ops: { type: 'array', items: { type: 'object' } }, ask: str, pick: { type: 'boolean' } }, req: ['name'] },
   { name: 'note_done', desc: '메모를 처리 완료로 표시하고 무엇을 했는지 한 줄 남김(사용자가 핀을 열면 보임). done=false면 다시 할 일로.', props: { id: str, reply: str, done: { type: 'boolean' } }, req: ['id'] },
   { name: 'note_add', desc: '메모 남기기(사용자에게 확인을 부탁할 자리 등). area: edit 자막·소리·화면 · narr 나레이션 · plan 전체 지시. kind 핀 색: fix=확인 필요(주황) · decision=Claude가 대신 정한 것(보라) · brief=시킨 일(파랑, 보통 0초 한 개), 없으면 노랑.', props: { t: num, text: str, kind: { type: 'string', enum: ['fix', 'decision', 'brief'] }, area: { type: 'string', enum: ['edit', 'narr', 'plan', 'sub', 'sound', 'screen', 'etc'] } }, req: ['t', 'text'] },
   { name: 'edit_log', desc: '손봄 기록: 되돌리기 단계마다 바뀐 것(클립·필드·전→후). source="user"면 사용자가 직접 바꾼 것만, "claude"면 이 통로로 바꾼 것만.', props: { limit: num, source: { type: 'string', enum: ['user', 'claude'] } } },

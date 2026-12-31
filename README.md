@@ -111,7 +111,8 @@ src/
   app.js           편집기 본체 — 타임라인, 미리보기, 속성 창, 내보내기, 프로젝트·CapCut 가져오기/내보내기
   vplayer.js       새 재생기(시험) 영상 — mediabunny + WebCodecs 로 직접 풀기, 끌기용 장면 모음
   vaudio.js        새 재생기(시험) 소리 — 컷마다 ffmpeg(atempo)로 미리 만들어 Web Audio 예약 재생, 소리 시계
-  lib/             남의 라이브러리 (mediabunny — 고치지 말 것)
+  scenenet.js      장면 분할 AI(TransNetV2) — app.js 가 따로 띄우는 프로그램
+  lib/             남의 라이브러리 (mediabunny · onnxruntime — 고치지 말 것)
   render.js        화면 그리기 — 미리보기와 내보내기가 같이 씀 (둘이 다르게 나오지 않게 한 곳)
   control.js       Claude 협업 — M 메모, 손봄 기록(edits.jsonl), 조작 통로(127.0.0.1), 검사, G 빈자리 당기기
   keys.js          단축키 — 자판 위치로 판단(한글 입력 상태 OK), 설정에서 바꾸기

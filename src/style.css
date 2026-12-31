@@ -118,6 +118,7 @@ body { display: grid; grid-template-rows: 34px minmax(0,1fr) 5px var(--tl-h); gr
 .phead { height: 34px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--line); color: #cfcfd3; }
 #stageWrap { flex: 1; min-height: 0; min-width: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 6px; position: relative; background: var(--panel); }
 #stageWrap:fullscreen { background: #000; }
+html:has(#stageWrap:fullscreen) #tlScroll { visibility: hidden; }   /* 전체 화면 뒤에 가려진 타임라인을 안 그림. 조각이 많으면 이것 때문에 초당 20~35번으로 떨어졌음 (2026-12-29) */
 #stage { background: #000; height: 100%; width: auto; max-width: 100%; aspect-ratio: 9/16; object-fit: contain; cursor: default; min-height: 0; }
 #transport { height: 38px; flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 10px; font-variant-numeric: tabular-nums; }
 .tc { cursor: pointer; font-size: 11px; display: flex; gap: 6px; font-variant-numeric: tabular-nums; }

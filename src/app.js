@@ -6811,7 +6811,7 @@ let memoSide = 'req';
 const memoReplyOpen = new Set();   // 처리 메모를 펼친 메모 id (기본은 한 줄로 접힘 — 답이 길면 목록이 너무 늘어나서, 2026-12-21 사용자)
 let memoNewT2 = null;   // 구간 메모 끝 (Shift+끌기)
 let memoSel = null, memoEdit = null, memoNewT = 0, memoEdArea = 'plan', memoFilter = 'all', memoList = 'open';   // memoList = 'open' 남은 메모 | 'done' 완료 칸
-// 메모 항목(area, 2026-12-21 사용자) — 무엇을 고칠 메모인지. 핀 색(kind = 누가 왜)과 따로. 숫자 키 1~6 순서 그대로
+// 메모 항목(area, 2026-12-21 사용자) — 무엇을 고칠 메모인지. 핀 색(kind = 누가 왜)과 따로. Alt+숫자 순서 그대로
 // 항목 3가지 (2026-12-21 사용자 「자막 소리 화면을 하나로 묶고 2 나레이션 3 전체 지시 — 기타는 필요 없어」) — Claude가 처리하는 방법·비용이 달라서 나눔.
 // 옛 값: sub·sound·screen → edit, etc·없음 → plan (데이터는 그대로 두고 읽을 때 묶음)
 const MEMO_AREA = [['edit', '자막·소리·화면', '강냉컷 안에서 바로 고치는 것(자막 시각·글자, 효과음·음량, 컷·위치·확대·배속) — Claude가 문서 없이 처리해서 가장 싸고 빨라요'],
@@ -6827,7 +6827,7 @@ function guessArea() {   // 고른 클립으로: 나레이션 줄 소리 → 나
   return 'edit';
 }
 function areaChips(cur) { return `<div class="memo-areas">${MEMO_AREA.map(([k, l, h], i) => `<button class="ma-chip${k === cur ? ' on' : ''}" data-area="${k}" title="${h}
-(${i + 1} 또는 Alt+${i + 1})"><b>${i + 1}</b>${l}</button>`).join('')}</div>`; }
+(Alt+${i + 1})"><b>${i + 1}</b>${l}</button>`).join('')}</div>`; }
 // 글씨 크기는 위 칸(시킨 일)·아래 칸(요청·보고와 메모) 따로 — 그 칸 위에서 Ctrl+휠 (2026-12-21 사용자)
 const memoZ = (part) => +localStorage.getItem(part === 'top' ? 'memoZoomTop' : 'memoZoomBot') || +localStorage.getItem('memoZoom') || 1;
 const zBtn = (part, z) => Math.abs(z - 1) > 1e-3 ? `<button class="ghost-btn brief-zb" data-zpart="${part}" title="이 칸 글씨 크기 — 누르면 100% (이 칸 위에서 Ctrl+휠로 바꿈)">${Math.round(z * 100)}%</button>` : '';
@@ -6961,8 +6961,8 @@ function renderMemoPane(scrollSel) {
     else setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 10);
     ta.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      const dg = /^Digit([1-3])$/.exec(e.code);   // 숫자 키 = 항목 (글 칸이 비었을 때 1~3, 쓰는 중엔 Alt+1~3)
-      if (dg && !e.ctrlKey && !e.metaKey && (e.altKey || !ta.value)) { e.preventDefault(); setEdArea(MEMO_AREA[+dg[1] - 1][0]); return; }
+      const dg = /^Digit([1-3])$/.exec(e.code);   // Alt+1~3 = 항목. 숫자만 누르면 늘 글자로 (「1등」처럼 숫자로 시작하는 메모)
+      if (dg && e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setEdArea(MEMO_AREA[+dg[1] - 1][0]); return; }
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); memoSave(ta.closest('.memo-n').dataset.id, ta.value.trim()); }
       else if (e.key === 'Escape') { memoEdit = null; renderMemoPane(); }   // Ctrl+Z 는 글 칸 안 글자 되돌리기 그대로 (취소로 바꿨다가 되돌림 — 2026-12-21 사용자)
     });

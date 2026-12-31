@@ -577,6 +577,8 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   const strokeW = clip.stroke && clip.stroke.w > 0 ? clip.stroke.w * px * STROKE_K : 0;
   // 바깥 테두리(clip.stroke2 = { color, w }) — 첫 테두리 바깥에 한 겹 더 (w 는 첫 테두리 바깥으로 더 나가는 두께)
   const stroke2W = clip.stroke2 && clip.stroke2.w > 0 ? strokeW + clip.stroke2.w * px * STROKE_K * 2 : 0;
+  // 맨 바깥 얇은 선(clip.stroke3 = { color, w }) — 바깥 테두리보다 한 겹 더 (바깥 테두리가 있을 때만)
+  const stroke3W = stroke2W && clip.stroke3 && clip.stroke3.w > 0 ? stroke2W + clip.stroke3.w * px * STROKE_K * 2 : 0;
   // 애니메이션: 글자마다 그림 (글자 자리는 다 쳤을 때와 같게 — 가운데 정렬이 흔들리지 않음)
   let A = null;
   if (clip._an) {
@@ -665,6 +667,7 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   const gl = clip.glow && (clip.glow.strength || 0) > 0 ? clip.glow : null;
   const passes = [];
   if (gl) passes.push('glow');
+  if (stroke3W) passes.push('stroke3');
   if (stroke2W) passes.push('stroke2');
   if (strokeW) passes.push('stroke');
   passes.push('fill');
@@ -672,11 +675,16 @@ function drawTextOnce(ctx, clip, tf, W, H) {
   const gRep = gl ? Math.max(1, Math.min(6, Math.round(1 + gl.strength / 20))) : 0;
   // clip.grad = { top, bottom } — 글자 위→아래 그라데이션 (CapCut 채우기 그라데이션, 각도 90). 부분 색(spans)이 없는 글자에만
   const gradFill = clip.grad ? (() => { const g = ctx.createLinearGradient(0, -px * 0.5, 0, px * 0.5); g.addColorStop(0, clip.grad.top || '#ffffff'); g.addColorStop(1, clip.grad.bottom || '#ffffff'); return g; })() : null;
+  // clip.stroke2.grad = [색, 색, …] — 바깥 테두리 왼쪽→오른쪽 그라데이션 (제일 긴 줄 너비에 맞춰 모든 줄이 같은 색 자리를 씀)
+  const st2Col = !stroke2W ? null : Array.isArray(clip.stroke2.grad) && clip.stroke2.grad.length > 1 ? (() => {
+    const gw = Math.max(...lines.map(l => ctx.measureText(l.text).width)) + stroke2W, x0 = clip.align === 'left' ? -maxW / 2 - stroke2W / 2 : clip.align === 'right' ? maxW / 2 + stroke2W / 2 - gw : -gw / 2;
+    const g = ctx.createLinearGradient(x0, 0, x0 + gw, 0), cs = clip.stroke2.grad; cs.forEach((c, i) => g.addColorStop(i / (cs.length - 1), c)); return g;
+  })() : (clip.stroke2.color || '#808080');
   const fillRuns = (line, gp) => gp ? [{ color: gl.color || '#ffffff', text: line.text }]
     : colorRuns(line, clip.spans, clip.color || '#ffffff').map(r => gradFill && r.color === (clip.color || '#ffffff') ? { ...r, color: gradFill } : r);
   // 그림자를 여러 번 겹쳐 빛 번짐을 진하게 (clip.shadow.repeat, 기본 1) — 첫 단계(테두리가 있으면 테두리, 없으면 글자)에만
   const rep = sh && sh.repeat > 1 ? Math.min(6, Math.round(sh.repeat)) : 1;
-  passes.forEach((pass, pi) => { const isS = pass === 'stroke' || pass === 'stroke2', sCol = pass === 'stroke2' ? (clip.stroke2.color || '#808080') : (clip.stroke && clip.stroke.color) || '#000000', sW = pass === 'stroke2' ? stroke2W : strokeW; const gp = pass === 'glow'; for (let ri = 0; ri < (gp ? gRep : pi === sp && rep > 1 ? rep + 1 : 1); ri++)   // 겹친 뒤 마지막 한 번은 그림자 없이(겹친 빛이 글자 위를 물들이지 않게)
+  passes.forEach((pass, pi) => { const isS = pass === 'stroke' || pass === 'stroke2' || pass === 'stroke3', sCol = pass === 'stroke3' ? (clip.stroke3.color || '#ffffff') : pass === 'stroke2' ? st2Col : (clip.stroke && clip.stroke.color) || '#000000', sW = pass === 'stroke3' ? stroke3W : pass === 'stroke2' ? stroke2W : strokeW; const gp = pass === 'glow'; for (let ri = 0; ri < (gp ? gRep : pi === sp && rep > 1 ? rep + 1 : 1); ri++)   // 겹친 뒤 마지막 한 번은 그림자 없이(겹친 빛이 글자 위를 물들이지 않게)
     lines.forEach((line, li) => {
       const ly = -blockH / 2 + lineH * (li + 0.5);
       const lw = ctx.measureText(line.text).width;
@@ -1264,7 +1272,15 @@ function drawMasked(ctx, blit, dw, dh, masks) {
 // spec = { name, dur, def: {값: 기본}, draw(ctx, clip, lt), ui: [{ title, props: [{ key, label, min, max, step?, unit?, pct?, int?, dec? }] }], note? }
 const EFFECTS = {};
 function registerEffect(key, spec) { EFFECTS[key] = spec; }
-const effVal = (clip, k) => { const e = clip.eff || {}, d = (EFFECTS[clip.fx] || {}).def || {}; return e[k] != null ? +e[k] : d[k]; };
+// 효과 값 키프레임 (2026-12-23 사용자): 효과 줄 클립은 kfs['e:<값>'], 영상에 건 효과는 그 클립 kfs['f:<효과id>:<값>'] — [{t, v}]
+// 그리는 동안 fxLt(클립 시작 기준 초)를 두고 effVal 이 그 시각 값을 읽음
+let fxLt = null;
+function effValAt(clip, k, lt) {
+  const list = clip.kfs && clip.kfs[(clip.kfPre || 'e:') + k];
+  if (list && list.length && lt != null) { const r = kfInterp(list, lt, ['v']); if (r) return r.v; }
+  const e = clip.eff || {}, d = (EFFECTS[clip.fx] || {}).def || {}; return e[k] != null ? +e[k] : d[k];
+}
+const effVal = (clip, k) => effValAt(clip, k, fxLt);
 const fxPool = [];
 const fxCv = (i, w, h) => { const cv = fxPool[i] || (fxPool[i] = document.createElement('canvas')); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.clearRect(0, 0, w, h); return [cv, g]; };
 // 정해진 씨앗의 난수 — 같은 클립·같은 프레임이면 늘 같은 값 (미리보기 = 내보내기)
@@ -1391,14 +1407,42 @@ registerEffect('motionBlur', { name: '모션 흐림', dur: 2, anchor: 'start', b
   def: { length: 40, angle: 0 }, ui: [{ title: '모션 흐림', props: [{ key: 'length', label: '길이', min: 0, max: 200, unit: 'px', int: true }, { key: 'angle', label: '방향', min: -180, max: 180, unit: '°', int: true }] }] });
 registerEffect('glitch', { name: '글리치', dur: 1, anchor: 'start', builtin: true, draw: drawGlitch, note: FULL,
   def: { strength: 60, speed: 12 }, ui: [{ title: '글리치', props: [{ key: 'strength', label: '세기', min: 0, max: 100, unit: '%', int: true }, { key: 'speed', label: '바뀌는 빠르기', min: 1, max: 30, unit: '/초', int: true }] }] });
+// ── 부분 강조 (2026-12-23 사용자): 점선 칸 안 모양만 밝게 두고, 바깥은 검게 어둡게·흐리게. 색은 늘 검정(같은 날 사용자)
+// 칸 밖도 그리는 효과라 spot: true — drawEffect 가 칸 밖을 되돌리지 않음
+// 구멍은 따로 판에 흐리게 그린 뒤 destination-out (filter 를 켠 채 destination-out 으로 그리면 덜 뚫림)
+function drawSpotlight(ctx, clip) {
+  const cv = ctx.canvas, W = cv.width, H = cv.height, k = fxK(ctx);
+  const A = fxRange ? { ...fxRange } : { x: W * 0.25, y: H * 0.35, w: W * 0.5, h: H * 0.3 };
+  const dim = effVal(clip, 'dim') / 100, inDim = (effVal(clip, 'inDim') || 0) / 100, rnd = effVal(clip, 'round') / 100;
+  const f = Math.max(0, effVal(clip, 'feather') * k), bl = Math.max(0, effVal(clip, 'blur') * k);
+  const [o, g] = fxCv(17, W, H);   // 바깥에 씌울 판
+  if (bl > 0.5) { g.filter = `blur(${bl.toFixed(1)}px)`; g.drawImage(cv, 0, 0); g.filter = 'none'; }
+  g.fillStyle = `rgba(0,0,0,${dim})`; g.fillRect(0, 0, W, H);
+  const [hc, hg] = fxCv(18, W, H), sh = f * 0.5, x = A.x + sh, y = A.y + sh, w = Math.max(2, A.w - 2 * sh), h = Math.max(2, A.h - 2 * sh);
+  if (f > 0.5) hg.filter = `blur(${f.toFixed(1)}px)`;
+  hg.fillStyle = '#fff'; hg.beginPath();
+  if (rnd >= 0.999) hg.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);   // 100 = 타원
+  else hg.roundRect(x, y, w, h, Math.min(w, h) / 2 * rnd);                            // 0 = 네모, 사이 = 둥근 네모
+  hg.fill(); hg.filter = 'none';
+  g.globalCompositeOperation = 'destination-out'; g.drawImage(hc, 0, 0); g.globalCompositeOperation = 'source-over';
+  if (inDim > 0) { hg.globalCompositeOperation = 'source-in'; hg.fillStyle = '#000'; hg.fillRect(0, 0, W, H); hg.globalCompositeOperation = 'source-over'; }   // 안쪽도 어둡게: 뚫은 모양 그대로 검게
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none'; ctx.drawImage(o, 0, 0);
+  if (inDim > 0) { ctx.globalAlpha = inDim; ctx.drawImage(hc, 0, 0); }
+  ctx.restore();
+}
+registerEffect('spotlight', { name: '부분 강조', dur: 2, anchor: 'start', builtin: true, spot: true, range: { x: 0, y: 0, w: 0.5, h: 0.3 }, draw: drawSpotlight,
+  def: { dim: 60, inDim: 0, feather: 60, blur: 0, round: 100 },
+  ui: [{ title: '바깥', props: [{ key: 'dim', label: '어둡게', min: 0, max: 95, unit: '%', int: true }, { key: 'blur', label: '흐림', min: 0, max: 40, unit: 'px', int: true }] },
+       { title: '강조 칸', props: [{ key: 'inDim', label: '안쪽 어둡게', min: 0, max: 95, unit: '%', int: true }, { key: 'round', label: '모양 (0 네모 · 100 원)', min: 0, max: 100, unit: '%', int: true }, { key: 'feather', label: '경계 번짐', min: 0, max: 200, unit: 'px', int: true }] }],
+  note: '미리보기 점선 칸 안만 밝게 남아요. 칸을 끌어 옮기고 가장자리를 끌어 크기를 바꿔요. 움직이는 걸 따라가려면 「범위」의 ◇로 칸 키프레임을 넣어요.' });
 // 효과 범위 (clip.range): 없음·'main' = 메인 영상이 화면에 차지하는 칸(템플릿 테두리·제목 칸은 그대로), 'full' = 화면 전체,
-//   { x, y, w, h } = 직접 정한 칸 (가운데 x,y 는 -1~1·y 위가 +, w,h 는 화면 대비 0~1). 결과 = 프로젝트 px 칸, 화면 전체면 null
+//   { x, y, w, h } = 직접 정한 칸 (가운데 x,y 는 -1~1·y 위가 +, w,h 는 화면 대비 0~2, 화면 밖으로 나가도 됨). 결과 = 프로젝트 px 칸, 화면 전체면 null
 function effectRect(clip, project, t, getSource, W, H) {
   let r = clip.range;
   if (r === 'full') return null;
   if (r && typeof r === 'object') {
     const kr = clip.kfs && clip.kfs.range && clip.kfs.range.length ? kfInterp(clip.kfs.range, t - clip.start, KF_KEYS.range) : null; if (kr) r = { ...r, ...kr };   // 칸 키프레임
-    const w = clamp01(r.w == null ? 1 : +r.w) * W, h = clamp01(r.h == null ? 1 : +r.h) * H, cx = W / 2 + (+r.x || 0) * W / 2, cy = H / 2 - (+r.y || 0) * H / 2;
+    const c2 = (v) => Math.max(0, Math.min(2, v)), w = c2(r.w == null ? 1 : +r.w) * W, h = c2(r.h == null ? 1 : +r.h) * H, cx = W / 2 + (+r.x || 0) * W / 2, cy = H / 2 - (+r.y || 0) * H / 2;
     return { x: cx - w / 2, y: cy - h / 2, w, h };
   }
   let rr = mainRect(project, t, getSource, W, H);
@@ -1454,25 +1498,28 @@ let rangeCv = null;
 function drawEffect(ctx, clip, lt, rect) {
   const E = EFFECTS[clip.fx], cv = ctx.canvas;
   if (!E || typeof E.draw !== 'function' || !cv.width || !cv.height) return;
-  let R = null;
+  let R = null, F = null;   // F = 화면 밖까지 포함한 칸(직접 정한 칸이 화면 밖으로 나갔을 때) — 부분 강조·마스크 모양이 눌리지 않게
   if (rect && typeof document !== 'undefined') {   // 칸(캔버스 픽셀)으로 바꿔 잘라 냄 — 화면을 거의 다 덮으면 전체로
     const M = ctx.getTransform(), x0 = Math.max(0, Math.round(M.a * rect.x + M.e)), y0 = Math.max(0, Math.round(M.d * rect.y + M.f));
     const x1 = Math.min(cv.width, Math.round(M.a * (rect.x + rect.w) + M.e)), y1 = Math.min(cv.height, Math.round(M.d * (rect.y + rect.h) + M.f));
     if (x1 - x0 < 2 || y1 - y0 < 2) return;
+    const f = { x: M.a * rect.x + M.e, y: M.d * rect.y + M.f, w: M.a * rect.w, h: M.d * rect.h };
+    if (clip.range && typeof clip.range === 'object' && (f.x < -1 || f.y < -1 || f.x + f.w > cv.width + 1 || f.y + f.h > cv.height + 1)) F = f;
     if (x0 > 1 || y0 > 1 || x1 < cv.width - 1 || y1 < cv.height - 1) R = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
   }
-  if (R) {   // 효과 전 그림을 두었다가, 칸 밖은 원래대로 되돌림
+  const keepOut = R && !E.spot;   // 부분 강조처럼 칸 밖도 그리는 효과는 되돌리지 않음
+  if (keepOut) {   // 효과 전 그림을 두었다가, 칸 밖은 원래대로 되돌림
     if (!rangeCv) rangeCv = document.createElement('canvas');
     if (rangeCv.width !== cv.width || rangeCv.height !== cv.height) { rangeCv.width = cv.width; rangeCv.height = cv.height; }
     const g = rangeCv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'copy'; g.globalAlpha = 1; g.drawImage(cv, 0, 0); g.globalCompositeOperation = 'source-over';
   }
-  const ms = masksAt(clip, clip.start + lt), A = R || { x: 0, y: 0, w: cv.width, h: cv.height };
+  const ms = masksAt(clip, clip.start + lt), A = F || R || { x: 0, y: 0, w: cv.width, h: cv.height };
   if (ms) fxPreCopy(cv);   // 마스크: 효과 전 그림을 두었다가 모양 밖은 되돌림
-  fxRange = R;
+  fxRange = E.spot && F ? F : R; fxLt = lt;
   try { E.draw(ctx, clip, lt); } catch (e) { console.warn('효과 그리기 실패', clip.fx, e); }
-  fxRange = null;
+  fxRange = null; fxLt = null;
   if (ms) fxMaskBlend(ctx, ms, { cx: A.x + A.w / 2, cy: A.y + A.h / 2, w: A.w, h: A.h, rot: 0, flip: false });
-  if (R) {
+  if (keepOut) {
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
     ctx.beginPath(); ctx.rect(0, 0, cv.width, cv.height); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip('evenodd');
     ctx.clearRect(0, 0, cv.width, cv.height); ctx.drawImage(rangeCv, 0, 0);
@@ -1526,9 +1573,9 @@ function drawVisualFx(ctx, src, sw, sh, clip, tf, W, H, sub) {
     const E = EFFECTS[e.fx]; if (e.off || !E || typeof E.draw !== 'function') continue;
     const ms = !e.maskOff && e.masks && e.masks.length ? e.masks.map(m => maskAt(clip, m, clip.start + lt)) : null;
     if (ms) fxPreCopy(L);
-    fxRange = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-    try { E.draw(g, { id: clip.id + ':' + e.id, fx: e.fx, eff: e.eff || {}, start: clip.start, dur: clip.dur }, lt); } catch (err) { console.warn('클립 효과 그리기 실패', e.fx, err); }
-    fxRange = null; g.setTransform(M);
+    fxRange = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }; fxLt = lt;
+    try { E.draw(g, { id: clip.id + ':' + e.id, fx: e.fx, eff: e.eff || {}, start: clip.start, dur: clip.dur, kfs: clip.kfs, kfPre: 'f:' + e.id + ':' }, lt); } catch (err) { console.warn('클립 효과 그리기 실패', e.fx, err); }
+    fxRange = null; fxLt = null; g.setTransform(M);
     if (ms) { fxMaskBlend(g, ms, B); g.setTransform(M); }
   }
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(L, 0, 0); ctx.restore();
@@ -1773,4 +1820,4 @@ function textBounds(ctx, clip, tf, W, H) {
   return { w: clip.boxW ? Math.max(mw, w) : w + px * 0.3, h: h * (clip.scaleY > 0 ? +clip.scaleY : 1) };
 }
 
-if (typeof module !== 'undefined') module.exports = { STICKERS: ST.STICKERS, loadStickers: ST.load, stickersReady: ST.ready, stickersFile: ST.file, stickerColors: ST.colorsOf, stickerShape: ST.stickerShape, stickerCanvas: ST.stickerCanvas, SHAPES, SHAPE_DEF, shapeSize, shapeCanvas, ADJ, HSL_BANDS, parseCube, lutOf, lutCache, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, ANIM_FULL, animLen, textAnimAt, EFFECTS, registerEffect, FX, effVal, cropOf, splitGeom, masksOf, maskAt, masksAt, maskHides, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };
+if (typeof module !== 'undefined') module.exports = { STICKERS: ST.STICKERS, loadStickers: ST.load, stickersReady: ST.ready, stickersFile: ST.file, stickerColors: ST.colorsOf, stickerShape: ST.stickerShape, stickerCanvas: ST.stickerCanvas, SHAPES, SHAPE_DEF, shapeSize, shapeCanvas, ADJ, HSL_BANDS, parseCube, lutOf, lutCache, adjOf, adjParams, adjCpu, adjusted, TRANS, transClip, prevCut, transPairs, effectRect, baseVideoTrack, TEXT_ANIMS, registerTextAnim, ANIM_DEF, ANIM_FULL, animLen, textAnimAt, EFFECTS, registerEffect, FX, effVal, effValAt, cropOf, splitGeom, masksOf, maskAt, masksAt, maskHides, maskPathOnly, kfKeys, MASK_DEF, compoundCanvases, renderFrame, transformAt, volumeAt, leafClips, innerDuration, trimToWindow, shiftKfs, migrateKf, boxToBg, kfInterp, KF_KEYS, isActive, projectDuration, drawText, drawVisual, textBounds, fontPxOf, TEXT_K, setStrokeK: (k) => { STROKE_K = k; } };

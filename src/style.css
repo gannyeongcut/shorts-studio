@@ -54,7 +54,7 @@ body { display: grid; grid-template-rows: 34px minmax(0,1fr) 5px var(--tl-h); gr
 /* ── 왼쪽 소재 패널 ── */
 #left { display: flex; flex-direction: column; }
 .tabs { display: flex; gap: 2px; padding: 6px 8px 4px; border-bottom: 1px solid var(--line); flex: none; }
-.tabs button { flex-direction: column; gap: 2px; background: none; padding: 4px 10px; color: #c9c9cd; font-size: 11px; min-width: 52px; }
+.tabs button { flex: 0 1 52px; flex-direction: column; gap: 2px; background: none; padding: 4px 0; color: #c9c9cd; font-size: 11px; min-width: 0; white-space: nowrap; }
 .tabs button:hover { color: #fff; background: none; }
 .tabs button.on { color: var(--accent); }
 .left-body { flex: 1; display: flex; min-height: 0; }
@@ -727,8 +727,7 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 #fontPop .fp-none { padding: 10px 8px; color: #8a8a90; }
 #fontPop .fp-h { font-size: 10px; color: #77777d; padding: 4px 6px 0; flex: none; }
 /* ── 마스크 칸 (캡컷식) ── */
-.mk-head { margin: 10px 0 6px; }
-.mk-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; }
+.mk-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0 12px; }
 .mk-chip { display: inline-flex; align-items: center; gap: 6px; background: #303035; border: 1px solid transparent; border-radius: 13px; padding: 4px 11px; color: #cfcfd3; font: inherit; font-size: 12px; cursor: pointer; }
 .mk-chip.on { background: #3d3d44; color: #fff; border-color: #55555d; }
 .mk-x { color: #999; font-size: 13px; line-height: 1; padding: 0 1px; }
@@ -888,7 +887,7 @@ body.proj-dragging #homeAll, body.proj-dragging .hs-folder { outline: 1px dashed
 .clip .volz.v { top: auto; height: 9px; bottom: 0; pointer-events: auto; }
 .clip .vol { position: absolute; left: 0; right: 0; height: 7px; margin-top: -3px; cursor: ns-resize; pointer-events: auto; }
 .clip .vol::before { content: ''; position: absolute; left: 0; right: 0; top: 3px; height: 1px; background: #fff; opacity: 0; }
-.clip.audio:hover .volz .vol::before, .clip .volz.v:hover .vol::before, .clip .volz.drag .vol::before { opacity: 1; }
+.clip.audio:hover .volz .vol::before, .clip.compound.aud:hover .volz .vol::before, .clip .volz.v:hover .vol::before, .clip .volz.drag .vol::before { opacity: 1; }
 .clip .vol:hover::after, .clip .volz.drag .vol::after { content: attr(data-db); position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); font-size: 10px; line-height: 13px; padding: 0 4px; border-radius: 3px; background: rgba(0,0,0,.75); color: #fff; pointer-events: none; }
 
 /* 홈 정렬 고르기 (최근 수정 · 최근 생성) */
@@ -923,6 +922,9 @@ html.lay #transport .tc { white-space: nowrap; gap: 4px; }
 html.notop body { padding: 5px; grid-template-rows: minmax(0,1fr) 5px calc(var(--tl-h) - 18px); }   /* 도구 줄 18px 줄인 만큼 위 칸 키움 */
 /* 맥: 타임라인 칸을 실제로 ㄷ 모양으로 잘라 냄 (clip-path, app.js fitTransport) */
 #notchLine { display: none; position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 50; }
+/* 미리보기 칸 둘레 틈(5px)이 눈금자 위로 내려와 재생선 머리를 가리던 것 → 틈 바로 아래에서 시작 (2026-12-27 사용자) */
+html.lay #tlPlayhead { top: 6px; }
+html.lay #tlPlayhead .knob { top: 0; }
 html.lay .hsplit:hover, html.lay .hsplit.drag { background: none; }
 html.lay .hsplit:hover + #notchLine, html.lay .hsplit.drag + #notchLine, html.lay .hsplit.hov + #notchLine { display: block; }
 .notch-grab { display: none; position: fixed; z-index: 51; cursor: row-resize; }
@@ -940,6 +942,10 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 /* 스크롤바 전부 안 보이게 — 스크롤(휠·트랙패드)은 그대로 (2026-12-19 사용자) */
 * { scrollbar-width: none !important; }
 *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
+/* 타임라인 아래 가로 스크롤바만 다시 보이게 (2026-12-23 사용자) */
+#tlScroll { scrollbar-width: auto !important; }
+#tlScroll::-webkit-scrollbar { display: block !important; height: 10px !important; }
+#tlScroll::-webkit-scrollbar-thumb:hover { background: #55555b; }
 #tlAddTrack button { display: none !important; }   /* 「+ 줄 추가」 버튼 없앰 — 줄은 끌어 놓을 때 알아서 생김 (2026-12-19 사용자) */
 #tlAddTrack { background: transparent; }   /* 버튼 없앤 자리의 까만 띠도 없앰 (2026-12-19 사용자) */
 
@@ -959,6 +965,8 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 
 /* 보관함 음량 (2026-12-20): 위 미리 듣기 막대 · 줄마다 작은 막대 */
 .lib-vol { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px; font-size: 12px; color: #a8aab0; }
+.lib-vol .lib-hi { flex: none; padding: 2px 8px; font-size: 11px; color: #a8aab0; background: none; border: 1px solid #34363c; border-radius: 5px; }
+.lib-vol .lib-hi.on { color: var(--accent); border-color: var(--accent); }
 .lib-vol input { flex: 1; min-width: 60px; }
 .lib-vol span { width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
 .lib-row .lib-db { flex: none; display: flex; align-items: center; border: 1px solid #34363c; border-radius: 5px; background: #17181b; height: 22px; }
@@ -986,6 +994,22 @@ html.lay #scopeBar { position: static; transform: none; margin-right: 10px; }   
 #textPresetList .sample-box { height: 74px; align-items: flex-end; }   /* 위 12px = 글꼴명 자리 */
 #textPresetList .sample-cv { object-fit: contain; }   /* 칸 너비가 달라도 글자가 찌그러지지 않게 */
 #exportModal .row.exoff { opacity: .5; }
+.clip .sp-range { position: absolute; top: 0; bottom: 0; background: rgba(255,211,77,.28); border: solid #ffd34d; border-width: 0 2px; box-sizing: border-box; pointer-events: none; z-index: 2; }   /* 구간 배속으로 고른 구간 (2026-12-27 사용자) */
+#iRgA.on, #iRgB.on { color: #ffd34d; }
+/* 소리만 든 복합 클립 = 오디오 색 (2026-12-27 사용자) */
+.clip.compound.aud { background: #0e3058; border-radius: 5px; }
+.clip.compound.aud .cmp-body, .clip.compound.aud::after { display: none; }
+.clip.compound.aud .lane { top: 0; height: 100%; }
+.clip.compound.aud .bar { position: absolute; top: 2px; left: 3px; right: auto; max-width: calc(100% - 6px); background: rgba(39,69,105,.92); border-radius: 3px; padding: 0 4px; gap: 3px; line-height: 14px; }
+/* BGM 쓸 구간 정하기 */
+.lib-row .lib-dur.cut { color: var(--accent); }
+.bgm-cut { outline: none; }
+.bgm-cut .modal-box { width: min(860px, 92vw); }
+.bgm-cut h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgm-cut canvas { display: block; width: 100%; height: 130px; border-radius: 6px; touch-action: none; }
+.bgm-cut .bc-info { display: flex; align-items: center; gap: 10px; margin: 10px 0 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.bgm-cut .bc-info .t { flex: 1; }
+.bgm-cut .bc-info .p.on { color: var(--accent); }
 /* 맥 제목 줄: 창 이름 + 내보내기 (빈 곳을 끌면 창이 옮겨짐) */
 #winbar { display: none; }
 html.mac #winbar { position: fixed; top: 0; left: 0; right: 0; height: 32px; z-index: 31; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 80px; background: #2b2b2d; -webkit-app-region: drag; }

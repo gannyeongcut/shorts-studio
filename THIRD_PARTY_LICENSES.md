@@ -8,6 +8,8 @@
 | 무엇 | 판 | 라이선스 | 어디에 | 고쳤나 | 원본 |
 |---|---|---|---|---|---|
 | mediabunny | 1.66.8 | MPL-2.0 | `src/lib/mediabunny.cjs` (라이선스 `src/lib/mediabunny.LICENSE`) | 안 고침 | https://github.com/Vanilagy/mediabunny |
+| onnxruntime-web | 1.31.1 | MIT | `src/lib/onnxruntime/` (라이선스 같은 폴더 `LICENSE`) | 안 고침 | https://github.com/microsoft/onnxruntime |
+| TransNetV2 (장면 분할 AI 모델) | ONNX 변환본 | MIT | `assets/models/transnetv2.onnx` (라이선스 `assets/models/transnetv2.LICENSE`) | 안 고침 | https://github.com/soCzech/TransNetV2 · 변환본 https://huggingface.co/edgetools/transnetv2 |
 | Electron (Chromium 포함) | 45.7.0 | MIT (+ Chromium 라이선스들) | 배포본 | 안 고침 | https://github.com/electron/electron |
 
 - **MPL-2.0 조건**: 그 파일을 고치면 고친 파일을 공개해야 함. 앱의 나머지 코드는 공개 안 해도 됨. 배포할 때 「mediabunny 원본은 위 주소」라고 알림.

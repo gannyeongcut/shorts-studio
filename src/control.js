@@ -234,7 +234,7 @@ function waitFramesReady(ms) {
 function setRange(c, r) {
   if (r == null || r === 'main') delete c.range;
   else if (r === 'full') c.range = 'full';
-  else if (typeof r === 'object') c.range = { x: +r.x || 0, y: +r.y || 0, w: Math.max(0.02, Math.min(1, r.w == null ? 1 : +r.w)), h: Math.max(0.02, Math.min(1, r.h == null ? 1 : +r.h)) };
+  else if (typeof r === 'object') c.range = { x: +r.x || 0, y: +r.y || 0, w: Math.max(0.02, Math.min(2, r.w == null ? 1 : +r.w)), h: Math.max(0.02, Math.min(2, r.h == null ? 1 : +r.h)) };
   else throw new Error('range 는 "main"·"full"·{x,y,w,h} 중 하나');
 }
 // 효과 칸 키프레임: [{at(타임라인 초), x?, y?, w?, h?}] — 빠진 값은 그 시각의 지금 칸 값. null·[] = 키프레임 빼기(지금 칸 그대로)
@@ -246,7 +246,7 @@ function setRangeKfs(c, list) {
     const at = k.at != null ? +k.at : NaN; if (!isFinite(at)) throw new Error('range_kfs 항목에 at(타임라인 초)이 있어야 해요');
     const v = { t: +Math.max(0, Math.min(c.dur, at - c.start)).toFixed(4) };
     for (const n of ['x', 'y', 'w', 'h']) v[n] = k[n] != null ? +k[n] : base[n];
-    v.w = Math.max(0.02, Math.min(1, v.w)); v.h = Math.max(0.02, Math.min(1, v.h)); return v;
+    v.w = Math.max(0.02, Math.min(2, v.w)); v.h = Math.max(0.02, Math.min(2, v.h)); return v;
   }).sort((a, b) => a.t - b.t);
   c.kfs = c.kfs || {}; c.kfs.range = ks;
 }
@@ -305,6 +305,7 @@ function applyProbe(m, pr) {
 function forgetMediaCache(m) {
   const p = resolveMediaPath(m);
   peaksMem.delete(p); stripMem.delete(p); proxyCache.delete(p); vproxyCache.delete(p); analyzing.delete(p);
+  for (const k of [...partLists.keys()]) if (k.startsWith(p + '|')) partLists.delete(k);
 }
 async function probeFile(f) {
   if (!f || !fs.existsSync(f)) throw new Error('파일이 없어요: ' + f);
@@ -371,7 +372,7 @@ function applyOp(op, out) {
       const likeFx = !!(like && (like.fx || (like.kfs && like.kfs.scale && like.kfs.scale.length)));
       delete c.kfs; delete c.fx;
       if (like && like.kfs && like.kfs.scale && like.kfs.scale.length) c.scale = R.transformAt({ ...like, kfs: { scale: like.kfs.scale } }, like.start + like.dur).scale;   // 등장 효과 중간 크기가 아니라 제 크기
-      c.track = op.track && findTrack(op.track) ? findTrack(op.track).id : (like ? like.track : freeTrackFor('text', c.start, c.dur));
+      c.track = op.track && findTrack(op.track) ? findTrack(op.track).id : (like && !overlaps({}, like.track, c.start, c.dur) ? like.track : freeTrackFor('text', c.start, c.dur));   // 따온 자막 줄이 그 시각에 차 있으면 빈 줄로 (겹쳐 놓지 않음, 2026-12-23)
       if (op.fx === true || (op.fx !== false && likeFx)) putTextFx(c, { pop: true, bang: true });   // 따온 자막에 등장 효과가 있으면 새 자막에도 (fx:false 면 안 넣음)
       project.clips.push(c); ensureFont(c.font); out.push(c.id); break;
     }

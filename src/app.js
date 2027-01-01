@@ -2540,8 +2540,12 @@ overlay.addEventListener('mousedown', (e) => {
           }
         }
         const r = s / tf0.scale;
+        if (pos0) c.kfs.pos = clone(pos0);   // 끄는 동안 처음 상태에서 다시 (Alt 를 눌렀다 떼도 남지 않게)
         if (sc0 && (ev.altKey !== (localStorage.getItem('moveAllKf') === '1'))) { c.kfs.scale = sc0.map(k => ({ ...k, v: +(k.v * r).toFixed(4) })); c.scale = +(scBase0 * r).toFixed(4); }   // Alt+모서리 = 확대 키프레임 전부 같은 비율로
-        else { if (sc0) c.kfs.scale = clone(sc0); setTf(c, { scale: tf0.scale * r }); }
+        else {
+          if (sc0) c.kfs.scale = clone(sc0); setTf(c, { scale: tf0.scale * r });
+          if (pos0 && pos0.length) setTf(c, { x: tf0.x, y: tf0.y });   // 위치 키프레임이 있는 클립은 크기를 바꾼 자리에 위치 키프레임도 같이 (지금 자리 그대로라 움직임은 안 바뀜) (2026-12-31)
+        }
       }
     } else {
       if (!ev.shiftKey) axis = null;

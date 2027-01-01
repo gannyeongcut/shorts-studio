@@ -468,10 +468,14 @@ function fontMatch(name, q) {
 // 글꼴 즐겨찾기 — 별을 켠 글꼴은 목록 맨 위 (이 PC에 저장, 모든 프로젝트 같이)
 const fontFavs = () => { try { return new Set(JSON.parse(localStorage.getItem('fontFavs') || '[]')); } catch { return new Set(); } };
 function toggleFontFav(f) { const s = fontFavs(); s.has(f) ? s.delete(f) : s.add(f); localStorage.setItem('fontFavs', JSON.stringify([...s])); return s.has(f); }
-function openFontPicker(anchor, fonts, cur, onPick) {
-  document.getElementById('fontPop')?.remove();
+// 글꼴 미리보기 — 목록에서 마우스를 올린(또는 ↑↓ 로 간) 글꼴로 화면만 바꿔 그림. 클립은 안 건드려서 저장·되돌리기에 안 섞임
+let fontPrev = null;   // Map(클립 id → 그 글꼴을 입힌 사본)
+const fontPrevProject = () => fontPrev ? { ...project, clips: project.clips.map(c => fontPrev.get(c.id) || c) } : project;
+function setFontPrev(list, f) { fontPrev = f ? new Map(list.map(c => [c.id, { ...c, font: f }])) : null; requestDraw(); }
+function openFontPicker(anchor, fonts, cur, onPick, onPreview) {
+  document.getElementById('fontPop')?.remove(); if (fontPrev) setFontPrev([], null);
   const pop = document.createElement('div'); pop.id = 'fontPop';
-  pop.innerHTML = `<div class="fp-s"><svg class="ic"><use href="#i-search"/></svg><input type="text" placeholder="글꼴 이름 · 초성 검색 (예: 나눔, ㄱㅁ)" spellcheck="false"></div><div class="fp-l"></div><div class="fp-h">↑↓ 고르기 · Enter 적용 · Esc 닫기</div>`;
+  pop.innerHTML = `<div class="fp-s"><svg class="ic"><use href="#i-search"/></svg><input type="text" placeholder="글꼴 이름 · 초성 검색 (예: 나눔, ㄱㅁ)" spellcheck="false"></div><div class="fp-l"></div><div class="fp-h">마우스를 올리면 화면에 미리 보여요 · ↑↓ 고르기 · Enter 적용 · Esc 닫기</div>`;
   document.body.appendChild(pop);
   const r = anchor.getBoundingClientRect();
   pop.style.left = r.left + 'px'; pop.style.width = Math.max(r.width, 260) + 'px';
@@ -493,9 +497,22 @@ function openFontPicker(anchor, fonts, cur, onPick) {
     list.innerHTML = shown.length ? shown.map(([f, nm, [a, b]], i) => `<div class="fp-i${i === hi ? ' hi' : ''}${f === cur ? ' cur' : ''}${i === nFav - 1 && nFav < shown.length ? ' fav-end' : ''}" data-i="${i}"><span class="fp-n">${escapeHtml(nm.slice(0, a))}${b > a ? `<mark>${escapeHtml(nm.slice(a, b))}</mark>` : ''}${escapeHtml(nm.slice(b))}</span><span class="fp-star${favs.has(f) ? ' on' : ''}" title="${favs.has(f) ? '즐겨찾기 빼기' : '즐겨찾기 — 목록 맨 위에 둠'}">${favs.has(f) ? '★' : '☆'}</span></div>`).join('') : '<div class="fp-none">맞는 글꼴이 없어요</div>';
     const el = list.children[hi]; if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
   };
-  const move = (d) => { if (!shown.length) return; list.children[hi]?.classList.remove('hi'); hi = (hi + d + shown.length) % shown.length; const el = list.children[hi]; el.classList.add('hi'); el.scrollIntoView({ block: 'nearest' }); };
-  const close = () => { pop.remove(); window.removeEventListener('mousedown', outside, true); };
-  const pick = (i) => { const x = shown[i]; close(); if (x && x[0] !== cur) onPick(x[0]); };
+  const move = (d) => { if (!shown.length) return; list.children[hi]?.classList.remove('hi'); hi = (hi + d + shown.length) % shown.length; const el = list.children[hi]; el.classList.add('hi'); el.scrollIntoView({ block: 'nearest' }); keyAt = performance.now(); preview(shown[hi][0]); };
+  let keyAt = 0, want = null, timer = 0; const mine = new Set();   // mine = 미리보기 때문에 새로 읽은 글꼴 (안 쓰면 닫을 때 메모리에서 뺌)
+  const preview = (f) => {
+    if (!onPreview || f === want) return; want = f; clearTimeout(timer);
+    if (!f) { onPreview(null); return; }
+    timer = setTimeout(async () => {   // 휙 지나가는 글꼴까지 다 읽지 않게 잠깐 머문 것만
+      if (!fontLoads.has(f) && fontFiles.has(f)) mine.add(f);
+      await ensureFont(f); if (want === f && pop.isConnected) onPreview(f);
+    }, 80);
+  };
+  const close = (keep) => {
+    pop.remove(); window.removeEventListener('mousedown', outside, true); preview(null); clearTimeout(timer);
+    const used = new Set(allClipsDeep((root || project).clips).filter(c => c.type === 'text').map(c => c.font)); used.add(keep);
+    for (const f of mine) if (!used.has(f)) { const pr = fontLoads.get(f); fontLoads.delete(f); Promise.resolve(pr).then(() => { if (!fontLoads.has(f)) for (const ff of [...document.fonts]) if (ff.family.replace(/^"|"$/g, '') === f) document.fonts.delete(ff); }); }
+  };
+  const pick = (i) => { const x = shown[i]; close(x && x[0]); if (x && x[0] !== cur) onPick(x[0]); };
   const outside = (e) => { if (!pop.contains(e.target) && e.target !== anchor && !anchor.contains(e.target)) close(); };
   inp.addEventListener('input', draw);
   inp.addEventListener('keydown', (e) => {
@@ -505,6 +522,8 @@ function openFontPicker(anchor, fonts, cur, onPick) {
     else if (e.key === 'Enter') { e.preventDefault(); if (!e.isComposing) pick(hi); }
     else if (e.key === 'Escape') { e.preventDefault(); close(); }
   });
+  list.addEventListener('mouseover', (e) => { const it = e.target.closest('.fp-i'); if (it && performance.now() - keyAt > 150) preview(shown[+it.dataset.i][0]); });   // 키보드로 넘길 때 줄이 마우스 밑을 지나가는 것은 무시
+  list.addEventListener('mouseleave', () => preview(null));
   list.addEventListener('mousedown', (e) => {
     const it = e.target.closest('.fp-i'); if (!it) return;
     e.preventDefault();
@@ -2037,7 +2056,7 @@ function keepStill(e, w, h) {
 function clipBox(c, tf) {
   const W = project.width, H = project.height;
   const cx = W / 2 + tf.x * W / 2, cy = H / 2 - tf.y * H / 2;
-  if (c.type === 'text') { const b = R.textBounds(sctx, c, tf, W, H); return { cx, cy, w: b.w, h: b.h }; }
+  if (c.type === 'text') { const b = R.textBounds(sctx, fontPrev && fontPrev.get(c.id) || c, tf, W, H); return { cx, cy, w: b.w, h: b.h }; }
   if (c.type === 'compound') return { cx, cy, w: W * tf.scale, h: H * tf.scale };
   const m = c.shape ? R.shapeSize(c.shape, W) : mediaById(c.mediaId); if (!m || !m.w) return null;
   const cr = R.cropOf(c), mw = m.w * (cr ? 1 - cr.l - cr.r : 1), mh = m.h * (cr ? 1 - cr.t - cr.b : 1);
@@ -2073,8 +2092,8 @@ function loop() {
     needDraw = false;
     player.sync(false);
     fitStage();
-    const pre = LIVE.has(project) ? null : PRE.source();   // 미리 그려 둔 구간을 재생 중이면 그 영상 (prerender.js)
-    if (pre) sctx.drawImage(pre, 0, 0, stage.width, stage.height); else R.renderFrame(sctx, project, T(), sourceFor, { scale: stageScale() });
+    const pre = fontPrev || LIVE.has(project) ? null : PRE.source();   // 미리 그려 둔 구간을 재생 중이면 그 영상 (prerender.js)
+    if (pre) sctx.drawImage(pre, 0, 0, stage.width, stage.height); else R.renderFrame(sctx, fontPrevProject(), T(), sourceFor, { scale: stageScale() });
     drawOverlay();
     if (time !== lastUiTime) { updatePlayheadUI(); lastUiTime = time; }
   }
@@ -5826,7 +5845,8 @@ function bindInspector(c) {
     };
     q('#iFont').onclick = (e) => {
       const btn = e.currentTarget, mixedF = multiCtx && selClips().some(x => x.font !== c.font);
-      openFontPicker(btn, JSON.parse(btn.dataset.fonts), mixedF ? null : c.font, async (f) => { const b = snapshot(); c.font = f; force(['font']); await ensureFont(f); commit(b); renderInspector(); requestDraw(); });
+      openFontPicker(btn, JSON.parse(btn.dataset.fonts), mixedF ? null : c.font, async (f) => { const b = snapshot(); c.font = f; force(['font']); await ensureFont(f); commit(b); renderInspector(); requestDraw(); },
+        (f) => setFontPrev(multiCtx ? selClips().filter(x => x.type === 'text') : [c], f));
     };
     q('#iFontAdd').onclick = async () => { const got = await pickFonts(); if (!got.length) return; const b = snapshot(); for (const x of selClips().filter(x => x.type === 'text')) x.font = got[0]; commit(b); renderInspector(); requestDraw(); };
     act('#iItalic', () => c.italic = !c.italic);
